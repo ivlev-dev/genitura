@@ -8,11 +8,34 @@
 Единственный публичный API — фасад крейта `genitura`. Внутренние крейты
 (`genitura-core`, `genitura-data`, `genitura-time`, `genitura-ephemeris`,
 `genitura-octant`, `genitura-kernels`, `genitura-astro`, `genitura-chart`,
-`genitura-testkit`) имеют `publish = false` и не являются частью контракта.
+`genitura-vedic`, `genitura-predictive`, `genitura-testkit`) имеют
+`publish = false` и не являются частью контракта.
 
-## Статус v0.1
+## Статус
 
-Реализовано **западное ядро v0.1**:
+Реализованы и подключены к фасаду три слоя:
+
+- **v0.1 — западное ядро:** время и зоны, ΔT, эфемериды и адаптер Octant,
+  астрономический слой, зодиак/айанамши/таблицы, дома, углы, жребии,
+  мажорные аспекты, `NatalChart`.
+- **v0.2 — статический Джйотиш (`genitura::vedic`):** накшатры и пады,
+  16 варг (шодашаварга), граха- и раши-дришти, `VedicChart` над
+  сидерической картой, арудха-пады, 11 упаграх (солнечные и временные,
+  включая полярные случаи) и Сударшана-карта.
+- **v0.3 — прогнозные методы:**
+  - ведический прогноз в `genitura::vedic`: даши Вимшоттари, Йогини и
+    Чара; гочара (транзиты по таблице Phaladeepika/BPHS) и Аштакаварга
+    D-1 (BAV/PAV/SAV; Аштакаварга варг не реализована);
+  - западный прогноз в `genitura::predictive`: транзиты, вторичные
+    прогрессии, солнечные дуги, соляры и лунары.
+
+Версии всех пакетов workspace в `Cargo.toml` пока остаются **0.1.0**:
+v0.2/v0.3 — этапы разработки; API доступен под модулями `genitura::vedic` и
+`genitura::predictive` и реэкспортируется в корне/`prelude`. Границы этапов
+см. в [ADR-0001](docs/adr/0001-architecture.md), ведические соглашения — в
+[`docs/conventions/vedic.md`](docs/conventions/vedic.md).
+
+### Детали v0.1 (западное ядро)
 
 - **Время и зоны:** пролептический григорианский `CivilDateTime`, зоны `Utc`,
   `FixedOffset`, `Iana` (встроенная IANA tzdb через `jiff 1.1.1`, версия
@@ -37,16 +60,11 @@
   (AVX2+FMA → SSE4.1 → SSE2 → scalar); `unsafe` изолирован в
   `genitura-kernels/src/x86_64.rs`.
 
-Версии **v0.2** (статический Джйотиш: накшатры, варги, панчанга, даши и
-т. п.) и **v0.3** (прогнозные методы) — в планах; их API в v0.1 отсутствует.
-Границы релизов см. в [ADR-0001](docs/adr/0001-architecture.md) и
-[соглашениях по ведическим расчётам](docs/conventions/vedic.md).
-
 ## Сборка и проверка
 
 Тулчейн закреплён в `rust-toolchain.toml`: **Rust 1.100.1**, edition 2024;
-MSRV — **1.85**. `std` обязателен (`no_std` в v0.1 не поддерживается и
-отклоняется на этапе компиляции).
+MSRV — **1.85**. `std` обязателен (`no_std` не поддерживается и отклоняется
+на этапе компиляции).
 
 ```sh
 cargo build -p genitura
@@ -54,10 +72,11 @@ cargo build -p genitura --examples
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 GENITURA_TEST_DATA_DIR="$PWD/local-data/octant" cargo test --workspace
+cargo test --doc -p genitura
 ```
 
-В v0.1 крейты не публикуются в crates.io (`publish = false`); подключение —
-через workspace или path-зависимость:
+Крейты не публикуются в crates.io (`publish = false`); подключение — через
+workspace или path-зависимость:
 
 ```toml
 [dependencies]
@@ -142,6 +161,234 @@ cargo run -p genitura --example sidereal_chart -- local-data/octant
 Примеры читают путь первым аргументом или из `GENITURA_DATA_DIR`; это
 соглашение примера, а не библиотеки.
 
+## Ведический слой `genitura::vedic` (v0.2–v0.3)
+
+Ведические функции не дублируют астрономию: они принимают уже готовые
+сидерические долготы `EclipticLongitude` или сидерическую `NatalChart`
+(`Zodiac::Sidereal(_)`). Тропическая карта отклоняется с `Error::Input` и
+полем `zodiac`. Дома — целознаковые (Whole Sign) от сидерической Лагны; все
+интервалы полуоткрытые `[start, end)`; аспекты считаются по сидерическим
+**знакам**, а не по орбисам в градусах.
+
+### Накшатры, варги, дришти и `VedicChart`
+
+```rust
+use genitura::prelude::*;
+
+// Натальная карта в сидерическом зодиаке (Лахири, WholeSign).
+let sidereal_chart = NatalChart::builder(&ephemeris, &birth)
+    .zodiac(Zodiac::Sidereal(Ayanamsha::Lahiri))
+    .house_system(HouseSystem::WholeSign)
+    .build()?;
+
+let vedic = VedicChart::from_natal(&sidereal_chart, VedicOptions::new())?;
+let moon = vedic.moon().expect("в карте есть Луна");
+println!(
+    "Луна: {:?}, пада {}, знак пады {:?}, D9 {:?}",
+    moon.nakshatra().nakshatra(),
+    moon.nakshatra().pada(),
+    moon.nakshatra().pada_sign(),
+    moon.varga_sign(Varga::D9Navamsa),
+);
+for varga in Varga::ALL {
+    println!("{varga:?}: {:?}", moon.varga_sign(varga));
+}
+assert_eq!(vedic.lagna_nakshatra(), nakshatra_position(vedic.lagna_longitude()));
+```
+
+Чистые функции для долгот (удобны для тестов и синтетических карт):
+
+```rust
+use genitura::prelude::*;
+
+let lon = EclipticLongitude::from_degrees(0.0)?;
+let pos = nakshatra_position(lon);
+assert_eq!(pos.nakshatra(), Nakshatra::Ashvini);
+assert_eq!(pos.pada(), 1);
+assert_eq!(pos.pada_sign(), Sign::Aries);
+assert_eq!(pos.lord(), NakshatraLord::Ketu);
+
+let navamsa = EclipticLongitude::from_degrees(3.0 + 20.0 / 60.0)?;
+assert_eq!(varga_sign(Varga::D9Navamsa, navamsa), Sign::Taurus);
+assert_eq!(Varga::D9, Varga::D9Navamsa);
+
+// Полные граха-дришти по BPHS 26.4 и джаймини-раши-дришти.
+assert!(graha_drishti(
+    Body::Mars,
+    Sign::Aries,
+    Sign::Cancer,
+    VedicAspectOptions::default(),
+));
+assert!(rashi_drishti(Sign::Aries, Sign::Leo));
+```
+
+`VedicOptions` собирает настройки накшатр, варг и дришти; `VedicChart` хранит
+точки в каноническом порядке `ChartPoint`, их дома, накшатры, все 16 варг,
+граха- и (опционально) раши-дришти. Синтетическую карту можно собрать без
+астрономии: `VedicChart::from_placements(moment, lagna_longitude, &placements,
+options)`.
+
+### Арудха-пады, упаграхи и Сударшана
+
+```rust
+use genitura::prelude::*;
+use genitura::vedic::{ArudhaOptions, CoLordPolicy, SudarshanaChart, UpagrahaOptions};
+
+// Арудхи по D-1 знакам (по умолчанию — Sign, PrimaryOnly, исключение 1/7 включено).
+let arudhas = arudha_padas(&vedic, &ArudhaOptions::new())?;
+println!("AL = {:?}", arudhas.get(HouseNumber::new(1)?));
+
+// 11 упаграх: 5 солнечных + 6 временных (по восходу/закату в месте рождения).
+let upagrahas = upagrahas(&sidereal_chart, &ephemeris, &UpagrahaOptions::new())?;
+if let Some(reason) = upagrahas.temporal_unavailable() {
+    // Полярный день/ночь: временные упаграхи недоступны (классическое поведение).
+    println!("временные упаграхи недоступны: {}", reason.message());
+} else {
+    println!("Гулика: {:?}", upagrahas.get(Upagraha::Gulika).map(|p| p.longitude()));
+}
+// Явный неклассический вариант для полярных широт:
+let polar_options = UpagrahaOptions::new()
+    .with_polar_fallback(genitura::vedic::PolarFallback::EqualDayNight);
+
+// Сударшана-карта: три колеса домов от Лагны, Луны и Солнца.
+let sudarshana = SudarshanaChart::from_vedic(&vedic)?;
+println!("дома 1: {:?}", sudarshana.house_signs(HouseNumber::new(1)?));
+```
+
+Солнечные упаграхи считаются и без эфемерид:
+`solar_upagrahas(sun_sidereal_longitude)` возвращает `Dhuma`, `Vyatipata`,
+`Parivesha`, `Indrachapa`, `Upaketu`. Временные (`Kaala`, `Mrityu`,
+`ArthaPraharaka`, `YamaGhantaka`, `Gulika`, `Mandi`) привязаны к окну
+восход→закат или закат→следующий восход, разбитому на 8 частей; долгота —
+сидерическая Лагна на выбранный момент внутри части (по умолчанию начало
+части; для Манди — середина).
+
+### Даши, гочара и Аштакаварга (v0.3)
+
+```rust
+use genitura::prelude::*;
+use genitura::vedic::{
+    CharaDashaOptions, GocharaOptions, VimshottariOptions, YoginiOptions,
+    ashtakavarga, chara_dasha, gochara_with_ashtakavarga, vimshottari_dasha,
+    yogini_dasha,
+};
+
+// Даши строятся по сидерической карте; интервалы — [start, end), UTC.
+let vim = vimshottari_dasha(&vedic, &VimshottariOptions::new().with_levels(2))?;
+assert!(vim.checks().valid());
+println!("первая махадаша: {:?}..{:?}", vim.roots()[0].start(), vim.roots()[0].end());
+println!("активные периоды на рождение: {}", vim.active_periods_at(vedic.moment().utc()).len());
+
+let yogini = yogini_dasha(&vedic, &YoginiOptions::new().with_levels(1))?;
+let chara = chara_dasha(&vedic, &CharaDashaOptions::new().with_levels(1))?;
+assert!(yogini.checks().valid() && chara.checks().valid());
+
+// Аштакаварга: BAV/PAV/SAV по таблицам Парашары (BPHS, гл. 66).
+let av = ashtakavarga(&vedic)?;
+assert!(av.checks().valid());
+assert_eq!(av.checks().sav_total(), 337);
+println!("SAV в Овне: {}", av.sav_bindus(Sign::Aries));
+println!("BAV Солнца в Овне: {}", av.bindus(AshtakavargaPlanet::Sun, Sign::Aries));
+
+// Гочара: транзитная карта на другую дату + натальная карта.
+// transit_vedic — VedicChart, построенная тем же способом на транзитный момент.
+let gochara = gochara_with_ashtakavarga(
+    &transit_vedic,
+    &vedic,
+    &GocharaOptions::new(),
+    &av,
+)?;
+for entry in gochara.transits() {
+    println!(
+        "{:?}: дом от Луны {}, благоприятно {}, ведха {}",
+        entry.graha(),
+        entry.house_from_moon().get(),
+        entry.favourable(),
+        entry.is_vedha(),
+    );
+}
+```
+
+`DashaOptions` объединяет общие и школьные настройки; отдельные функции
+`vimshottari_dasha`, `yogini_dasha`, `chara_dasha` принимают свои опции.
+`gochara` без Аштакаварги оставляет `bindus()`/`sav_bindus()` равными `None`;
+`gochara_with_ashtakavarga` подставляет бинду BAV (для 7 планет) и SAV (для
+всех грах).
+
+### Ключевые соглашения и дефолты ведического слоя
+
+| Область | Значение по умолчанию / соглашение |
+|---|---|
+| Вход `VedicChart` | Только `Zodiac::Sidereal(_)`; тропическая карта — `Error::Input`, поле `zodiac`. Дома — Whole Sign от сидерической Лагны. |
+| Накшатры | 27-накшатровая схема (`NakshatraScheme::Nakshatra27`), накшатра `13°20′`, пада `3°20′`; пада = знак D9. |
+| Варги | Стандарт Парашары (BPHS, таблица 5.2): D2 — два знака (`ParasharaTwoSigns`: нечётный 0–15° → Leo, 15–30° → Cancer, чётный наоборот), D30 — неравные части `5/5/8/7/5°`, D60 — `OwnSignForward` (`(s + k) mod 12`); доступны `ParivrittiDvaya`/`Kashinatha` (D2) и `FromAries`/`EvenReverse` (D60). |
+| Долгота в варге | `q * 30°` внутри части (линейно вперёд); для D30 сегмент растягивается на 30°. |
+| Дришти | Полные граха-аспекты BPHS 26.4 по знакам: 7-й всем; Марс 4/7/8; Юпитер 5/7/9; Сатурн 3/7/10. Узлы — `NodeAspectScheme::SeventhOnly`; раши-дришти по умолчанию выключены. |
+| Арудхи | Знаковый алгоритм `ArudhaMode::Sign`, исключение «пада в исходном или 7-м знаке → 10-й от пады» включено; соуправители Скорпиона/Водолея — `CoLordPolicy::PrimaryOnly` (Марс/Сатурн). Доступны `KetuRahu` и `Explicit`. |
+| Упаграхи | 5 солнечных + 6 временных. Восход — видимый верхний край (`VisibleUpperLimb`, порог `−0.8333°`), вар-день начинается с восхода, Гулика — начало части Сатурна, Манди — середина части (`SeparateMiddle`), остальные кала-велы — начало части; 8-я (нирша) часть по умолчанию не используется. Полярный случай — `PolarFallback::Unavailable` (только солнечные упаграхи + причина `NoSunriseOrSunset`). |
+| Сударшана | Три целознаковых колеса `[Лагна, Луна, Солнце]`; дома 1..12 каждой опоры. Сударшана-даша не реализована. |
+| Длина года в дашах | `YearLength::FixedDays(365.25)` (юлианский год). Константы: `JULIAN_YEAR_DAYS = 365.25`, `TROPICAL_YEAR_DAYS = 365.2425`, `SAVANA_YEAR_DAYS = 360.0`. |
+| Вимшоттари | Цикл 120 лет (Ketu 7, Venus 20, Sun 6, Moon 10, Mars 7, Rahu 18, Jupiter 16, Saturn 19, Mercury 17); старт — джанма-накшатра Луны (`MoonJanma`); уровни 1..=6, по умолчанию 3; первый период полный, включая часть до рождения (`FullPeriod`); 1 цикл. |
+| Йогини | 8 йогинь, цикл 36 лет (1..8 лет); старт `(номер_накшатры + 3) mod 8`, `0 → 8`; Санката = Раху; уровни 1..=3 (по умолчанию 3); 1 цикл; первый период полный. |
+| Чара-даша | Школа K.N. Rao по умолчанию: `CountMinusOne` (собственный знак = 12), без коррекции достоинства, антардаши `KnRaoNextSignLastOwn` (12 равных частей со следующего знака, знак MD последний), повтор длительностей во втором цикле (`Repeat`), соуправители — детерминированное `BphsStrongerSign` (занятость → число планет → тип знака → больший счёт → экзальтация); уровни 1..=3; требуются знаки всех 9 грах. |
+| Гочара | Опора — натальная Луна (D-1); узлы `NodeGocharaScheme::SaturnMarsLike` (`3,6,11`; ведха `12,9,5`); прямая ведха и исключения Sun↔Saturn, Moon↔Mercury включены; випарита-ведха выключена; отсчёт ведхи от натальной Луны (`VedhaReference::NatalMoon`); доступны `GocharaReference::{Lagna, Both}`, `SunLike`, `None`. |
+| Аштакаварга | Традиция Парашары/BPHS (гл. 66); 8 вкладчиков (7 планет + Лагна), Раху/Кету не участвуют. BAV считаются для 7 планет и Лагны; контрольные суммы BAV: `[48, 49, 39, 54, 56, 52, 39, 49]`. SAV — сумма BAV **семи планет** (Σ 337), BAV Лагны (Σ 49) в SAV по умолчанию не входит; явный флаг `with_lagna_bav_in_sav(true)` даёт Σ 386. Доступна традиция Варахамихиры (4 изменённые строки, те же суммы) и пользовательские таблицы с проверкой 12-битных масок и контрольных сумм. |
+| Даша/гочара/АВ — границы | Все интервалы `[start, end)`; момент на границе принадлежит следующему периоду. Даты даш — `JulianDate<Utc>`. |
+
+## Западный прогнозный слой `genitura::predictive` (v0.3)
+
+Прогнозные функции работают поверх готовой `NatalChart` и `&dyn Ephemeris`
+и не дублируют астрономию/дома/айанамши. Публичный API доступен в
+`genitura::predictive` и реэкспортируется корнем и `prelude`.
+
+```rust
+use genitura::prelude::*;
+
+// Транзиты на заданный момент в зодиаке натальной карты.
+let transit_moment = Moment::from_local(
+    CivilDateTime::parse_iso("2025-01-01T00:00:00")?,
+    TimeZone::Utc,
+    None,
+    AmbiguityPolicy::default(),
+)?;
+let transit = transit_chart(&ephemeris, &chart, &transit_moment, None, &TransitOptions::new())?;
+for aspect in transit.aspects() {
+    println!(
+        "{:?} → {:?}: {:?}, орбис {:.3}° ({:?})",
+        aspect.transit_point(),
+        aspect.natal_point(),
+        aspect.kind(),
+        aspect.orb_degrees(),
+        aspect.applying(),
+    );
+}
+
+// Вторичные прогрессии и солнечные дуги на возраст 30 лет.
+let target = JulianDate::<Utc>::from_jd(
+    chart.moment().utc().to_jd() + 30.0 * ProgressionYearLength::Tropical.days(),
+)?;
+let progressed = secondary_progressions(&chart, &ephemeris, target, &ProgressionOptions::new())?;
+println!("возраст: {:.4} лет", progressed.age_years());
+let directed = solar_arc_directions(&chart, &ephemeris, target, &SolarArcOptions::new())?;
+println!("солнечная дуга: {:.3}°", directed.arc_degrees());
+
+// Соляр и лунар. solar_return(…, 2025) ищет возврат около годовщины 2025 года.
+let solar = solar_return(&chart, &ephemeris, 2025, &ReturnOptions::new())?;
+println!("соляр: {:?}, отклонение по долготе {:.4}″", solar.kind(), solar.deviation_arcsec());
+let lunar = lunar_return(&chart, &ephemeris, target, &ReturnOptions::new())?;
+println!("лунар: {:?}, отклонение по долготе {:.4}″", lunar.kind(), lunar.deviation_arcsec());
+```
+
+### Ключевые соглашения и дефолты прогнозного слоя
+
+| Область | Значение по умолчанию / соглашение |
+|---|---|
+| Транзиты (`TransitOptions`) | Зодиак транзитной карты совпадает с зодиаком натальной; для сидерической карты тропические долготы проецируются вычитанием истинной айанамши **на транзитный момент**. Система позиций наследуется от натальной (`get_frame() == None`); топоцентрика без явного наблюдателя использует наблюдателя натальной карты. Набор точек — тела Солнце…Нептун (без Плутона, узлов и Лилит), мажорные аспекты с орбисами по умолчанию, граница орбиса включительна. Направление `Applying`/`Separating`/`Unknown` — по относительной скорости; для углов/жребиев без скорости и точного аспекта — `Unknown`. |
+| Вторичные прогрессии (`ProgressionOptions`) | Правило «1 день = 1 год»: `jd_prog = jd_birth + (jd_target − jd_birth) / year_length_days`. Длина года по умолчанию — средний тропический год `365.24219` (`ProgressionYearLength::Tropical`), альтернатива — юлианский `365.25` (`Julian`). Позиции по умолчанию геоцентрические; точки — Солнце…Нептун (без Плутона); углы по умолчанию не считаются (`ProgressedAngles::None`). Доступны `SolarArc` (натальные ASC/MC + разность прогрессированного и натального Солнца), `Naibod` (`0.9856° × возраст`) и `DailyHouses` (углы/дома на прогрессированный момент в месте рождения). |
+| Солнечные дуги (`SolarArcOptions`) | Дуга — `wrap360(прогрессированное Солнце − натальное Солнце)` в зодиаке натальной карты. Все натальные позиции смещаются на дугу; широта сохраняется, скорость/расстояние/движение обнуляются, `origin = Derived`; аспекты считаются между дирекционными точками. |
+| Соляры/лунары (`ReturnOptions`) | Возврат ищется по видимой **геоцентрической тропической** долготе (`apparent_position` с `None`); карта возврата строится в зодиаке натальной карты и проецируется айанамшей **момента возврата**. Место по умолчанию — место рождения; опции карты по умолчанию — опции натальной карты с зодиаком натальной. Допуск поиска корня по времени — `0.5` с (диапазон `(0, 3600]`). `solar_return` интерпретирует `year` как григорианский год годовщины по UTC (29 февраля → 28 февраля), ищет в окне ±10 суток; `solar_return_after` — первый возврат не раньше `target` в окне 370 суток; `lunar_return` — первый возврат не раньше `target` в окне 32 суток. `deviation_arcsec()` — отклонение фактической долготы тела от натальной цели в момент возврата. |
+| Приватность | Ручной `Debug` `TransitChart`, `ProgressedChart`, `DirectedChart` и `ReturnChart` редактирует моменты/данные рождения; `PredictivePosition` в `Debug` показывает точку и долготу/широту (результат карты может быть персональными данными). `VedicChart`/`VedicPoint` также содержат результат карты. |
+
 ## Данные и требования к каталогу
 
 Эфемеридные данные не входят в крейты и релизный архив `genitura`.
@@ -218,21 +465,24 @@ let ephemeris = OctantEphemeris::open_with_config("local-data/octant", &config)?
 
 | Фича | По умолчанию | Действие |
 |---|---|---|
-| `std` | да | Обязательна в v0.1; без неё — `compile_error!`. |
+| `std` | да | Обязательна; без неё — `compile_error!` в каждом крейте. |
 | `octant` | да | Подключает `genitura-octant` и типы `OctantEphemeris`, `OctantConfig`, `PlanetTheory`. Без неё можно работать с собственным `Ephemeris`. |
 | `simd` | да | Компилирует x86_64 SIMD-ядра и runtime-dispatch (AVX2+FMA → SSE4.1 → SSE2 → scalar). |
 | `force-scalar` | нет | Заставляет наши ядра выбирать scalar; SIMD-код остаётся скомпилированным. Внутренний SIMD Octant при этом не отключается. |
 
 `serde` и `parallel` (rayon), упомянутые в плане ADR для будущих версий,
-**в v0.1 не реализованы**: соответствующих Cargo-фич и реализаций
-`Serialize`/`Deserialize`/параллельных батчей нет.
+**в текущем состоянии (v0.1–v0.3) не реализованы**: соответствующих
+Cargo-фич и реализаций `Serialize`/`Deserialize`/параллельных батчей нет.
+`genitura-vedic` и `genitura-predictive` не добавляют новых Cargo-фич и
+внешних зависимостей (только внутренние крейты workspace).
 
 ## Точность, диапазон и ограничения
 
 - **Гарантированный диапазон:** моменты TT в
   `[1600-01-01T00:00:00 TT, 2401-01-01T00:00:00 TT)`. Вне диапазона —
   типизированная ошибка (`RangeError::OutsideGuaranteedRange` /
-  `TimeError::DeltaTUnavailable`), экстраполяции нет.
+  `TimeError::DeltaTUnavailable`), экстраполяции нет. Это ограничение
+  распространяется и на даши/гочару/прогнозные методы.
 - **ΔT:** историческая таблица S15.2020 (Morrison et al. 2021) для
   1600–2019; наблюдённые IERS EOP 20 C04 (DUT1 = UT1 − UTC) с 1972-01-01 по
   **2026-11-16** (неопределённость 0.02 с); после последней точки —
@@ -248,30 +498,142 @@ let ephemeris = OctantEphemeris::open_with_config("local-data/octant", &config)?
   Ephemeris для геоцентрической Луны составляет около 0.2″. Истинный узел
   Луны (оскулирующий, по состоянию Луны) на той же эпохе расходится с Swiss
   примерно на 4″; средний узел — около 0.03″; средняя Лилит — около 0.7″.
-  Подробности и фактические числа — в [отчёте о калибровке](docs/calibration/v0.1.md).
+  Подробности и фактические числа — в
+  [отчёте о калибровке v0.1](docs/calibration/v0.1.md) и
+  [отчёте v0.2–v0.3](docs/calibration/v0.2-v0.3.md).
 - **Модели:** нутация — IAU 2000B (77 членов, а не 2000A); уравнение
   равноденствий — приближение `Δψ · cos ε_true` без комплементарных членов
   (остаток порядка 0.002–0.003″ относительно SOFA/ERFA); гравитационное
   отклонение света не моделируется; движение полюсов не моделируется;
   высота наблюдателя трактуется как эллипсоидальная WGS84 (геоид не
   моделируется); топоцентрика использует вращение на GAST и WGS84.
-- **Точность в `BodyInfo.accuracy`:** в v0.1 адаптер возвращает
+- **Точность в `BodyInfo.accuracy`:** адаптер возвращает
   `Accuracy::Unspecified`; калибровочный реестр допусков ещё не утверждён.
-- **Не поддерживается в v0.1:** Хирон (нет источника данных), истинная
-  Лилит, минорные аспекты и гармоники, прогрессии, транзиты, накшатры,
-  варги, даши, интерпретации, UI/CLI/сервер, юлианский календарь на входе
-  (входные даты — только пролептический григорианский), `no_std`, WASM,
-  FFI. Плутон — только при наличии соответствующего контейнера и явной
-  конфигурации/наборе точек.
 - **Численная стабильность:** SIMD и scalar не гарантируют бит-в-бит
   совпадение на всех платформах; паритет контролируется тестами с явными
   допусками, скалярный путь — эталон.
+
+### Ограничения ведического слоя (v0.2–v0.3)
+
+- **Не реализованы и возвращают явную ошибку `Error::Input`:**
+  - `YearLength::SolarReturn { .. }`, `YearLength::SolarLongitude360`,
+    `YearLength::Tithi360` — поле `year_length` (переменные модели года
+    требуют эфемеридного `YearArithmetic`); работает только
+    `YearLength::FixedDays(_)`;
+  - `ArudhaMode::ExactLongitude` — поле `arudha.mode`;
+  - `CoLordPolicy::Stronger` — поле `arudha.co_lord_policy` (нет движка
+    силы планет);
+  - `SankataLords::RahuFirstHalfKetuSecond` — поле
+    `yogini.sankata_lords`.
+- **Арудхи:** только D-1 знаковый алгоритм; граха-арудхи и арудхи варг не
+  реализованы; `apply_exception(false)` — исследовательский режим.
+- **Накшатры:** только 27-накшатровая схема; Абхиджит и 28-схема не
+  реализованы (`NakshatraScheme` помечен `#[non_exhaustive]`).
+- **Варги:** реализован стандарт Парашары + перечисленные опции D2/D60;
+  альтернативные школьные схемы D3/D9/D10/D30 и др. не реализованы;
+  `VargaLongitudeMode` имеет только `ProportionalForward` (линейно вперёд
+  внутри части; `D30DegreeMap`/reverse-even для D30 не реализованы).
+- **Дришти:** только полные знаковые аспекты; частичные аспекты (BPHS 26.3),
+  точные вирупа/Drik Bala, Шадбала, йоги и специальные лагны не
+  реализованы. Раху/Кету — схема по умолчанию `SeventhOnly` (соглашение, не
+  буква BPHS 26).
+- **Панчанга:** отдельного модуля титхи/карана/йога/вара нет; `Vara`
+  доступен только как часть расчёта упаграх. Мурти, Тара-бала,
+  Сарватобхадра, аргалы не реализованы.
+- **Упаграхи:** временные упаграхи не определены в полярных широтах
+  (возвращается `NoSunriseOrSunset`, только солнечные); неклассический
+  `PolarFallback::EqualDayNight` включается только явно. `MandiScheme::FixedGhati`
+  — вторичная традиция, не сверенная с первоисточником; опции «6:00/18:00
+  LMT» нет. Численные эталоны упаграх сверяются с формулами/таблицами
+  соглашений, внешний оракул (JHora и т. п.) не использовался.
+- **Сударшана:** реализована только карта трёх колёс; **Сударшана-даша не
+  реализована**.
+- **Даши:** контрольные точки сверены с ручными расчётами/таблицами
+  `docs/conventions/vedic.md`, а не с внешним оракулом. `Bphs51` для
+  антардаш Чара-даши — упрощённая схема (12 равных частей; особые порядки
+  для фиксированных/двойственных знаков не реализованы). Для Чара-даши
+  требуются все 9 грах; `CoLordReason` сохраняет причину выбора
+  соуправителя.
+- **Аштакаварга:** реализованы только BAV/PAV/SAV (и BAV Лагны);
+  **шодхана (трикона/экадхипати) и шодхья-пинда не реализованы**; нет
+  Аштакаварги варг и классификации порогов BAV/SAV (возвращаются сырые
+  бинду). Традиция Варахамихиры отличается 4 строками при тех же суммах;
+  пользовательские таблицы валидируются по 12 битам и контрольным суммам.
+- **Гочара:** только знаковая модель (без орбисов); бинду подставляются
+  только через `gochara_with_ashtakavarga`; модификаторы силы/достоинства/
+  ретроградности не применяются.
+
+### Ограничения западного прогнозного слоя (v0.3)
+
+- Реализованы только транзиты, вторичные прогрессии, солнечные дуги,
+  соляры и лунары. Нет первичных дирекций, профекций, планетарных возвратов,
+  синастрии/композитов и интерпретаций (библиотека возвращает факторы, а не
+  предсказания).
+- Прогнозные карты поддерживают только `PositionFrame::ApparentGeocentric` и
+  `PositionFrame::ApparentTopocentric`; иные фреймы дают явную ошибку.
+  Транзитные точки по умолчанию — тела Солнце…Нептун; Плутон, узлы и
+  средняя Лилит включаются явным `PointSet`.
+- Вторичные прогрессии — только классическое «1 день = 1 год» с тропическим
+  (по умолчанию) или юлианским годом; произвольные `YearLength` из даш не
+  используются. Для `DailyHouses` требуются дома натальной карты.
+- Соляр/лунар ищется по видимой геоцентрической тропической долготе;
+  сидерическая долгота в карте возврата отличается от натальной на
+  прецессию за прошедшие годы — это ожидаемо. `solar_return` использует
+  `year` как год годовщины по UTC (для рождения около полуночи 1 января
+  возврат может попасть в соседний григорианский год); для поиска по
+  точному моменту используйте `solar_return_after`.
+- `ApplyingState::Unknown` возвращается для точек без скорости (углы,
+  жребии), при точном аспекте или нулевой относительной скорости.
+
+### Общие ограничения
+
+- **Не поддерживаются:** Хирон, истинная Лилит, Селена (нет источников
+  данных/моделей); Плутон — только при наличии соответствующего контейнера
+  и явной конфигурации/наборе точек; минорные аспекты и гармоники;
+  интерпретации, UI/CLI/сервер; юлианский календарь на входе (входные даты
+  — только пролептический григорианский); `no_std`, WASM, FFI.
+- **Данные IMCCE fetch-only:** VSOP2010/VSOP2013/TOP2013 не входят в
+  репозиторий/архив; их загрузка и соблюдение условий — ответственность
+  пользователя.
+- **`serde`/`parallel`:** не реализованы (см. выше); крейты не публикуются
+  в crates.io.
+- **Внешний оракул:** Swiss Ephemeris используется только в тестах как
+  внешний численный оракул; код и таблицы Swiss в поставку не входят.
+  Юридическая оценка хранения эталонных значений (ADR Q3) остаётся
+  открытым вопросом.
+
+## Дорожная карта
+
+- **`serde` и `parallel`:** опциональные фичи с валидирующей
+  десериализацией (`schema_version`, проверка инвариантов), батчевый
+  `rayon`-параллелизм с детерминированным порядком; сейчас отсутствуют.
+- **Fuzz/property-тесты и бенчмарки:** расширить property/fuzz-корпус на
+  новые типы-опции и валидаторы (даши, варги, Аштакаварга, возвраты),
+  добавить бенчмарки транзитов/прогрессий/возвратов и CI-матрицу фич.
+- **Расширение школьных вариантов:**
+  - `YearLength` с солнечным возвратом/360-днём/титхи через
+    `YearArithmetic`;
+  - движок силы планет для `CoLordPolicy::Stronger`, `ExactLongitude`
+    арудхи, шодхана/шодхья-пинда Аштакаварги, Сударшана-даша;
+  - 28-накшатровая схема/Абхиджит, панчанга, Шадбала/Дрик-бала, йоги,
+    дополнительные варианты варг и опции упаграх (включая 6:00/18:00 LMT);
+  - первичные дирекции/профекции и другие прогнозные методы по мере
+    утверждения.
+- **Юридическая проверка:** эталонные значения Swiss (Q3), условия IMCCE,
+  атрибуция VSOP87/ELP2000-82B, строка copyright в `LICENSE-MIT`.
+- **Калибровка:** расширить сетку 1600–2400 против JPL/Swiss для новых
+  слоёв, сверить спорные школьные правила с печатными критическими
+  изданиями BPHS/Phaladeepika/Brihat Jataka (см. `docs/conventions/vedic.md`
+  §12) и утвердить формальную таблицу допусков.
 
 ## Тестирование
 
 ```sh
 # Все тесты workspace, включая интеграционные с фактическими данными.
 GENITURA_TEST_DATA_DIR="$PWD/local-data/octant" cargo test --workspace
+
+# Doctests и примеры фасада.
+cargo test --doc -p genitura
 
 # Тесты адаптера с планетарными контейнерами (если они есть локально).
 GENITURA_OCTANT_TEST_PLANETARY_DIR="$PWD/local-data/octant" \
@@ -281,8 +643,10 @@ GENITURA_OCTANT_TEST_PLANETARY_DIR="$PWD/local-data/octant" \
 Без `GENITURA_TEST_DATA_DIR` интеграционные тесты с реальными данными
 печатают `skipping: ...` и не падают; без
 `GENITURA_OCTANT_TEST_PLANETARY_DIR` пропускаются планетарные тесты
-адаптера. Остальные тесты используют встроенные числовые фикстуры и/или
-копируют контейнеры из `vendor/octant`. Форматирование и линтер:
+адаптера. Тесты `genitura-vedic`/`genitura-predictive` и интеграционные
+тесты фасада `vedic_*`, `predictive` используют встроенные числовые
+фикстуры и/или копируют контейнеры из `vendor/octant`. Форматирование и
+линтер:
 
 ```sh
 cargo fmt --all -- --check
@@ -295,23 +659,29 @@ cargo clippy --workspace --all-targets -- -D warnings
   окружения, логирования и изменяемого глобального состояния.
 - Все отказы — типизированные ошибки; предупреждения о снижении точности
   возвращаются как данные (`Warning`) и попадают в `NatalChart::warnings()`.
-- `Debug` для `BirthData`, `NatalChart`, `Moment`, `TimeResolution` не
-  печатает персональные данные (используется `<redacted>`); сообщения
-  ошибок не эхоят сырые недоверенные строки.
+- `Debug` для `BirthData`, `NatalChart`, `Moment`, `TimeResolution`, а также
+  прогнозных карт (`TransitChart`, `ProgressedChart`, `DirectedChart`,
+  `ReturnChart`) не печатает персональные данные/моменты (используется
+  `<redacted>`); `PredictivePosition`, `VedicChart`/`VedicPoint` содержат
+  результат карты и должны рассматриваться как персональные данные при
+  логировании. Сообщения ошибок не эхоят сырые недоверенные строки.
 - `#![forbid(unsafe_code)]` во всех крейтах, кроме изолированного
   `genitura-kernels/src/x86_64.rs` (SIMD-интринсики с runtime-проверкой CPU).
 - Контейнеры Octant проверяются по SHA-256 payload и allowlist путей;
   каталог данных должен быть локальным и неизменяемым (см. выше).
 - Сторонние компоненты, данные и лицензии описаны в [NOTICE](NOTICE) и
   [PROVENANCE](crates/genitura-data/PROVENANCE.md); security-ревью —
-  [docs/security/review-0001.md](docs/security/review-0001.md).
+  [docs/security/review-0001.md](docs/security/review-0001.md). Слои
+  v0.2–v0.3 не добавляют сторонних зависимостей и данных; их правила
+  основаны на классических источниках из `docs/conventions/vedic.md`.
 
 ## Документация
 
 - [ADR-0001: Архитектура библиотеки](docs/adr/0001-architecture.md)
 - [Астрономические соглашения и формулы](docs/conventions/astronomy.md)
-- [Ведические соглашения (v0.2+)](docs/conventions/vedic.md)
+- [Ведические соглашения (v0.2–v0.3)](docs/conventions/vedic.md)
 - [Калибровка и точность v0.1](docs/calibration/v0.1.md)
+- [Калибровка и проверки v0.2–v0.3](docs/calibration/v0.2-v0.3.md)
 - [Журнал изменений](CHANGELOG.md)
 - [NOTICE: сторонние компоненты и данные](NOTICE)
 - [Происхождение данных `genitura-data`](crates/genitura-data/PROVENANCE.md)
