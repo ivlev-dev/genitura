@@ -1,0 +1,24 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/octant-core",
+    "crates/octant-data",
+    "crates/octant-series",
+    "crates/octant-vsop87",
+    "crates/octant-elp2000",
+    "crates/octant-planetary",
+    "crates/octant",
+    "crates/octant-tests",
+]
+# `xtask` is a standalone workspace so that it can be built and run before the
+# library crates exist (see xtask/Cargo.toml).
+exclude = ["xtask", "dist"]
+
+[workspace.dependencies]
+octant-core = { path = "crates/octant-core", version = "0.1.0" }
+octant-data = { path = "crates/octant-data", version = "0.1.0" }
+octant-series = { path = "crates/octant-series", version = "0.1.0", default-features = false }
+octant-vsop87 = { path = "crates/octant-vsop87", version = "0.1.0" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"

@@ -1,0 +1,407 @@
+//! `octant`: convenient re-exports for the Octant ephemeris theories.
+//!
+//! This facade ties together the workspace crates and re-exports the stable
+//! API for VSOP87 A–E, ELP2000-82B, VSOP2013/2010, TOP2013/2010 and the
+//! mixed-theory [`system`] module:
+//!
+//! * [`octant_core`] — [`JulianDate`], [`Tdb`], [`Cartesian`], [`Spherical`],
+//!   [`State`], [`Frame`], [`AU_KM`], [`JD_J2000`] and [`TimeError`].
+//! * [`octant_data`] — the `.octant` [`Container`], [`DataStore`], `DataRoot`,
+//!   `MmapStore`, `CopyStore`, [`Verify`], [`DataError`], `LoadError`,
+//!   [`sha256`] and [`verify_sha256`].
+//! * `octant_vsop87` — the VSOP87 evaluator, re-exported as [`vsop87`]; its
+//!   [`EvalError`] is re-exported at the crate root.
+//! * `octant_elp2000` — the Moon, re-exported as [`elp2000`] (feature
+//!   `elp2000`; its error type is `elp2000::EvalError`).
+//! * `octant_planetary` — VSOP2013/2010 and TOP2013/2010, re-exported as
+//!   [`planetary`] (feature `planetary`; its error type is
+//!   `planetary::EvalError`).
+//! * [`system`] — planets and the Moon in one call (feature `system`, default;
+//!   enables `std`, `planetary` and `elp2000`).
+//!
+//! The data are not bundled into the crate. Download/unpack the data archive
+//! (or use the vendored checkout tree), set `OCTANT_DATA_DIR` to the directory
+//! containing `vsop87a.octant` … `vsop87e.octant`, `elp82b.octant` and, if
+//! converted, the fetch-only planetary containers, and open files through the
+//! loaders or `open_from_env`.
+//!
+//! # Quick start: VSOP87
+//!
+//! ```no_run
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # #[cfg(all(feature = "vsop87a", feature = "mmap"))]
+//! # {
+//! use octant::{JulianDate, Vsop87};
+//! use octant::vsop87::a::{Body, File};
+//!
+//! let root = Vsop87::open("path/to/octant-data")?;
+//! let file = File::open(&root)?;
+//! let dataset = file.dataset()?;
+//! let state = dataset.state(Body::Earth, JulianDate::J2000)?;
+//! println!("x = {:.9} AU", state.position.x);
+//! # let _ = state;
+//! # }
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Quick start: Moon (ELP2000-82B)
+//!
+//! ```no_run
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # #[cfg(all(feature = "elp2000", feature = "mmap"))]
+//! # {
+//! use octant::JulianDate;
+//! use octant::elp2000::File;
+//!
+//! let file = File::open_from_env()?;
+//! let moon = file.dataset()?;
+//! let state = moon.state_cartesian(JulianDate::J2000)?;
+//! println!("X = {:.1} km", state.x_km);
+//! # let _ = state;
+//! # }
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Quick start: planetary theories (fetch-only data)
+//!
+//! ```no_run
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # #[cfg(all(feature = "planetary", feature = "mmap"))]
+//! # {
+//! use octant::JulianDate;
+//! use octant::planetary::{Body, File, Theory, Workspace};
+//!
+//! let file = File::open_from_env(Theory::Vsop2013)?;
+//! let dataset = file.dataset()?;
+//! let state = dataset.state(Body::Mars, JulianDate::J2000)?;
+//! let mut workspace = Workspace::new();
+//! let _ = dataset.state_with(Body::Mars, JulianDate::J2000, &mut workspace)?;
+//! println!("Mars x = {:.9} AU", state.position.x);
+//! # }
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Quick start: mixed systems
+//!
+//! With the `system` feature one [`System`](system::System) registers the
+//! planetary containers and the Moon, and evaluates a mixed target list into a
+//! date-major matrix:
+//!
+//! ```no_run
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # #[cfg(all(feature = "system", feature = "mmap"))]
+//! # {
+//! use octant::JulianDate;
+//! use octant::elp2000::File as MoonFile;
+//! use octant::planetary::{Body, File as PlanetFile, Theory};
+//! use octant::system::{Parallelism, System, Target};
+//!
+//! let vsop_file = PlanetFile::open_from_env(Theory::Vsop2013)?;
+//! let top_file = PlanetFile::open_from_env(Theory::Top2013)?;
+//! let moon_file = MoonFile::open_from_env()?;
+//! let vsop = vsop_file.dataset()?;
+//! let top = top_file.dataset()?;
+//! let moon = moon_file.dataset()?;
+//!
+//! let system = System::new()
+//!     .with_planetary(&vsop)
+//!     .with_planetary(&top)
+//!     .with_moon(&moon);
+//! let targets = [
+//!     Target::planet(Theory::Vsop2013, Body::Mars),
+//!     Target::planet(Theory::Top2013, Body::Neptune),
+//!     Target::moon(),
+//! ];
+//! let dates = [JulianDate::J2000];
+//! let batch = system.states_batch_vec(&targets, &dates, Parallelism::Auto)?;
+//! let mars = batch.get(0, 0).expect("in range");
+//! let mars_au = mars.to_cartesian_au().expect("au conversion");
+//! # let _ = mars_au;
+//! # }
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! See [`system`] for the full API, the date-major layout, units and the
+//! parallelism modes.
+//!
+//! # Frames, units and time
+//!
+//! All theories take [`JulianDate<Tdb>`] as input; there is no UTC/TT
+//! conversion and no light-time, aberration or nutation.
+//!
+//! | theory/module | frame | coordinates and units |
+//! |---|---|---|
+//! | [`vsop87::a`] / [`vsop87::c`] | heliocentric ecliptic J2000 / of date | Cartesian AU, AU/day |
+//! | [`vsop87::b`] / [`vsop87::d`] | heliocentric ecliptic J2000 / of date | spherical rad, AU; rad/day, AU/day |
+//! | [`vsop87::e`] | barycentric ecliptic J2000 | Cartesian AU, AU/day (includes Sun) |
+//! | [`elp2000`] | geocentric mean dynamical ecliptic J2000 | spherical arcsec, km; rates/day; Cartesian km, km/day |
+//! | [`planetary`] | heliocentric ecliptic J2000 | Cartesian AU, AU/day (`state_icrf` rotates to ICRF) |
+//! | [`system`] | per-slot source frame | planet: AU, AU/day; Moon: arcsec, km (see `SystemState::units`) |
+//!
+//! [`AU_KM`] is the exact IAU 2012 astronomical unit (`149 597 870.7 km`).
+//! `SystemState::to_cartesian_au()` normalises both slot kinds to au/au/day; a
+//! planetary slot is returned unchanged and a lunar slot is converted
+//! analytically, keeping its geocentric origin (the Moon is not shifted to the
+//! Sun). For the current `Planet` and `Moon` variants it always returns
+//! `Some`; the `Option` is kept because `SystemState` is `#[non_exhaustive]`
+//! and a future slot kind may have no au representation.
+//!
+//! All three theory families share the same validity/extrapolation contract:
+//! `validity()` returns `Option<(f64, f64)>` in JD (TDB) and `extrapolate()`
+//! returns a borrowed `Extrapolating<'_>` view whose evaluation methods skip
+//! the range check (`OutOfRange` is never returned by the view). VSOP87 variant
+//! `Dataset::validity()` returns `Some` only when every body shares the stored
+//! window (shipped variants have per-body windows, reachable through
+//! `container().body_validity(body_id)`); `Elp82b::validity()` returns `Some`
+//! with the lunar window; planetary is per body
+//! (`Planetary::validity(body) -> Option<(f64, f64)>`, `None` for a body absent
+//! from the theory). The view types are re-exported as `Extrapolating` from
+//! each crate (the VSOP87 one lives in each variant module, e.g.
+//! `vsop87::a::Extrapolating`).
+//!
+//! # Errors
+//!
+//! * [`EvalError`] at the crate root is the **VSOP87** error type
+//!   (`OutOfRange`, `LengthMismatch`); the Moon and planetary crates have their
+//!   own non-exhaustive `EvalError` types reachable as `elp2000::EvalError` and
+//!   `planetary::EvalError` (the latter adds `UnsupportedBody` and
+//!   `Degenerate`).
+//! * [`DataError`] covers malformed containers, checksum failures, schema/
+//!   theory/frame/units errors, validity errors (the container parser rejects
+//!   non-finite/inverted windows as `DataError::InvalidSection`; planetary also
+//!   rejects a stored window > 400 days from the documented theory window with
+//!   `DataError::TheoryWindowMismatch`).
+//! * `LoadError` (re-exported with `std`) covers environment/path/IO/mmap
+//!   errors, including `DataDirNotSet`, `DataDirRequiredForExplicitPath`,
+//!   `PathNotAllowed`, `SymlinkNotAllowed`, `TooLarge`,
+//!   `ConcurrentModification`, `MmapFailed`.
+//! * `system::SystemError` wraps planetary/lunar `EvalError`s and adds
+//!   request-validation errors; validation errors are raised before the first
+//!   output write, while wrapped evaluation errors (`Degenerate`, etc.) can
+//!   leave a partially written matrix.
+//!
+//! See `docs/developers.md` for error-handling patterns and the batch
+//! atomicity table.
+//!
+//! # Features
+//!
+//! | feature | default | effect |
+//! |---|---|---|
+//! | `std` | yes | `std` support; required by `mmap`, `simd`, `parallel`, `system` |
+//! | `mmap` | yes | memory-mapped file loading (propagates to theory crates) |
+//! | `copy-fallback` | no | read files into memory instead of mapping |
+//! | `libm` | no | `no_std` math for ELP/planetary and platform-quality `sin`/`cos` beyond `LIMIT` |
+//! | `simd` | yes | runtime SIMD dispatch in `octant-series` |
+//! | `force-scalar` | no | never select a SIMD kernel |
+//! | `parallel` | yes | rayon batch evaluation in the theory crates and `system` |
+//! | `bench-kernels` | no | cross-kernel measurement hooks (not stable) |
+//! | `vsop87a` … `vsop87e` | yes | VSOP87 variants |
+//! | `elp2000` | yes | re-export `octant-elp2000` |
+//! | `planetary` | yes | re-export `octant-planetary` |
+//! | `system` | yes | mixed-theory [`system`] module (`std` + `planetary` + `elp2000`) |
+//!
+//! Default features are `std`, `mmap`, `simd`, all five VSOP87 variants,
+//! `elp2000`, `planetary`, `system` and `parallel`.
+//!
+//! # Threading and performance
+//!
+//! Datasets are immutable after construction and safe to share on `&Dataset`.
+//! `octant-planetary` keeps one thread-local `Workspace` per worker under
+//! `std`; the `system` module keeps one thread-local `WorkerScratch`
+//! (`Workspace` + state staging buffer) per worker for `Parallelism::Dates`;
+//! VSOP87 and ELP evaluation need no mutable scratch. When `octant-planetary`
+//! or `system` initialises the global rayon pool first, it sizes it to physical
+//! CPU cores unless `RAYON_NUM_THREADS` (or legacy `RAYON_RS_NUM_CPUS`) is set;
+//! an already-initialised application pool is kept. `system` uses rayon only
+//! with the `parallel` feature and at least `PARALLEL_MIN_TASKS` (2) items on
+//! the chosen axis; `Parallelism::Sequential` never enters a pool. Measurements
+//! are documented in `docs/benchmarks.md`.
+//!
+//! # `unsafe`
+//!
+//! This crate and `system` are `#![forbid(unsafe_code)]`. The workspace
+//! allowlist is three files with five `#[allow(unsafe_code)]` attributes:
+//! `octant-data/src/mmap.rs` (1, read-only mmap),
+//! `octant-data/src/container.rs` (3, checked zero-copy
+//! `F64Array`/`I16Array`/`U16Array::as_slice` helpers) and
+//! `octant-series/src/sincos/x86.rs` (1, AVX2/SSE4.1 intrinsics reachable only
+//! through `is_x86_feature_detected!`). Every other crate is
+//! `#![forbid(unsafe_code)]`.
+//!
+//! # `no_std`
+//!
+//! Disable default features and enable the variants you need; then parse a
+//! container from a byte slice with `Dataset::from_bytes` or `from_store`. The
+//! portable `octant-series` kernel and `octant-vsop87` build without `libm`;
+//! enable it for platform-quality `sin`/`cos` when arguments exceed
+//! `octant_series::LIMIT`. The `elp2000` and `planetary` features require
+//! `libm` and an allocator in `no_std` builds, and `system` requires `std`:
+//!
+//! ```toml
+//! octant = { version = "0.1", default-features = false, features = ["vsop87a"] }
+//! # Lunar or planetary theories additionally need "libm":
+//! # features = ["libm", "vsop87a", "planetary"]
+//! ```
+//!
+//! `File`, `DataRoot` and `LoadError` are available only with `std`; without
+//! `std` use the container bytes directly with `from_bytes`/`from_store`.
+
+#![cfg_attr(not(feature = "std"), no_std)]
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+pub use octant_core::{
+    AU_KM, Cartesian, DAYS_PER_JULIAN_MILLENNIUM, Frame, JD_J2000, JulianDate, Scale, Spherical,
+    State, Tdb, TimeError,
+};
+#[cfg(all(feature = "std", feature = "copy-fallback"))]
+pub use octant_data::CopyStore;
+#[cfg(all(feature = "std", feature = "mmap"))]
+pub use octant_data::MmapStore;
+#[cfg(all(feature = "std", any(feature = "mmap", feature = "copy-fallback")))]
+pub use octant_data::Store;
+pub use octant_data::{
+    Container, DataError, DataStore, Header, Section, Verify, sha256, verify_sha256,
+};
+#[cfg(feature = "std")]
+pub use octant_data::{DEFAULT_MAX_FILE_SIZE, DataRoot, LoadError};
+pub use octant_vsop87::EvalError;
+pub use octant_vsop87::vsop87;
+
+#[cfg(feature = "elp2000")]
+pub use octant_elp2000 as elp2000;
+
+#[cfg(feature = "planetary")]
+pub use octant_planetary as planetary;
+
+#[cfg(feature = "system")]
+pub mod system;
+
+#[cfg(feature = "std")]
+use std::path::Path;
+
+/// Convenience entry point for the VSOP87 data directory.
+///
+/// The root must contain the bundled `vsop87a.octant` … `vsop87e.octant`
+/// files. Opening a file is done through the variant modules, for example
+/// `vsop87::a::File::open`.
+///
+/// Only available with the `std` feature.
+///
+/// # Examples
+///
+/// ```no_run
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # #[cfg(all(feature = "vsop87a", feature = "mmap"))]
+/// # {
+/// use octant::{JulianDate, Vsop87};
+/// use octant::vsop87::a::{Body, File};
+///
+/// let root = Vsop87::open("data/vsop87/octant")?;
+/// let file = File::open(&root)?;
+/// let dataset = file.dataset()?;
+/// let _state = dataset.state(Body::Earth, JulianDate::J2000)?;
+/// # }
+/// # Ok(())
+/// # }
+/// ```
+#[cfg(feature = "std")]
+#[derive(Clone, Copy, Debug)]
+pub struct Vsop87;
+
+#[cfg(feature = "std")]
+impl Vsop87 {
+    /// Canonicalises a data directory and returns a [`DataRoot`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoadError`] when the directory does not exist
+    /// (`LoadError::FileNotFound`), is not a directory (`LoadError::NotAFile`),
+    /// or cannot be canonicalised/read (`LoadError::Io`).
+    pub fn open(path: impl AsRef<Path>) -> Result<DataRoot, LoadError> {
+        DataRoot::new(path)
+    }
+
+    /// Opens the data directory named by `OCTANT_DATA_DIR`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoadError::DataDirNotSet`] when the variable is missing, and
+    /// the same path/IO errors as [`Vsop87::open`] otherwise.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # #[cfg(all(feature = "vsop87a", feature = "mmap"))]
+    /// # {
+    /// use octant::Vsop87;
+    ///
+    /// let root = Vsop87::open_from_env()?;
+    /// # let _ = root;
+    /// # }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn open_from_env() -> Result<DataRoot, LoadError> {
+        DataRoot::from_env()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn core_reexports_are_usable() {
+        let date = JulianDate::<Tdb>::from_jd(JD_J2000).expect("finite");
+        assert_eq!(date.julian_millennia(), 0.0);
+        let state = State::new(Cartesian::new(1.0, 2.0, 3.0), Cartesian::new(0.0, 0.0, 0.0));
+        assert_eq!(state.position_array(), [1.0, 2.0, 3.0]);
+        let spherical = Spherical::new(-0.5, 0.0, 1.0);
+        assert!(spherical.normalized_longitude() > 0.0);
+        let _ = Frame::HeliocentricEclipticJ2000;
+        let _ = Tdb;
+    }
+
+    #[cfg(feature = "vsop87a")]
+    #[test]
+    fn vsop87_a_is_reexported() {
+        assert_eq!(vsop87::a::Body::Earth.body_id(), 3);
+        assert_eq!(vsop87::a::THEORY_ID, 1);
+    }
+
+    #[cfg(feature = "elp2000")]
+    #[test]
+    fn elp2000_is_reexported() {
+        assert_eq!(elp2000::THEORY_ID, 10);
+        assert_eq!(elp2000::BODY_ID, 12);
+        assert_eq!(elp2000::FRAME, Frame::GeocentricEclipticJ2000);
+    }
+
+    #[cfg(feature = "planetary")]
+    #[test]
+    fn planetary_is_reexported() {
+        assert_eq!(planetary::Theory::Vsop2013.id(), 7);
+        assert_eq!(planetary::Body::Pluto.id(), 11);
+        assert_eq!(
+            planetary::Theory::Top2013.bodies().len(),
+            5,
+            "TOP holds Jupiter..Pluto only"
+        );
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn vsop87_open_rejects_missing_directory() {
+        let missing = std::env::temp_dir().join("octant-facade-definitely-missing");
+        assert!(matches!(
+            Vsop87::open(missing),
+            Err(LoadError::FileNotFound { .. })
+        ));
+    }
+}

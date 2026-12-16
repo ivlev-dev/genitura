@@ -1,0 +1,39 @@
+[package]
+name = "octant-tests"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Workspace-level integration tests and benchmarks for Octant v0.1 (VSOP87 A-E)"
+
+[lib]
+name = "octant_tests"
+path = "src/lib.rs"
+
+[dependencies]
+octant-core = { workspace = true }
+octant-data = { workspace = true }
+octant-vsop87 = { workspace = true }
+
+[features]
+default = ["bench-kernels"]
+# Cross-kernel benchmarks and accuracy tests (see docs/benchmarks.md).
+bench-kernels = ["octant-vsop87/bench-kernels"]
+parallel = ["octant-vsop87/parallel"]
+force-scalar = ["octant-vsop87/force-scalar"]
+
+[dev-dependencies]
+octant = { path = "../octant", version = "0.1.0" }
+criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "eval"
+harness = false
+
+[[bench]]
+name = "system"
+harness = false
+
+[lints]
+workspace = true

@@ -1,0 +1,26 @@
+# Normalize text, but never touch vendored/raw data or generated containers.
+* text=auto eol=lf
+*.rs text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+
+# Fixed-width VSOP87 source files: byte-exact, no EOL conversion.
+data/vsop87/VSOP87* -text
+data/vsop87/vsop87.* -text
+data/vsop87/README -text
+data/vsop87/SHA256SUMS -text
+data/vsop87/PROVENANCE.md -text
+
+# ELP2000-82B series and documentation: byte-exact, no EOL conversion.
+data/elp82b/ELP* -text
+data/elp82b/README -text
+data/elp82b/elp82b.ps binary
+data/elp82b/SHA256SUMS -text
+data/elp82b/PROVENANCE.md -text
+
+# Binary artifacts.
+*.octant binary
+*.tar.zst binary

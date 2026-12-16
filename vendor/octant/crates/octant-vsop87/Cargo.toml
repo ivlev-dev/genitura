@@ -1,0 +1,40 @@
+[package]
+name = "octant-vsop87"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+description = "VSOP87 A-E planetary theory evaluator for Octant"
+keywords = ["astronomy", "ephemeris", "vsop87", "planets"]
+categories = ["science", "no-std"]
+
+[dependencies]
+octant-core = { path = "../octant-core", version = "0.1.0", default-features = false }
+octant-data = { path = "../octant-data", version = "0.1.0", default-features = false }
+octant-series = { workspace = true, default-features = false }
+libm = { version = "=0.2.16", optional = true }
+rayon = { version = "=1.12.0", optional = true }
+
+[features]
+default = ["std", "mmap", "simd", "vsop87a", "vsop87b", "vsop87c", "vsop87d", "vsop87e"]
+std = ["octant-data/std", "octant-series/std"]
+mmap = ["std", "octant-data/mmap"]
+copy-fallback = ["std", "octant-data/copy-fallback"]
+libm = ["dep:libm", "octant-series/libm"]
+# Runtime SIMD dispatch (AVX2/SSE4.1) from `octant-series`.
+simd = ["std", "octant-series/simd"]
+# Never select a SIMD kernel. Only changes run-time selection, so the SIMD code
+# stays compiled and linted; CI uses it to exercise the portable path.
+force-scalar = ["octant-series/force-scalar"]
+# Evaluate batches of bodies on a rayon pool.
+parallel = ["std", "dep:rayon", "octant-data/parallel"]
+# Measurement hooks for benchmarks and cross-kernel tests (not a stable API).
+bench-kernels = []
+vsop87a = []
+vsop87b = []
+vsop87c = []
+vsop87d = []
+vsop87e = []
+
+[lints]
+workspace = true

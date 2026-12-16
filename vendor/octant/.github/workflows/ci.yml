@@ -1,0 +1,338 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  RUSTUP_TOOLCHAIN: 1.100.1
+
+jobs:
+  fmt:
+    name: fmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+      - run: cargo fmt --manifest-path xtask/Cargo.toml -- --check
+
+  clippy:
+    name: clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo clippy --manifest-path xtask/Cargo.toml --all-targets --locked -- -D warnings
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: tests (committed data is mandatory)
+        run: >-
+          OCTANT_REQUIRE_DATA=1 cargo test --workspace --all-features --locked
+          --exclude octant --exclude octant-planetary
+      - name: facade and planetary tests (fetch-only data stays optional)
+        run: cargo test -p octant -p octant-planetary --all-features --locked
+      - run: cargo test --manifest-path xtask/Cargo.toml --locked
+
+  properties:
+    name: parser properties
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo test -p octant-data --all-features --locked --test parser_properties
+      - run: cargo test -p octant-tests --all-features --locked --test traits
+
+  fuzz-like:
+    name: parser fuzz-like
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Generate a throwaway corpus and run the deterministic harness
+        env:
+          OCTANT_FUZZ_CORPUS_DIR: ${{ runner.temp }}/octant-fuzz-corpus
+        run: ./fuzz/run-fuzz-like.sh 200
+
+  deny:
+    name: advisories and licenses
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+      - name: Install cargo-deny 0.22.3
+        run: |
+          set -euo pipefail
+          version=0.22.3
+          asset="cargo-deny-${version}-x86_64-unknown-linux-musl"
+          url="https://github.com/EmbarkStudios/cargo-deny/releases/download/${version}/${asset}.tar.gz"
+          curl -fsSL "$url" -o /tmp/cargo-deny.tar.gz
+          echo "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c  /tmp/cargo-deny.tar.gz" \
+            | sha256sum -c -
+          tar -xzf /tmp/cargo-deny.tar.gz -C /tmp
+          mkdir -p "$RUNNER_TEMP/bin"
+          install -m 0755 "/tmp/${asset}/cargo-deny" "$RUNNER_TEMP/bin/cargo-deny"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: cargo deny check
+        run: cargo deny check
+
+  docs:
+    name: docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
+
+  data:
+    name: data reproducibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+      - run: cargo run --locked --manifest-path xtask/Cargo.toml -- check
+      - run: cargo run --locked --manifest-path xtask/Cargo.toml -- elp82b check --raw data/elp82b --out data/elp82b/octant
+      - name: Fail on generated diff
+        run: |
+          git diff --exit-code
+          test -z "$(git status --porcelain)"
+
+  package:
+    name: data archive
+    needs: data
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+      - run: sudo apt-get update && sudo apt-get install -y zstd
+      - run: ./scripts/package-data.sh --no-check
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: octant-data-v3
+          path: |
+            dist/octant-data-v3.tar.zst
+            dist/SHA256SUMS
+
+  feature-matrix:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: no features
+            cmd: cargo test -p octant --no-default-features --locked
+          - name: std only
+            cmd: cargo test -p octant --no-default-features --features std,vsop87a --locked
+          - name: mmap only
+            cmd: cargo test -p octant --no-default-features --features mmap,vsop87a --locked
+          - name: mmap + copy fallback
+            cmd: cargo test -p octant --no-default-features --features mmap,copy-fallback,vsop87a --locked
+          - name: data no_std
+            cmd: cargo test -p octant-data --no-default-features --locked
+          - name: integration oracle
+            cmd: cargo test -p octant-tests --test oracle --locked
+          - name: vsop87 libm smoke test
+            cmd: cargo test -p octant-vsop87 --no-default-features --features libm,vsop87a --test libm_smoke --locked
+          - name: elp2000 libm smoke test
+            cmd: cargo test -p octant-elp2000 --no-default-features --features libm --test libm_smoke --locked
+          - name: elp2000 portable kernels (no simd)
+            cmd: cargo test -p octant-elp2000 --no-default-features --features std,mmap --locked
+          - name: elp2000 parallel batch
+            cmd: cargo test -p octant-elp2000 --features parallel --test batch --test kernels --locked
+          - name: planetary portable kernels (no simd)
+            cmd: cargo test -p octant-planetary --no-default-features --features std,force-scalar --locked
+          - name: planetary libm smoke test
+            cmd: cargo test -p octant-planetary --no-default-features --features libm --test libm_smoke --locked
+          - name: planetary parallel batch
+            cmd: cargo test -p octant-planetary --features parallel --test batch --test kernels --locked
+          - name: planetary reference oracle
+            cmd: cargo test -p octant-planetary --release --test reference --locked
+          - name: elp2000 cross-kernel
+            cmd: cargo test -p octant-elp2000 --features bench-kernels --test kernels --locked
+          - name: portable kernels only (no simd code)
+            cmd: cargo test -p octant-vsop87 --no-default-features --features std,force-scalar,vsop87a --locked
+          - name: force scalar dispatch
+            cmd: cargo test -p octant-tests --features force-scalar --test oracle --test batch --test kernels --locked
+          - name: parallel batch
+            cmd: cargo test -p octant-tests --features parallel --test batch --test consistency --test kernels --locked
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: ${{ matrix.cmd }}
+
+  no-std:
+    name: no_std
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+          targets: thumbv7em-none-eabihf
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo build -p octant-data --no-default-features --target thumbv7em-none-eabihf --locked
+      - run: cargo build -p octant-series --no-default-features --target thumbv7em-none-eabihf --locked
+      - run: cargo build -p octant-vsop87 --no-default-features --features vsop87a --target thumbv7em-none-eabihf --locked
+      - run: cargo build -p octant --no-default-features --features vsop87a --target thumbv7em-none-eabihf --locked
+      - run: cargo build -p octant --no-default-features --features libm,vsop87a --target thumbv7em-none-eabihf --locked
+      - run: cargo build -p octant-elp2000 --no-default-features --features libm --target thumbv7em-none-eabihf --locked
+      - run: cargo build -p octant-planetary --no-default-features --features libm --target thumbv7em-none-eabihf --locked
+      - run: cargo build -p octant --no-default-features --features libm,elp2000,vsop87a --target thumbv7em-none-eabihf --locked
+      - run: cargo build -p octant --no-default-features --features libm,planetary --target thumbv7em-none-eabihf --locked
+
+  msrv:
+    name: MSRV 1.85
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: 1.85.0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.85.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo check --workspace --all-features --locked
+
+  benches:
+    name: bench build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo bench -p octant-tests --no-run --locked
+      - run: cargo bench -p octant-tests --no-run --features parallel --locked
+      - run: cargo bench -p octant-elp2000 --no-run --locked
+      - run: cargo bench -p octant-elp2000 --no-run --features bench-kernels --locked
+      - run: cargo bench -p octant-planetary --no-run --locked
+      - run: cargo bench -p octant-planetary --no-run --features parallel --locked
+
+  package-size:
+    name: crate contents
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: ./scripts/check-crate-contents.sh
+
+  unsafe-audit:
+    name: unsafe audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: unsafe is confined to the three documented files
+        run: |
+          set -euo pipefail
+          expected=$'crates/octant-data/src/container.rs\ncrates/octant-data/src/mmap.rs\ncrates/octant-series/src/sincos/x86.rs'
+          actual="$(grep -rl 'allow(unsafe_code)' crates --include='*.rs' | sort)"
+          printf 'unsafe allowlist:\n%s\n' "$actual"
+          if [ "$actual" != "$expected" ]; then
+            echo "error: the set of allow(unsafe_code) files changed." >&2
+            echo "Update docs/architecture.md (B10), this allowlist and the SAFETY notes." >&2
+            exit 1
+          fi
+          test "$(grep -c 'allow(unsafe_code)' crates/octant-data/src/mmap.rs)" -eq 1
+          test "$(grep -c 'allow(unsafe_code)' crates/octant-data/src/container.rs)" -eq 3
+          test "$(grep -c 'allow(unsafe_code)' crates/octant-series/src/sincos/x86.rs)" -eq 1
+      - name: no unsafe blocks outside the three sites
+        run: |
+          set -euo pipefail
+          matches="$(grep -rnE '\bunsafe[[:space:]]*\{' crates --include='*.rs' \
+            | grep -vE '^crates/(octant-data/src/container.rs|octant-data/src/mmap.rs|octant-series/src/sincos/x86.rs):' || true)"
+          if [ -n "$matches" ]; then
+            echo "$matches"
+            echo "error: unsafe blocks must not appear outside the three documented files" >&2
+            exit 1
+          fi
+      - name: crates forbid unsafe or keep a deny with the audited allowlist
+        run: |
+          set -euo pipefail
+          grep -q 'forbid(unsafe_code)' crates/octant-core/src/lib.rs
+          grep -q 'forbid(unsafe_code)' crates/octant/src/lib.rs
+          grep -q 'forbid(unsafe_code)' crates/octant-tests/src/lib.rs
+          grep -q 'forbid(unsafe_code)' crates/octant-vsop87/src/lib.rs
+          grep -q 'forbid(unsafe_code)' crates/octant-elp2000/src/lib.rs
+          grep -q 'forbid(unsafe_code)' crates/octant-planetary/src/lib.rs
+          grep -q 'deny(unsafe_code)' crates/octant-data/src/lib.rs
+          grep -q 'deny(unsafe_code)' crates/octant-series/src/lib.rs
+          ! grep -q 'forbid(unsafe_code)' crates/octant-data/src/lib.rs
+          ! grep -q 'forbid(unsafe_code)' crates/octant-series/src/lib.rs
+
+  generated-constants:
+    name: generated coefficients are current
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # The script pins the interpreter because `math.fma` is 3.13+; older
+      # Pythons use the Decimal fallback, which must produce the same file.
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+      - name: regenerate sin/cos coefficients
+        run: python3 scripts/gen_sincos.py
+      - name: fail on drift
+        run: |
+          git diff --exit-code -- crates/octant-series/src/sincos/coeffs.rs
+          test -f crates/octant-series/src/sincos/coeffs.rs
+      - name: portable FMA fallback writes the same file
+        run: |
+          python3 scripts/gen_sincos.py --portable-fma
+          git diff --exit-code -- crates/octant-series/src/sincos/coeffs.rs
+
+  perf-gate:
+    name: perf gate (non-blocking)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo test --release -p octant-tests --features bench-kernels --test perf -- --ignored --nocapture --test-threads=1
