@@ -11,9 +11,11 @@
 //! `octant`), айанамши ([`ayanamsha_value`], [`mean_ayanamsha_value`]) и
 //! таблицы ([`decan_at`], [`term_at`]) M4, а также углы ([`angles`],
 //! [`Angles`]), системы домов ([`houses()`]) и сборка карты ([`BirthData`],
-//! [`NatalChart`], [`NatalChartBuilder`]) M5, а также статический ведический
-//! слой v0.2-A ([`vedic`]: накшатры/пады, 16 варг, граха-/раши-дришти,
-//! [`VedicChart`]).
+//! [`NatalChart`], [`NatalChartBuilder`]) M5; ведический слой v0.2/v0.3
+//! ([`vedic`]: накшатры/пады, 16 варг, граха-/раши-дришти, [`VedicChart`],
+//! даши, гочара, Аштакаварга и другие производные) и западный прогнозный
+//! слой v0.3 ([`predictive`]: транзиты, вторичные прогрессии, солнечные
+//! дуги, соляры и лунары).
 //!
 //! # Пример: ядро
 //!
@@ -164,6 +166,15 @@ pub use genitura_core::*;
 pub use genitura_ephemeris::{Accuracy, BarycentricState, BodyInfo, Ephemeris, ValidityWindow};
 #[cfg(feature = "octant")]
 pub use genitura_octant::{OctantConfig, OctantEphemeris, PlanetTheory};
+pub use genitura_predictive::{
+    ApplyingState, DEFAULT_RETURN_TOLERANCE_SECONDS, DirectedChart, JULIAN_PROGRESSION_YEAR_DAYS,
+    LunarReturn, MAX_RETURN_TOLERANCE_SECONDS, NAIBOD_DEGREES_PER_YEAR, PredictivePosition,
+    ProgressedAngleValues, ProgressedAngles, ProgressedChart, ProgressionOptions,
+    ProgressionYearLength, ReturnChart, ReturnKind, ReturnOptions, SolarArcOptions, SolarReturn,
+    TROPICAL_PROGRESSION_YEAR_DAYS, TransitAspect, TransitChart, TransitOptions, lunar_return,
+    secondary_progressions, secondary_progressions_at, solar_arc_directions,
+    solar_arc_directions_at, solar_return, solar_return_after, transit_chart,
+};
 pub use genitura_time::{
     AmbiguityPolicy, CivilDateTime, DeltaT, FixedOffset, FoldChoice, GapChoice, Moment,
     ResolutionKind, TimeResolution, TimeZone, TzId, civil_from_julian_date, days_in_month, delta_t,
@@ -343,6 +354,52 @@ pub mod vedic {
     pub use genitura_vedic::*;
 }
 
+/// Западный прогнозный слой v0.3-Western: транзиты, вторичные прогрессии,
+/// солнечные дуги, соляры и лунары.
+///
+/// Все функции работают поверх готовой [`NatalChart`] и `&dyn Ephemeris`,
+/// не дублируя астрономию, дома и айанамши. Реэкспортирует публичный API
+/// `genitura-predictive`: [`transit_chart`], [`secondary_progressions`],
+/// [`solar_arc_directions`], [`solar_return`], [`lunar_return`] и их
+/// типы-опции/результаты.
+///
+/// # Пример
+///
+/// ```no_run
+/// use genitura::prelude::*;
+///
+/// fn demo(ephemeris: &dyn Ephemeris, natal: &NatalChart, moment: &Moment) {
+///     let transit = transit_chart(
+///         ephemeris,
+///         natal,
+///         moment,
+///         None,
+///         &TransitOptions::default(),
+///     )
+///     .unwrap();
+///     assert!(!transit.positions().is_empty());
+///
+///     let target = JulianDate::<Utc>::from_jd(
+///         natal.moment().utc().to_jd() + 30.0 * ProgressionYearLength::Tropical.days(),
+///     )
+///     .unwrap();
+///     let progressed = secondary_progressions(
+///         natal,
+///         ephemeris,
+///         target,
+///         &ProgressionOptions::default(),
+///     )
+///     .unwrap();
+///     assert!((progressed.age_years() - 30.0).abs() < 1e-9);
+///
+///     let solar = solar_return(natal, ephemeris, 2024, &ReturnOptions::default()).unwrap();
+///     assert_eq!(solar.kind(), ReturnKind::Solar);
+/// }
+/// ```
+pub mod predictive {
+    pub use genitura_predictive::*;
+}
+
 #[cfg(feature = "octant")]
 pub mod octant {
     //! Адаптер `OctantEphemeris`: единственная реализация [`crate::Ephemeris`] в
@@ -399,6 +456,13 @@ pub mod prelude {
         Tt, TzId, Ut1, Utc, ValidityWindow, Warning, WithWarnings, Zodiac, angles,
         apparent_position, ayanamsha_value, decan_at, horizon_events, horizontal_position, houses,
         mean_ayanamsha_value, mean_lilith, node_position, sidereal_time, term_at,
+    };
+    pub use crate::{
+        ApplyingState, DirectedChart, PredictivePosition, ProgressedAngleValues, ProgressedAngles,
+        ProgressedChart, ProgressionOptions, ProgressionYearLength, ReturnChart, ReturnKind,
+        ReturnOptions, SolarArcOptions, TransitAspect, TransitChart, TransitOptions, lunar_return,
+        secondary_progressions, secondary_progressions_at, solar_arc_directions,
+        solar_arc_directions_at, solar_return, solar_return_after, transit_chart,
     };
     pub use crate::{
         ArudhaOptions, ArudhaPadas, CoLordPolicy, DayWindow, Graha, HoraScheme, MandiScheme,

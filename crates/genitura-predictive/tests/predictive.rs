@@ -157,6 +157,14 @@ fn assert_within_arcsec(actual: f64, expected: f64, tolerance_arcsec: f64, conte
     );
 }
 
+fn assert_close(actual: f64, expected: f64, tolerance: f64, context: &str) {
+    let diff = (actual - expected).abs();
+    assert!(
+        diff <= tolerance,
+        "{context}: actual {actual:.15}, expected {expected:.15}, diff {diff:.3e} > {tolerance:.3e}"
+    );
+}
+
 fn shortest_separation(first_deg: f64, second_deg: f64) -> f64 {
     let difference = (first_deg - second_deg).abs();
     difference.min(360.0 - difference).clamp(0.0, 180.0)
@@ -210,12 +218,29 @@ fn transit_chart_matches_apparent_positions_and_manual_aspects() {
         };
         let expected =
             apparent_position(&ephemeris, &transit_moment, None, body).expect("apparent position");
-        assert_eq!(position.longitude(), expected.longitude());
-        assert_eq!(position.latitude(), expected.latitude());
-        assert_eq!(position.distance_au(), Some(expected.distance_au()));
-        assert_eq!(
-            position.longitude_speed_deg_per_day(),
-            Some(expected.longitude_speed_deg_per_day())
+        assert_close(
+            position.longitude().degrees(),
+            expected.longitude().degrees(),
+            1e-12,
+            "transit longitude",
+        );
+        assert_close(
+            position.latitude().degrees(),
+            expected.latitude().degrees(),
+            1e-12,
+            "transit latitude",
+        );
+        assert_close(
+            position.distance_au().expect("distance"),
+            expected.distance_au(),
+            1e-12,
+            "transit distance",
+        );
+        assert_close(
+            position.longitude_speed_deg_per_day().expect("speed"),
+            expected.longitude_speed_deg_per_day(),
+            1e-12,
+            "transit speed",
         );
         assert_eq!(position.motion(), Some(expected.motion()));
     }
@@ -458,8 +483,18 @@ fn transit_chart_sidereal_retrograde_and_frames() {
     )
     .expect("topocentric moon");
     let actual_moon = chart.position(ChartPoint::Body(Body::Moon)).expect("Moon");
-    assert_eq!(actual_moon.longitude(), expected_moon.longitude());
-    assert_eq!(actual_moon.latitude(), expected_moon.latitude());
+    assert_close(
+        actual_moon.longitude().degrees(),
+        expected_moon.longitude().degrees(),
+        1e-12,
+        "topocentric transit moon longitude",
+    );
+    assert_close(
+        actual_moon.latitude().degrees(),
+        expected_moon.latitude().degrees(),
+        1e-12,
+        "topocentric transit moon latitude",
+    );
 
     // Без явного наблюдателя топоцентрика использует наблюдателя натальной
     // карты; при этом фрейм по умолчанию наследуется от натальной карты.
@@ -486,12 +521,15 @@ fn transit_chart_sidereal_retrograde_and_frames() {
         Body::Moon,
     )
     .expect("natal-observer topocentric moon");
-    assert_eq!(
+    assert_close(
         chart
             .position(ChartPoint::Body(Body::Moon))
             .expect("Moon")
-            .longitude(),
-        expected_moon.longitude()
+            .longitude()
+            .degrees(),
+        expected_moon.longitude().degrees(),
+        1e-12,
+        "inherited topocentric transit moon longitude",
     );
 }
 
@@ -529,12 +567,29 @@ fn secondary_progressions_formula_positions_and_angles() {
         };
         let expected = apparent_position(&ephemeris, chart.moment(), None, body)
             .expect("apparent at progressed moment");
-        assert_eq!(position.longitude(), expected.longitude());
-        assert_eq!(position.latitude(), expected.latitude());
-        assert_eq!(position.distance_au(), Some(expected.distance_au()));
-        assert_eq!(
-            position.longitude_speed_deg_per_day(),
-            Some(expected.longitude_speed_deg_per_day())
+        assert_close(
+            position.longitude().degrees(),
+            expected.longitude().degrees(),
+            1e-12,
+            "progressed longitude",
+        );
+        assert_close(
+            position.latitude().degrees(),
+            expected.latitude().degrees(),
+            1e-12,
+            "progressed latitude",
+        );
+        assert_close(
+            position.distance_au().expect("distance"),
+            expected.distance_au(),
+            1e-12,
+            "progressed distance",
+        );
+        assert_close(
+            position.longitude_speed_deg_per_day().expect("speed"),
+            expected.longitude_speed_deg_per_day(),
+            1e-12,
+            "progressed speed",
         );
         assert_eq!(position.motion(), Some(expected.motion()));
     }

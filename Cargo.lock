@@ -65,6 +65,7 @@ dependencies = [
  "genitura-core",
  "genitura-ephemeris",
  "genitura-octant",
+ "genitura-predictive",
  "genitura-time",
  "genitura-vedic",
 ]
