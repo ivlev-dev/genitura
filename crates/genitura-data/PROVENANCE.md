@@ -57,3 +57,40 @@
 - Системная tzdb и переменная `TZ` не используются: `jiff` подключён с
   `default-features = false`, features `std` и `tzdb-bundle-always`.
 - Код: `TZDB_VERSION`.
+
+## Айанамши: якоря на J2000.0 TT (M4)
+
+- Источник значений: `docs/conventions/astronomy.md` §4.2, таблица
+  «J2000 TT mean» (Swiss Ephemeris 2.10.04, `swetest`, снято 2026-12-16;
+  сверено с `pyswisseph` 2.10.03 на 2026-12-17). Значения воспроизведены
+  по опубликованным определениям (IAE 1985/ICRC 1955–1956 для Лахири;
+  B. V. Raman; K. S. Krishnamurti; Synetic Vernal Point для
+  Фагана–Брэдли; Swami Sri Yukteswar, «The Holy Science»).
+- Эпоха якоря: J2000.0 TT, JD 2451545.0 TT.
+- Значения (средние, без нутации), градусы:
+  - `Lahiri` (Swiss ID 1): 23°51′25.5324″ = 23.857092333333334;
+  - `FaganBradley` (Swiss ID 0): 24°44′25.0799″ = 24.740299972222225;
+  - `Raman` (Swiss ID 3): 22°24′38.8476″ = 22.410791;
+  - `Krishnamurti` (Swiss ID 5): 23°45′36.8640″ = 23.76024;
+  - `Yukteshwar` (Swiss ID 7): 22°28′43.6908″ = 22.478803.
+- Код: `crates/genitura-data/src/ayanamsha.rs`, `AYANAMSHA_ANCHORS`,
+  `ayanamsha_anchor`.
+- Метод накопления (в `genitura-chart::ayanamsha`): средняя айанамша =
+  якорь + прецессия в долготе от J2000 к дате по IAU 2006 (P03,
+  традиционный метод: точка равноденствия даты прецессируется назад к
+  J2000 и проецируется на среднюю эклиптику J2000); истинная айанамша =
+  средняя + Δψ IAU 2000B. Таблицы/код Swiss не копируются; Swiss
+  используется только как внешний численный оракул в тестах.
+
+## Деканы и термины (M4)
+
+- Халдейские деканы и египетские термины: `docs/conventions/astronomy.md`
+  §6.6–6.7 (Ptolemy, *Tetrabiblos* I; Moira Lexicon; аль-Бируни
+  §§449–451; сверка сумм: Сатурн 57°, Юпитер 79°, Марс 66°, Венера 82°,
+  Меркурий 76°).
+- Птолемеевы термины: редакция Гефестиона по D. Houlding, «The
+  Transmission of Ptolemy's Terms», *Culture and Cosmos* (2007), Fig. 7,
+  приведена в `docs/conventions/astronomy.md` §6.7.
+- Снято: 2026-12-17. Границы целые, отрезки полуоткрытые `[start, end)`.
+- Код: `crates/genitura-data/src/tables.rs`, `DECAN_RULERS`,
+  `EGYPTIAN_TERMS`, `PTOLEMAIC_TERMS`.

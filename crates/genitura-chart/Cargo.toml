@@ -11,6 +11,7 @@ publish = false
 default = ["std"]
 std = [
     "genitura-core/std",
+    "genitura-data/std",
     "genitura-time/std",
     "genitura-astro/std",
     "genitura-ephemeris/std",
@@ -18,6 +19,7 @@ std = [
 
 [dependencies]
 genitura-core = { workspace = true }
+genitura-data = { workspace = true }
 genitura-time = { workspace = true }
 genitura-astro = { workspace = true }
 genitura-ephemeris = { workspace = true }
