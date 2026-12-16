@@ -9,7 +9,8 @@
 //! [`sidereal_time`], [`node_position`], [`mean_lilith`], [`horizon_events`],
 //! [`astro`]), адаптер Octant ([`octant`], [`OctantEphemeris`] под фичей
 //! `octant`), айанамши ([`ayanamsha_value`], [`mean_ayanamsha_value`]) и
-//! таблицы ([`decan_at`], [`term_at`]) M4.
+//! таблицы ([`decan_at`], [`term_at`]) M4, а также углы ([`angles`],
+//! [`Angles`]) и системы домов ([`houses()`]) M5.
 //!
 //! # Пример: ядро
 //!
@@ -70,6 +71,34 @@
 //! assert_eq!((term.start_degree(), term.end_degree()), (6.0, 12.0));
 //! ```
 //!
+//! # Пример: углы и дома
+//!
+//! ```
+//! use genitura::prelude::*;
+//!
+//! let civil = CivilDateTime::parse_iso("2000-01-01T12:00:00").unwrap();
+//! let moment =
+//!     Moment::from_local(civil, TimeZone::Utc, None, AmbiguityPolicy::default()).unwrap();
+//! let observer = Observer::new(
+//!     GeographicLatitude::from_degrees(51.5).unwrap(),
+//!     GeographicLongitude::from_degrees(0.0).unwrap(),
+//!     0.0,
+//! )
+//! .unwrap();
+//! let angles = angles(&moment, &observer, Zodiac::Tropical).unwrap();
+//! let houses = houses(
+//!     &moment,
+//!     &observer,
+//!     Zodiac::Tropical,
+//!     &HouseOptions::new(HouseSystem::Placidus),
+//! )
+//! .unwrap();
+//! assert_eq!(houses.value.system(), HouseSystem::Placidus);
+//! assert!(houses.warnings.is_empty());
+//! assert!((0.0..360.0).contains(&angles.ascendant().degrees()));
+//! assert!((0.0..360.0).contains(&houses.value.boundaries()[0].degrees()));
+//! ```
+//!
 //! # Пример: звёздное время и средняя Лилит
 //!
 //! ```
@@ -99,7 +128,9 @@ pub use genitura_astro::{
     horizon_events, horizontal_position, local_sidereal_time, mean_lilith, node_position,
     sidereal_time,
 };
-pub use genitura_chart::{ayanamsha_value, decan_at, mean_ayanamsha_value, term_at};
+pub use genitura_chart::{
+    Angles, angles, ayanamsha_value, decan_at, houses, mean_ayanamsha_value, term_at,
+};
 pub use genitura_core::*;
 pub use genitura_ephemeris::{Accuracy, BarycentricState, BodyInfo, Ephemeris, ValidityWindow};
 #[cfg(feature = "octant")]
@@ -167,18 +198,18 @@ pub mod octant {
 /// Часто используемые типы и трейты.
 pub mod prelude {
     pub use crate::{
-        Accuracy, AmbiguityPolicy, ApparentPosition, Aspect, AspectKind, AspectOptions, Ayanamsha,
-        AyanamshaValue, BarycentricState, Body, BodyInfo, ChartOptions, ChartPoint, CivilDateTime,
-        ClassicalPlanet, Decan, DeltaT, DeltaTSource, DerivedPosition, EclipticLatitude,
-        EclipticLongitude, Ephemeris, EphemerisPoint, Error, FixedOffset, FoldChoice, GapChoice,
-        GeographicLatitude, GeographicLongitude, HorizonEvent, HorizonEventKind, HorizonOptions,
-        HorizontalPosition, HouseFallback, HouseNumber, HouseOptions, HouseSystem, Houses,
-        JulianDate, LilithKind, LotKind, Moment, Motion, Node, Observer, PointPosition, PointSet,
-        PositionFrame, PositionOrigin, Positions, Provenance, ResolutionKind, SiderealTime, Sign,
-        Tdb, Term, TermsScheme, TimeError, TimeResolution, TimeScale, TimeZone, Tt, TzId, Ut1, Utc,
-        ValidityWindow, Warning, WithWarnings, Zodiac, apparent_position, ayanamsha_value,
-        decan_at, horizon_events, horizontal_position, mean_ayanamsha_value, mean_lilith,
-        node_position, sidereal_time, term_at,
+        Accuracy, AmbiguityPolicy, Angles, ApparentPosition, Aspect, AspectKind, AspectOptions,
+        Ayanamsha, AyanamshaValue, BarycentricState, Body, BodyInfo, ChartOptions, ChartPoint,
+        CivilDateTime, ClassicalPlanet, Decan, DeltaT, DeltaTSource, DerivedPosition,
+        EclipticLatitude, EclipticLongitude, Ephemeris, EphemerisPoint, Error, FixedOffset,
+        FoldChoice, GapChoice, GeographicLatitude, GeographicLongitude, HorizonEvent,
+        HorizonEventKind, HorizonOptions, HorizontalPosition, HouseFallback, HouseNumber,
+        HouseOptions, HouseSystem, Houses, JulianDate, LilithKind, LotKind, Moment, Motion, Node,
+        Observer, PointPosition, PointSet, PositionFrame, PositionOrigin, Positions, Provenance,
+        ResolutionKind, SiderealTime, Sign, Tdb, Term, TermsScheme, TimeError, TimeResolution,
+        TimeScale, TimeZone, Tt, TzId, Ut1, Utc, ValidityWindow, Warning, WithWarnings, Zodiac,
+        angles, apparent_position, ayanamsha_value, decan_at, horizon_events, horizontal_position,
+        houses, mean_ayanamsha_value, mean_lilith, node_position, sidereal_time, term_at,
     };
     #[cfg(feature = "octant")]
     pub use crate::{OctantConfig, OctantEphemeris, PlanetTheory};
