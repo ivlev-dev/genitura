@@ -8,7 +8,7 @@ license.workspace = true
 publish = false
 
 [features]
-default = ["std"]
+default = ["std", "simd"]
 std = [
     "genitura-core/std",
     "genitura-data/std",
