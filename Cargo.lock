@@ -123,6 +123,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "genitura-predictive"
+version = "0.1.0"
+dependencies = [
+ "genitura-astro",
+ "genitura-chart",
+ "genitura-core",
+ "genitura-ephemeris",
+ "genitura-octant",
+ "genitura-time",
+]
+
+[[package]]
 name = "genitura-testkit"
 version = "0.1.0"
 dependencies = [

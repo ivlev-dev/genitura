@@ -1,0 +1,577 @@
+//! Соляры (солнечные возвраты) и лунары (лунные возвраты).
+//!
+//! # Определение возврата
+//!
+//! Возврат ищется по видимой **геоцентрической тропической** долготе:
+//! момент `t` (UTC) является солнечным (лунным) возвратом, если
+//! `apparent_position(ephemeris, t, None, Sun/Moon)` равен натальной
+//! тропической геоцентрической долготе того же тела. Натальная долгота
+//! восстанавливается из геоцентрической [`NatalChart`] как
+//! `сидерическая + айанамша натального момента` (для тропической карты —
+//! как сохранённая долгота); для топоцентрической натальной карты либо при
+//! отсутствии тела в позициях она пересчитывается геоцентрически на
+//! натальный момент.
+//!
+//! Карта возврата всегда строится в зодиаке натальной карты: для
+//! сидерической натальной карты возврат всё равно находится по тропической
+//! долготе, а карта возврата проецируется на айанамшу **момента возврата**
+//! (поэтому сидерическая долгота Солнца/Луны в карте возврата отличается от
+//! натальной на прецессию за прошедшие годы — это ожидаемо).
+//!
+//! # Параметр `year` у [`solar_return`]
+//!
+//! `year` — григорианский год **годовщины** (приблизительной даты дня
+//! рождения в UTC): якорь берётся по UTC-гражданской дате натального момента
+//! в году `year` (29 февраля в невисокосный год заменяется на 28 февраля), и
+//! корень ищется в окне `±10` суток вокруг якоря. Поэтому для рождения около
+//! полуночи 1 января точный момент возврата может попасть в соседний
+//! григорианский год (например, для 2000-01-01 12:00 UTC возврат «за 2025
+//! год» происходит 2024-12-31 13:32 UTC). Для поиска по точному моменту
+//! используйте [`solar_return_after`].
+//!
+//! # Поиск корня и допуск
+//!
+//! Используется гибридный метод секущих с бисекцией (bracketed secant) по
+//! знаковой разности долгот с контролем ширины интервала по времени
+//! [`ReturnOptions::get_tolerance_seconds`] (по умолчанию 0.5 с; при скорости
+//! Солнца ~1°/сутки это <0.03″ по долготе, для Луны ~0.55″/с — <0.3″).
+//! Выход за гарантированный диапазон/окно валидности эфемериды и отсутствие
+//! корня в окне поиска дают типизированные ошибки.
+//!
+//! [`solar_return_after`] возвращает первый солнечный возврат не раньше
+//! `target` (окно поиска 370 суток), [`lunar_return`] — первый лунный возврат
+//! не раньше `target` (окно поиска 32 суток, период Луны ~27.3 суток).
+
+use std::fmt;
+
+use genitura_astro::apparent_position;
+use genitura_chart::{BirthData, NatalChart};
+use genitura_core::{
+    Body, ChartOptions, EclipticLongitude, Error, InputError, JulianDate, Observer, Utc, Zodiac,
+};
+use genitura_ephemeris::Ephemeris;
+use genitura_time::{
+    CivilDateTime, Moment, civil_from_julian_date, days_in_month, julian_date_from_civil,
+};
+
+use crate::util::{natal_tropical_geocentric_longitude, wrap_degrees_180};
+
+/// Допуск поиска корня по умолчанию, секунды времени.
+pub const DEFAULT_RETURN_TOLERANCE_SECONDS: f64 = 0.5;
+/// Максимально допустимый пользовательский допуск поиска корня, секунды.
+pub const MAX_RETURN_TOLERANCE_SECONDS: f64 = 3600.0;
+/// Максимальное число итераций бисекции.
+const MAX_ROOT_ITERATIONS: usize = 80;
+
+/// Вид возврата.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ReturnKind {
+    /// Солнечный возврат (соляр).
+    Solar,
+    /// Лунный возврат (лунар).
+    Lunar,
+}
+
+/// Опции расчёта солнечного или лунного возврата.
+///
+/// Поля приватны; доступны builder-методы и геттеры. `Debug` безопасен:
+/// [`Observer`] и [`ChartOptions`] редактируют/не содержат персональных данных.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReturnOptions {
+    observer: Option<Observer>,
+    chart_options: Option<ChartOptions>,
+    tolerance_seconds: f64,
+}
+
+impl ReturnOptions {
+    /// Опции по умолчанию: место возврата — место рождения (наблюдатель
+    /// натальной карты), опции карты возврата — опции натальной карты с
+    /// зодиаком натальной карты, допуск поиска 0.5 с.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Явно задаёт место расчёта карты возврата.
+    pub fn observer(mut self, observer: Observer) -> Self {
+        self.observer = Some(observer);
+        self
+    }
+
+    /// Задаёт опции карты возврата.
+    ///
+    /// Зодиак переопределяется на зодиак натальной карты при построении
+    /// карты возврата.
+    pub fn chart_options(mut self, chart_options: ChartOptions) -> Self {
+        self.chart_options = Some(chart_options);
+        self
+    }
+
+    /// Задаёт допуск поиска корня по времени в секундах.
+    ///
+    /// Допустимый диапазон: конечное значение в `(0, 3600]` секунд.
+    pub fn tolerance_seconds(mut self, seconds: f64) -> Result<Self, Error> {
+        validate_tolerance_seconds(seconds)?;
+        self.tolerance_seconds = seconds;
+        Ok(self)
+    }
+
+    /// Явно заданное место возврата, если оно есть.
+    pub fn get_observer(&self) -> Option<Observer> {
+        self.observer
+    }
+
+    /// Явно заданные опции карты возврата, если они есть.
+    pub fn get_chart_options(&self) -> Option<&ChartOptions> {
+        self.chart_options.as_ref()
+    }
+
+    /// Допуск поиска корня по времени в секундах.
+    pub fn get_tolerance_seconds(&self) -> f64 {
+        self.tolerance_seconds
+    }
+}
+
+impl Default for ReturnOptions {
+    fn default() -> Self {
+        Self {
+            observer: None,
+            chart_options: None,
+            tolerance_seconds: DEFAULT_RETURN_TOLERANCE_SECONDS,
+        }
+    }
+}
+
+/// Результат расчёта возврата: карта возврата и отклонение по долготе.
+///
+/// [`Debug`] не раскрывает данные рождения: вложенная [`NatalChart`] имеет
+/// редактированный `Debug`.
+#[derive(Clone, PartialEq)]
+pub struct ReturnChart {
+    kind: ReturnKind,
+    chart: NatalChart,
+    deviation_arcsec: f64,
+}
+
+/// Синоним [`ReturnChart`] для солнечного возврата.
+pub type SolarReturn = ReturnChart;
+/// Синоним [`ReturnChart`] для лунного возврата.
+pub type LunarReturn = ReturnChart;
+
+impl fmt::Debug for ReturnChart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReturnChart")
+            .field("kind", &self.kind)
+            .field("deviation_arcsec", &self.deviation_arcsec)
+            .field("chart", &self.chart)
+            .finish()
+    }
+}
+
+impl ReturnChart {
+    /// Вид возврата.
+    pub fn kind(&self) -> ReturnKind {
+        self.kind
+    }
+
+    /// Карта возврата, построенная на момент возврата.
+    pub fn chart(&self) -> &NatalChart {
+        &self.chart
+    }
+
+    /// Извлекает карту возврата, отбрасывая метаданные возврата.
+    pub fn into_chart(self) -> NatalChart {
+        self.chart
+    }
+
+    /// Момент возврата (из карты возврата).
+    pub fn moment(&self) -> &Moment {
+        self.chart.moment()
+    }
+
+    /// Зодиак карты возврата (совпадает с зодиаком натальной карты).
+    pub fn zodiac(&self) -> Zodiac {
+        self.chart.zodiac()
+    }
+
+    /// Отклонение фактической геоцентрической тропической долготы тела в
+    /// момент возврата от натальной целевой долготы:
+    /// `wrap180(actual − target) × 3600`, угловые секунды.
+    pub fn deviation_arcsec(&self) -> f64 {
+        self.deviation_arcsec
+    }
+}
+
+fn validate_tolerance_seconds(seconds: f64) -> Result<f64, Error> {
+    if !seconds.is_finite() {
+        return Err(Error::Input(InputError::NonFinite {
+            field: "return_tolerance_seconds",
+        }));
+    }
+    if seconds <= 0.0 || seconds > MAX_RETURN_TOLERANCE_SECONDS {
+        return Err(Error::Input(InputError::OutOfRange {
+            field: "return_tolerance_seconds",
+        }));
+    }
+    Ok(seconds)
+}
+
+fn body_longitude_diff(
+    ephemeris: &dyn Ephemeris,
+    jd_utc: f64,
+    body: Body,
+    target: EclipticLongitude,
+) -> Result<f64, Error> {
+    let utc = JulianDate::<Utc>::from_jd(jd_utc)?;
+    let moment = Moment::from_utc(utc)?;
+    let actual = apparent_position(ephemeris, &moment, None, body)?.longitude();
+    let difference = wrap_degrees_180(actual.degrees() - target.degrees());
+    if !difference.is_finite() {
+        return Err(Error::Input(InputError::NonFinite {
+            field: "return_longitude_difference",
+        }));
+    }
+    Ok(difference)
+}
+
+fn bisect_crossing<F>(
+    f: &mut F,
+    mut lo: f64,
+    mut hi: f64,
+    tolerance_days: f64,
+    field: &'static str,
+) -> Result<f64, Error>
+where
+    F: FnMut(f64) -> Result<f64, Error>,
+{
+    if !lo.is_finite() || !hi.is_finite() || hi <= lo {
+        return Err(Error::Input(InputError::InvalidValue {
+            field,
+            message: "invalid search bracket",
+        }));
+    }
+    let mut f_lo = f(lo)?;
+    let mut f_hi = f(hi)?;
+    if f_lo > 0.0 || f_hi < 0.0 {
+        return Err(Error::Input(InputError::InvalidValue {
+            field,
+            message: "return is not bracketed",
+        }));
+    }
+    if f_lo == 0.0 {
+        return Ok(lo);
+    }
+    if f_hi == 0.0 {
+        return Ok(hi);
+    }
+    let mut iterations = 0usize;
+    while hi - lo > tolerance_days {
+        if iterations >= MAX_ROOT_ITERATIONS {
+            return Err(Error::Input(InputError::InvalidValue {
+                field,
+                message: "return root search did not converge",
+            }));
+        }
+        // Секущая по концам интервала; каждый четвёртый шаг и случаи
+        // выхода кандидата за скобку — обычная бисекция.
+        let candidate = if iterations % 4 == 3 {
+            lo + 0.5 * (hi - lo)
+        } else {
+            let denominator = f_hi - f_lo;
+            if denominator.is_finite() && denominator > 0.0 {
+                let secant = lo - f_lo * (hi - lo) / denominator;
+                if secant > lo && secant < hi {
+                    secant
+                } else {
+                    lo + 0.5 * (hi - lo)
+                }
+            } else {
+                lo + 0.5 * (hi - lo)
+            }
+        };
+        let f_candidate = f(candidate)?;
+        if f_candidate == 0.0 {
+            return Ok(candidate);
+        }
+        if f_candidate < 0.0 {
+            lo = candidate;
+            f_lo = f_candidate;
+        } else {
+            hi = candidate;
+            f_hi = f_candidate;
+        }
+        iterations += 1;
+    }
+    Ok(lo + 0.5 * (hi - lo))
+}
+
+fn find_crossing_up<F>(
+    f: &mut F,
+    start: f64,
+    span_days: f64,
+    step_days: f64,
+    tolerance_days: f64,
+    field: &'static str,
+) -> Result<f64, Error>
+where
+    F: FnMut(f64) -> Result<f64, Error>,
+{
+    if !start.is_finite() || !span_days.is_finite() || !step_days.is_finite() || step_days <= 0.0 {
+        return Err(Error::Input(InputError::InvalidValue {
+            field,
+            message: "invalid search window",
+        }));
+    }
+    let first_value = f(start)?;
+    if first_value == 0.0 {
+        return Ok(start);
+    }
+    let max_steps = (span_days / step_days).ceil();
+    if !max_steps.is_finite() || max_steps <= 0.0 || max_steps > 1_000_000.0 {
+        return Err(Error::Input(InputError::InvalidValue {
+            field,
+            message: "invalid search window",
+        }));
+    }
+    let max_steps = max_steps as u64;
+    let mut previous_t = start;
+    let mut previous_value = first_value;
+    for index in 1..=max_steps {
+        let current_t = start + index as f64 * step_days;
+        let current_value = f(current_t)?;
+        if previous_value <= 0.0 && current_value >= 0.0 && current_value > previous_value {
+            return bisect_crossing(f, previous_t, current_t, tolerance_days, field);
+        }
+        previous_t = current_t;
+        previous_value = current_value;
+    }
+    Err(Error::Input(InputError::InvalidValue {
+        field,
+        message: "no return found in search window",
+    }))
+}
+
+fn solar_anchor_jd(natal: &NatalChart, year: i32) -> Result<f64, Error> {
+    let natal_civil = civil_from_julian_date(natal.moment().utc().to_jd())?;
+    let month = natal_civil.month();
+    let max_day = days_in_month(year, month).ok_or(Error::Input(InputError::InvalidValue {
+        field: "solar_return.year",
+        message: "invalid anniversary date",
+    }))?;
+    let day = natal_civil.day().min(max_day);
+    let civil = CivilDateTime::new(
+        year,
+        month,
+        day,
+        natal_civil.hour(),
+        natal_civil.minute(),
+        natal_civil.second(),
+    )?
+    .with_nanosecond(natal_civil.nanosecond())?;
+    Ok(julian_date_from_civil(&civil))
+}
+
+fn build_return_chart(
+    ephemeris: &dyn Ephemeris,
+    natal: &NatalChart,
+    kind: ReturnKind,
+    root_jd: f64,
+    body: Body,
+    target: EclipticLongitude,
+    options: &ReturnOptions,
+) -> Result<ReturnChart, Error> {
+    let utc = JulianDate::<Utc>::from_jd(root_jd)?;
+    let moment = Moment::from_utc(utc)?;
+    let actual = apparent_position(ephemeris, &moment, None, body)?.longitude();
+    let deviation_deg = wrap_degrees_180(actual.degrees() - target.degrees());
+    let deviation_arcsec = deviation_deg * 3600.0;
+    if !deviation_arcsec.is_finite() {
+        return Err(Error::Input(InputError::NonFinite {
+            field: "return_deviation_arcsec",
+        }));
+    }
+
+    let observer = options
+        .get_observer()
+        .unwrap_or_else(|| *natal.birth().observer());
+    let birth = BirthData::builder()
+        .utc(moment.utc())
+        .observer(observer)
+        .build()?;
+    let mut chart_options = options
+        .get_chart_options()
+        .cloned()
+        .unwrap_or_else(|| natal.options().clone());
+    chart_options = chart_options.zodiac(natal.zodiac());
+    let chart = NatalChart::compute(ephemeris, &birth, &chart_options)?;
+
+    Ok(ReturnChart {
+        kind,
+        chart,
+        deviation_arcsec,
+    })
+}
+
+/// Ищет солнечный возврат, ближайший к дню рождения в григорианском году
+/// `year` (см. соглашение о `year` в документации модуля).
+///
+/// # Ошибки
+///
+/// * [`Error::Range`]/[`Error::Time`] — якорь или момент возврата вне
+///   гарантированного диапазона.
+/// * [`Error::Ephemeris`] — ошибка движка (включая `OutOfValidity`,
+///   `UnsupportedBody`, `Backend`).
+/// * [`Error::Input`] — недопустимый допуск, некорректный год или корень не
+///   найден в окне `±10` суток.
+pub fn solar_return(
+    natal: &NatalChart,
+    ephemeris: &dyn Ephemeris,
+    year: i32,
+    options: &ReturnOptions,
+) -> Result<ReturnChart, Error> {
+    let tolerance_seconds = validate_tolerance_seconds(options.get_tolerance_seconds())?;
+    let tolerance_days = tolerance_seconds / 86_400.0;
+    let target = natal_tropical_geocentric_longitude(natal, ephemeris, Body::Sun)?;
+    let anchor_jd = solar_anchor_jd(natal, year)?;
+    let window_days = 10.0;
+    let lo = anchor_jd - window_days;
+    let hi = anchor_jd + window_days;
+    let mut f = |jd: f64| body_longitude_diff(ephemeris, jd, Body::Sun, target);
+    let f_lo = f(lo)?;
+    let f_hi = f(hi)?;
+    let root_jd = if f_lo <= 0.0 && f_hi >= 0.0 && f_hi > f_lo {
+        bisect_crossing(&mut f, lo, hi, tolerance_days, "solar_return")?
+    } else {
+        find_crossing_up(
+            &mut f,
+            lo,
+            window_days * 2.0,
+            0.5,
+            tolerance_days,
+            "solar_return",
+        )?
+    };
+    build_return_chart(
+        ephemeris,
+        natal,
+        ReturnKind::Solar,
+        root_jd,
+        Body::Sun,
+        target,
+        options,
+    )
+}
+
+/// Ищет первый солнечный возврат не раньше `target` (окно поиска 370 суток).
+///
+/// # Ошибки
+///
+/// Те же, что у [`solar_return`], включая отсутствие возврата в окне поиска.
+pub fn solar_return_after(
+    natal: &NatalChart,
+    ephemeris: &dyn Ephemeris,
+    target: JulianDate<Utc>,
+    options: &ReturnOptions,
+) -> Result<ReturnChart, Error> {
+    let tolerance_seconds = validate_tolerance_seconds(options.get_tolerance_seconds())?;
+    let tolerance_days = tolerance_seconds / 86_400.0;
+    let natal_sun = natal_tropical_geocentric_longitude(natal, ephemeris, Body::Sun)?;
+    let mut f = |jd: f64| body_longitude_diff(ephemeris, jd, Body::Sun, natal_sun);
+    let root_jd = find_crossing_up(
+        &mut f,
+        target.to_jd(),
+        370.0,
+        30.0,
+        tolerance_days,
+        "solar_return_after",
+    )?;
+    build_return_chart(
+        ephemeris,
+        natal,
+        ReturnKind::Solar,
+        root_jd,
+        Body::Sun,
+        natal_sun,
+        options,
+    )
+}
+
+/// Ищет первый лунный возврат не раньше `target` (окно поиска 32 суток).
+///
+/// Момент возврата — первый момент `t >= target`, когда видимая
+/// геоцентрическая тропическая долгота Луны равна натальной тропической
+/// геоцентрической долготе Луны.
+///
+/// # Ошибки
+///
+/// Те же, что у [`solar_return`], включая отсутствие возврата в окне поиска.
+pub fn lunar_return(
+    natal: &NatalChart,
+    ephemeris: &dyn Ephemeris,
+    target: JulianDate<Utc>,
+    options: &ReturnOptions,
+) -> Result<ReturnChart, Error> {
+    let tolerance_seconds = validate_tolerance_seconds(options.get_tolerance_seconds())?;
+    let tolerance_days = tolerance_seconds / 86_400.0;
+    let natal_moon = natal_tropical_geocentric_longitude(natal, ephemeris, Body::Moon)?;
+    let mut f = |jd: f64| body_longitude_diff(ephemeris, jd, Body::Moon, natal_moon);
+    let root_jd = find_crossing_up(
+        &mut f,
+        target.to_jd(),
+        32.0,
+        5.0,
+        tolerance_days,
+        "lunar_return",
+    )?;
+    build_return_chart(
+        ephemeris,
+        natal,
+        ReturnKind::Lunar,
+        root_jd,
+        Body::Moon,
+        natal_moon,
+        options,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn return_options_default_and_validation() {
+        let options = ReturnOptions::default();
+        assert!(options.get_observer().is_none());
+        assert!(options.get_chart_options().is_none());
+        assert_eq!(
+            options.get_tolerance_seconds(),
+            DEFAULT_RETURN_TOLERANCE_SECONDS
+        );
+
+        assert!(options.clone().tolerance_seconds(1.0).is_ok());
+        assert!(options.clone().tolerance_seconds(0.0).is_err());
+        assert!(options.clone().tolerance_seconds(-1.0).is_err());
+        assert!(options.clone().tolerance_seconds(f64::NAN).is_err());
+        assert!(
+            options
+                .clone()
+                .tolerance_seconds(MAX_RETURN_TOLERANCE_SECONDS + 1.0)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn bisection_handles_simple_linear_crossing() {
+        let mut f = |x: f64| Ok(x - 2.5);
+        let root = bisect_crossing(&mut f, 0.0, 10.0, 1e-9, "test").expect("root");
+        assert!((root - 2.5).abs() < 1e-8);
+
+        let mut increasing = |x: f64| Ok(x - 5.0);
+        let root =
+            find_crossing_up(&mut increasing, 0.0, 10.0, 1.0, 1e-9, "test").expect("crossing");
+        assert!((root - 5.0).abs() < 1e-8);
+
+        let mut no_crossing = |x: f64| Ok(x.abs() + 1.0);
+        assert!(find_crossing_up(&mut no_crossing, -5.0, 10.0, 1.0, 1e-9, "test").is_err());
+    }
+}

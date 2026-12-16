@@ -1,0 +1,31 @@
+[package]
+name = "genitura-predictive"
+description = "Прогнозные западные методы genitura: транзиты, вторичные прогрессии, солнечные дуги, соляры и лунары"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["std"]
+std = [
+    "genitura-core/std",
+    "genitura-chart/std",
+    "genitura-astro/std",
+    "genitura-time/std",
+    "genitura-ephemeris/std",
+]
+
+[dependencies]
+genitura-core = { workspace = true }
+genitura-chart = { workspace = true }
+genitura-astro = { workspace = true }
+genitura-time = { workspace = true }
+genitura-ephemeris = { workspace = true }
+
+[dev-dependencies]
+genitura-octant = { path = "../genitura-octant" }
+
+[lints]
+workspace = true

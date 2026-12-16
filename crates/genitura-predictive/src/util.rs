@@ -1,0 +1,443 @@
+//! Общие внутренние операции прогнозного слоя: проекция зодиака,
+//! нормализация углов, расчёт позиций точек и аспектов.
+
+use genitura_astro::{
+    DerivedPosition, apparent_position, apparent_positions, mean_lilith, node_position,
+};
+use genitura_chart::{NatalChart, ayanamsha_value};
+use genitura_core::{
+    Aspect, AspectKind, AspectOptions, AyanamshaValue, Body, ChartPoint, EclipticLatitude,
+    EclipticLongitude, EphemerisPoint, Error, InputError, LilithKind, Motion, Node, Observer,
+    PointSet, PositionFrame, PositionOrigin, Zodiac,
+};
+use genitura_ephemeris::Ephemeris;
+use genitura_time::Moment;
+
+/// Полный оборот в градусах.
+pub(crate) const FULL_TURN_DEG: f64 = 360.0;
+/// Половина оборота в градусах.
+pub(crate) const HALF_TURN_DEG: f64 = 180.0;
+/// Допуск включения аспекта на границе орбиса (как в `NatalChart`).
+pub(crate) const ASPECT_ORB_EPSILON: f64 = 1e-12;
+
+/// Тела в каноническом порядке перечисления [`Body`].
+pub(crate) const BODIES_IN_ORDER: [Body; 10] = [
+    Body::Sun,
+    Body::Moon,
+    Body::Mercury,
+    Body::Venus,
+    Body::Mars,
+    Body::Jupiter,
+    Body::Saturn,
+    Body::Uranus,
+    Body::Neptune,
+    Body::Pluto,
+];
+
+/// Узлы в каноническом порядке перечисления [`Node`].
+pub(crate) const NODES_IN_ORDER: [Node; 4] = [
+    Node::MeanNorth,
+    Node::MeanSouth,
+    Node::TrueNorth,
+    Node::TrueSouth,
+];
+
+/// Мажорные аспекты в каноническом порядке перечисления [`AspectKind`].
+pub(crate) const ASPECT_KINDS_IN_ORDER: [AspectKind; 5] = [
+    AspectKind::Conjunction,
+    AspectKind::Sextile,
+    AspectKind::Square,
+    AspectKind::Trine,
+    AspectKind::Opposition,
+];
+
+/// Позиция прогнозной точки в выбранном зодиаке.
+///
+/// Используется транзитной, прогрессированной и дирекционной картами.
+/// Поля приватны; все числовые значения конечны, долгота нормализована в
+/// `[0, 360)`, расстояние (если задано) неотрицательно.
+///
+/// `Debug` печатает только точку и долготу/широту; результат карты может
+/// рассматриваться как персональные данные при логировании.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PredictivePosition {
+    point: ChartPoint,
+    longitude: EclipticLongitude,
+    latitude: EclipticLatitude,
+    distance_au: Option<f64>,
+    longitude_speed_deg_per_day: Option<f64>,
+    motion: Option<Motion>,
+    origin: PositionOrigin,
+}
+
+impl PredictivePosition {
+    pub(crate) fn new(
+        point: ChartPoint,
+        longitude: EclipticLongitude,
+        latitude: EclipticLatitude,
+        distance_au: Option<f64>,
+        longitude_speed_deg_per_day: Option<f64>,
+        motion: Option<Motion>,
+        origin: PositionOrigin,
+    ) -> Result<Self, Error> {
+        let distance_au = match distance_au {
+            Some(distance) => {
+                if !distance.is_finite() {
+                    return Err(Error::Input(InputError::NonFinite {
+                        field: "predictive_position.distance_au",
+                    }));
+                }
+                if distance < 0.0 {
+                    return Err(Error::Input(InputError::OutOfRange {
+                        field: "predictive_position.distance_au",
+                    }));
+                }
+                Some(clear_negative_zero(distance))
+            }
+            None => None,
+        };
+        let longitude_speed_deg_per_day = match longitude_speed_deg_per_day {
+            Some(speed) => {
+                if !speed.is_finite() {
+                    return Err(Error::Input(InputError::NonFinite {
+                        field: "predictive_position.longitude_speed_deg_per_day",
+                    }));
+                }
+                Some(clear_negative_zero(speed))
+            }
+            None => None,
+        };
+        Ok(Self {
+            point,
+            longitude,
+            latitude,
+            distance_au,
+            longitude_speed_deg_per_day,
+            motion,
+            origin,
+        })
+    }
+
+    /// Точка карты.
+    pub fn point(&self) -> ChartPoint {
+        self.point
+    }
+
+    /// Долгота в выбранном зодиаке.
+    pub fn longitude(&self) -> EclipticLongitude {
+        self.longitude
+    }
+
+    /// Эклиптическая широта.
+    pub fn latitude(&self) -> EclipticLatitude {
+        self.latitude
+    }
+
+    /// Расстояние в астрономических единицах, если применимо.
+    pub fn distance_au(&self) -> Option<f64> {
+        self.distance_au
+    }
+
+    /// Скорость изменения долготы в градусах в сутки, если применимо.
+    pub fn longitude_speed_deg_per_day(&self) -> Option<f64> {
+        self.longitude_speed_deg_per_day
+    }
+
+    /// Направление движения по долготе, если применимо.
+    pub fn motion(&self) -> Option<Motion> {
+        self.motion
+    }
+
+    /// Происхождение позиции.
+    pub fn origin(&self) -> PositionOrigin {
+        self.origin
+    }
+}
+
+fn clear_negative_zero(value: f64) -> f64 {
+    if value == 0.0 { 0.0 } else { value }
+}
+
+/// Нормализует угол в `[0, 360)`; `-0.0` устраняется.
+pub(crate) fn normalize_degrees_360(degrees: f64) -> f64 {
+    let remainder = degrees.rem_euclid(FULL_TURN_DEG);
+    if remainder.is_finite() && remainder > 0.0 && remainder < FULL_TURN_DEG {
+        remainder
+    } else {
+        0.0
+    }
+}
+
+/// Приводит знаковую разность углов к `(-180, 180]` градусов.
+pub(crate) fn wrap_degrees_180(degrees: f64) -> f64 {
+    let normalized = normalize_degrees_360(degrees);
+    if normalized > HALF_TURN_DEG {
+        normalized - FULL_TURN_DEG
+    } else {
+        normalized
+    }
+}
+
+/// Кратчайшая дуга между двумя долготами в `[0, 180]`.
+pub(crate) fn separation_degrees(first: EclipticLongitude, second: EclipticLongitude) -> f64 {
+    let difference = (first.degrees() - second.degrees()).abs();
+    difference
+        .min(FULL_TURN_DEG - difference)
+        .clamp(0.0, HALF_TURN_DEG)
+}
+
+/// Айанамша для зодиака и момента: `None` для тропического зодиака.
+pub(crate) fn zodiac_ayanamsha(
+    zodiac: Zodiac,
+    moment: &Moment,
+) -> Result<(Option<AyanamshaValue>, f64), Error> {
+    match zodiac {
+        Zodiac::Tropical => Ok((None, 0.0)),
+        Zodiac::Sidereal(model) => {
+            let value = ayanamsha_value(model, moment.tt())?;
+            Ok((Some(value), value.degrees()))
+        }
+        _ => Err(Error::Input(InputError::InvalidValue {
+            field: "zodiac",
+            message: "unsupported zodiac",
+        })),
+    }
+}
+
+/// Проецирует тропическую долготу в выбранный зодиак вычитанием айанамши.
+pub(crate) fn project_longitude(
+    tropical: EclipticLongitude,
+    ayanamsha_deg: f64,
+) -> Result<EclipticLongitude, Error> {
+    let degrees = tropical.degrees() - ayanamsha_deg;
+    if !degrees.is_finite() {
+        return Err(Error::Input(InputError::NonFinite {
+            field: "ecliptic_longitude",
+        }));
+    }
+    EclipticLongitude::from_degrees(degrees)
+}
+
+/// Эффективные наблюдатель и origin для [`PositionFrame`].
+///
+/// Для [`PositionFrame::ApparentTopocentric`] при отсутствии явного
+/// наблюдателя используется наблюдатель натальной карты.
+pub(crate) fn frame_settings<'a>(
+    frame: PositionFrame,
+    explicit_observer: Option<&'a Observer>,
+    natal_observer: &'a Observer,
+) -> Result<(Option<&'a Observer>, PositionOrigin), Error> {
+    match frame {
+        PositionFrame::ApparentGeocentric => Ok((None, PositionOrigin::ApparentGeocentric)),
+        PositionFrame::ApparentTopocentric => Ok((
+            Some(explicit_observer.unwrap_or(natal_observer)),
+            PositionOrigin::ApparentTopocentric,
+        )),
+        _ => Err(Error::Input(InputError::InvalidValue {
+            field: "position_frame",
+            message: "unsupported position frame",
+        })),
+    }
+}
+
+fn position_from_derived(
+    point: ChartPoint,
+    derived: DerivedPosition,
+    ayanamsha_deg: f64,
+) -> Result<PredictivePosition, Error> {
+    let longitude = project_longitude(derived.longitude(), ayanamsha_deg)?;
+    PredictivePosition::new(
+        point,
+        longitude,
+        derived.latitude(),
+        None,
+        derived.longitude_speed_deg_per_day(),
+        derived.motion(),
+        PositionOrigin::Derived,
+    )
+}
+
+/// Рассчитывает позиции выбранных точек на момент в выбранном зодиаке.
+///
+/// Тела считаются пакетно через
+/// [`apparent_positions`](genitura_astro::apparent_positions); узлы и Лилит —
+/// через соответствующие производные функции. Порядок результата —
+/// канонический порядок [`ChartPoint`].
+pub(crate) fn compute_predictive_positions(
+    ephemeris: &dyn Ephemeris,
+    moment: &Moment,
+    points: PointSet,
+    frame_observer: Option<&Observer>,
+    frame_origin: PositionOrigin,
+    ayanamsha_deg: f64,
+) -> Result<Vec<PredictivePosition>, Error> {
+    let mut positions = Vec::new();
+
+    let bodies: Vec<Body> = BODIES_IN_ORDER
+        .iter()
+        .copied()
+        .filter(|body| points.contains(EphemerisPoint::Body(*body)))
+        .collect();
+    if !bodies.is_empty() {
+        let apparent = apparent_positions(
+            ephemeris,
+            std::slice::from_ref(moment),
+            &bodies,
+            frame_observer,
+        )?;
+        for (body, position) in bodies.into_iter().zip(apparent) {
+            let longitude = project_longitude(position.longitude(), ayanamsha_deg)?;
+            positions.push(PredictivePosition::new(
+                ChartPoint::Body(body),
+                longitude,
+                position.latitude(),
+                Some(position.distance_au()),
+                Some(position.longitude_speed_deg_per_day()),
+                Some(position.motion()),
+                frame_origin,
+            )?);
+        }
+    }
+
+    for node in NODES_IN_ORDER {
+        if !points.contains(EphemerisPoint::Node(node)) {
+            continue;
+        }
+        let derived = node_position(ephemeris, moment, node)?;
+        positions.push(position_from_derived(
+            ChartPoint::Node(node),
+            derived,
+            ayanamsha_deg,
+        )?);
+    }
+
+    if points.contains(EphemerisPoint::Lilith(LilithKind::Mean)) {
+        let derived = mean_lilith(moment)?;
+        positions.push(position_from_derived(
+            ChartPoint::Lilith(LilithKind::Mean),
+            derived,
+            ayanamsha_deg,
+        )?);
+    }
+
+    Ok(positions)
+}
+
+/// Правила участия точки в аспектах (как в `NatalChart`).
+pub(crate) fn point_included_in_aspects(point: ChartPoint, options: &AspectOptions) -> bool {
+    match point {
+        ChartPoint::Body(_) => true,
+        ChartPoint::Lilith(_) => true,
+        ChartPoint::Node(_) => options.includes_nodes(),
+        ChartPoint::Lot(_) => options.includes_lots(),
+        ChartPoint::Angle(_) => options.includes_angles(),
+        _ => false,
+    }
+}
+
+/// Канонический порядок видов аспектов.
+pub(crate) const fn aspect_kind_order(kind: AspectKind) -> u8 {
+    match kind {
+        AspectKind::Conjunction => 0,
+        AspectKind::Sextile => 1,
+        AspectKind::Square => 2,
+        AspectKind::Trine => 3,
+        AspectKind::Opposition => 4,
+        _ => u8::MAX,
+    }
+}
+
+/// Считает аспекты между точками по правилам участия `NatalChart`.
+///
+/// Возвращает детерминированно отсортированный список: по `(first, second)`
+/// в каноническом порядке [`ChartPoint`], затем по порядку [`AspectKind`].
+pub(crate) fn compute_point_aspects(
+    entries: &[(ChartPoint, EclipticLongitude)],
+    options: &AspectOptions,
+) -> Result<Vec<Aspect>, Error> {
+    let participants: Vec<(ChartPoint, EclipticLongitude)> = entries
+        .iter()
+        .copied()
+        .filter(|(point, _)| point_included_in_aspects(*point, options))
+        .collect();
+    let mut aspects = Vec::new();
+
+    for (index, (first_point, first_longitude)) in participants.iter().enumerate() {
+        for (second_point, second_longitude) in participants.iter().skip(index + 1) {
+            let separation = separation_degrees(*first_longitude, *second_longitude);
+            for kind in ASPECT_KINDS_IN_ORDER {
+                let Some(orb) = options.orb_degrees(kind) else {
+                    continue;
+                };
+                let exact = kind.exact_degrees();
+                if (separation - exact).abs() <= orb + ASPECT_ORB_EPSILON {
+                    aspects.push(Aspect::new(*first_point, *second_point, kind, separation)?);
+                }
+            }
+        }
+    }
+
+    aspects.sort_by(|left, right| {
+        left.first()
+            .cmp(&right.first())
+            .then_with(|| left.second().cmp(&right.second()))
+            .then_with(|| aspect_kind_order(left.kind()).cmp(&aspect_kind_order(right.kind())))
+    });
+    Ok(aspects)
+}
+
+/// Долгота натального тела в зодиаке натальной карты.
+///
+/// Берётся из `NatalChart::position`; если тело отсутствует в позициях
+/// карты (например, исключено `PointSet`), положение пересчитывается на
+/// натальный момент в системе позиций и зодиаке карты.
+pub(crate) fn natal_body_longitude(
+    natal: &NatalChart,
+    ephemeris: &dyn Ephemeris,
+    body: Body,
+) -> Result<EclipticLongitude, Error> {
+    if let Some(position) = natal.position(ChartPoint::Body(body)) {
+        return Ok(position.longitude());
+    }
+    let zodiac = natal.zodiac();
+    let (_, ayanamsha_deg) = zodiac_ayanamsha(zodiac, natal.moment())?;
+    let frame = natal.options().get_frame();
+    let (frame_observer, _) = frame_settings(frame, None, natal.birth().observer())?;
+    let apparent = apparent_position(ephemeris, natal.moment(), frame_observer, body)?;
+    project_longitude(apparent.longitude(), ayanamsha_deg)
+}
+
+/// Видимая геоцентрическая тропическая долгота натального тела.
+///
+/// Для геоцентрической натальной карты восстанавливается из сохранённой
+/// позиции и айанамши натального момента (для сидерической карты:
+/// `сидерическая + айанамша`). Для топоцентрической карты (где сохранённая
+/// долгота топоцентрическая) либо при отсутствии тела в позициях положение
+/// пересчитывается геоцентрически через
+/// [`apparent_position`](genitura_astro::apparent_position).
+pub(crate) fn natal_tropical_geocentric_longitude(
+    natal: &NatalChart,
+    ephemeris: &dyn Ephemeris,
+    body: Body,
+) -> Result<EclipticLongitude, Error> {
+    if matches!(
+        natal.options().get_frame(),
+        PositionFrame::ApparentGeocentric
+    ) {
+        if let Some(position) = natal.position(ChartPoint::Body(body)) {
+            let ayanamsha_deg = natal
+                .ayanamsha()
+                .map(AyanamshaValue::degrees)
+                .unwrap_or(0.0);
+            let degrees = position.longitude().degrees() + ayanamsha_deg;
+            if !degrees.is_finite() {
+                return Err(Error::Input(InputError::NonFinite {
+                    field: "ecliptic_longitude",
+                }));
+            }
+            return EclipticLongitude::from_degrees(degrees);
+        }
+    }
+    let apparent = apparent_position(ephemeris, natal.moment(), None, body)?;
+    Ok(apparent.longitude())
+}
