@@ -1,0 +1,17 @@
+[package]
+name = "genitura-kernels"
+description = "Вычислительные ядра genitura с runtime-dispatch SIMD"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["std"]
+std = []
+simd = []
+force-scalar = []
+
+[lints]
+workspace = true

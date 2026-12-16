@@ -1,0 +1,32 @@
+[package]
+name = "genitura"
+description = "Офлайн-библиотека расчёта астрологических карт с воспроизводимым происхождением"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["std", "simd"]
+std = [
+    "genitura-core/std",
+    "genitura-time/std",
+    "genitura-astro/std",
+    "genitura-ephemeris/std",
+    "genitura-chart/std",
+]
+octant = ["dep:genitura-octant", "genitura-octant/std"]
+simd = ["genitura-astro/simd"]
+force-scalar = ["genitura-astro/force-scalar"]
+
+[dependencies]
+genitura-core = { workspace = true }
+genitura-time = { workspace = true }
+genitura-astro = { workspace = true }
+genitura-ephemeris = { workspace = true }
+genitura-chart = { workspace = true }
+genitura-octant = { workspace = true, optional = true }
+
+[lints]
+workspace = true

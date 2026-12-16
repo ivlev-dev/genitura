@@ -1,0 +1,27 @@
+[package]
+name = "genitura-octant"
+description = "Адаптер эфемеридного движка Octant к контракту Ephemeris"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["std"]
+std = ["genitura-core/std", "genitura-ephemeris/std"]
+
+[dependencies]
+genitura-core = { workspace = true }
+genitura-ephemeris = { workspace = true }
+octant = { path = "../../vendor/octant/crates/octant", default-features = false, features = [
+    "std",
+    "mmap",
+    "simd",
+    "vsop87e",
+    "elp2000",
+    "planetary",
+] }
+
+[lints]
+workspace = true

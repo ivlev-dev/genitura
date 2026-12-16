@@ -1,0 +1,15 @@
+[package]
+name = "genitura-core"
+description = "Доменные типы-значения, инварианты, ошибки и предупреждения genitura"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["std"]
+std = []
+
+[lints]
+workspace = true

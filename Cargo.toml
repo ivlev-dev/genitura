@@ -1,0 +1,39 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/genitura-core",
+    "crates/genitura-data",
+    "crates/genitura-time",
+    "crates/genitura-ephemeris",
+    "crates/genitura-octant",
+    "crates/genitura-kernels",
+    "crates/genitura-astro",
+    "crates/genitura-chart",
+    "crates/genitura-testkit",
+    "crates/genitura",
+]
+exclude = ["vendor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+genitura-core = { path = "crates/genitura-core", version = "0.1.0", default-features = false }
+genitura-data = { path = "crates/genitura-data", version = "0.1.0", default-features = false }
+genitura-time = { path = "crates/genitura-time", version = "0.1.0", default-features = false }
+genitura-ephemeris = { path = "crates/genitura-ephemeris", version = "0.1.0", default-features = false }
+genitura-octant = { path = "crates/genitura-octant", version = "0.1.0", default-features = false }
+genitura-kernels = { path = "crates/genitura-kernels", version = "0.1.0", default-features = false }
+genitura-astro = { path = "crates/genitura-astro", version = "0.1.0", default-features = false }
+genitura-chart = { path = "crates/genitura-chart", version = "0.1.0", default-features = false }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+todo = "deny"
+unimplemented = "deny"

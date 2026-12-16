@@ -1,0 +1,51 @@
+//! Предметные типы-значения, инварианты, ошибки и предупреждения `genitura`.
+//!
+//! Крейт не зависит от внешних библиотек и не содержит алгоритмов расчёта
+//! времени, эфемерид, астрономии или домов. Публичный контракт v0.1
+//! формируется фасадом `genitura`; этот крейт является внутренним.
+
+#![forbid(unsafe_code)]
+
+#[cfg(not(feature = "std"))]
+compile_error!("genitura requires the `std` feature; no_std is not supported in v0.1");
+
+mod aspects;
+mod error;
+mod houses;
+mod observer;
+mod options;
+mod points;
+mod positions;
+mod provenance;
+mod tables;
+mod time_scale;
+mod units;
+mod warning;
+
+pub use aspects::{
+    Aspect, AspectKind, AspectOptions, DEFAULT_ORB_CONJUNCTION_DEG, DEFAULT_ORB_OPPOSITION_DEG,
+    DEFAULT_ORB_SEXTILE_DEG, DEFAULT_ORB_SQUARE_DEG, DEFAULT_ORB_TRINE_DEG,
+};
+pub use error::{
+    DataError, EphemerisError, Error, HouseError, HouseUndefinedReason, InputError, ObserverError,
+    RangeError,
+};
+pub use houses::{HouseFallback, HouseNumber, HouseOptions, HouseSystem, Houses};
+pub use observer::{Observer, WGS84_FLATTENING, WGS84_SEMI_MAJOR_AXIS_M};
+pub use options::ChartOptions;
+pub use points::{
+    Body, ChartAngle, ChartPoint, EphemerisPoint, LilithKind, LotKind, Motion, Node, PointSet,
+    PositionFrame,
+};
+pub use positions::{PointPosition, PositionOrigin, Positions};
+pub use provenance::{EphemerisInfo, ModelVersions, Provenance};
+pub use tables::{ClassicalPlanet, Decan, Term, TermsScheme};
+pub use time_scale::{JulianDate, Tdb, TimeScale, Tt, Ut1, Utc};
+pub use units::{
+    Ayanamsha, AyanamshaValue, EclipticLatitude, EclipticLongitude, GeographicLatitude,
+    GeographicLongitude, Sign, Zodiac,
+};
+pub use warning::{DeltaTSource, Warning};
+
+#[cfg(test)]
+mod tests;

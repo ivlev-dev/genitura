@@ -1,0 +1,20 @@
+[package]
+name = "genitura-testkit"
+description = "Синтетический Ephemeris, фикстуры и оракулы для тестов genitura"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["std"]
+std = ["genitura-core/std", "genitura-ephemeris/std", "genitura-chart/std"]
+
+[dependencies]
+genitura-core = { workspace = true }
+genitura-ephemeris = { workspace = true }
+genitura-chart = { workspace = true }
+
+[lints]
+workspace = true

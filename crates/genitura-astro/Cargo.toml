@@ -1,0 +1,30 @@
+[package]
+name = "genitura-astro"
+description = "Астрономические преобразования и модели genitura"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["std"]
+std = [
+    "genitura-core/std",
+    "genitura-data/std",
+    "genitura-time/std",
+    "genitura-kernels/std",
+    "genitura-ephemeris/std",
+]
+simd = ["genitura-kernels/simd"]
+force-scalar = ["genitura-kernels/force-scalar"]
+
+[dependencies]
+genitura-core = { workspace = true }
+genitura-data = { workspace = true }
+genitura-time = { workspace = true }
+genitura-kernels = { workspace = true }
+genitura-ephemeris = { workspace = true }
+
+[lints]
+workspace = true

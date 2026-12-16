@@ -1,0 +1,19 @@
+[package]
+name = "genitura-time"
+description = "Календарь, часовые пояса, шкалы времени и ΔT для genitura"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["std"]
+std = ["genitura-core/std", "genitura-data/std"]
+
+[dependencies]
+genitura-core = { workspace = true }
+genitura-data = { workspace = true }
+
+[lints]
+workspace = true

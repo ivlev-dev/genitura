@@ -1,0 +1,26 @@
+[package]
+name = "genitura-chart"
+description = "Сборка натальной карты и производных представлений genitura"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["std"]
+std = [
+    "genitura-core/std",
+    "genitura-time/std",
+    "genitura-astro/std",
+    "genitura-ephemeris/std",
+]
+
+[dependencies]
+genitura-core = { workspace = true }
+genitura-time = { workspace = true }
+genitura-astro = { workspace = true }
+genitura-ephemeris = { workspace = true }
+
+[lints]
+workspace = true

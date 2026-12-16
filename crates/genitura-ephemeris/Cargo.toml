@@ -1,0 +1,18 @@
+[package]
+name = "genitura-ephemeris"
+description = "Трейт Ephemeris и контракт сырого эфемеридного слоя genitura"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["std"]
+std = ["genitura-core/std"]
+
+[dependencies]
+genitura-core = { workspace = true }
+
+[lints]
+workspace = true
