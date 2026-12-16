@@ -1,7 +1,8 @@
-//! Статические ведические слои `genitura` (v0.2-A/v0.2-B): накшатры и пады,
+//! Ведические слои `genitura` (v0.2-A/v0.2-B/v0.3): накшатры и пады,
 //! шодашаварга (16 варг), граха- и раши-дришти, арудха-пады, упаграхи,
-//! Сударшана-карта, а также удобное представление [`VedicChart`] над
-//! сидерической `NatalChart`.
+//! Сударшана-карта, удобное представление [`VedicChart`] над сидерической
+//! `NatalChart`, а также прогнозный слой v0.3 — даши ([`mod@dasha`]), гочара
+//! ([`mod@gochara`]) и Аштакаварга ([`mod@ashtakavarga`]).
 //!
 //! Астрономия (эфемериды, айанамша, тропический/сидерический зодиак, дома)
 //! не дублируется: ведические правила применяются к готовым сидерическим
@@ -65,8 +66,11 @@
 compile_error!("genitura-vedic requires the `std` feature; no_std is not supported in v0.1");
 
 pub mod arudha;
+pub mod ashtakavarga;
 pub mod chart;
+pub mod dasha;
 pub mod drishti;
+pub mod gochara;
 pub mod nakshatra;
 pub mod sudarshana;
 pub mod upagraha;
@@ -76,10 +80,28 @@ pub use arudha::{
     ArudhaMode, ArudhaOptions, ArudhaPadas, CoLordPolicy, arudha_pada_for_sign, arudha_padas,
     arudha_padas_from_graha_signs,
 };
+pub use ashtakavarga::{
+    ASHTAKAVARGA_BAV_TOTALS, ASHTAKAVARGA_LAGNA_CONTRIBUTIONS, ASHTAKAVARGA_SAV_TOTAL,
+    ASHTAKAVARGA_SAV_WITH_LAGNA_TOTAL, Ashtakavarga, AshtakavargaChecks, AshtakavargaOptions,
+    AshtakavargaPlanet, AshtakavargaTables, AshtakavargaTradition, ashtakavarga,
+    ashtakavarga_from_signs, ashtakavarga_with_options,
+};
 pub use chart::{VedicChart, VedicOptions, VedicPoint};
+pub use dasha::{
+    CharaAntardashaScheme, CharaCoLordRule, CharaDashaOptions, CharaDurationRule, CharaScheme,
+    CoLordReason, DashaChecks, DashaLord, DashaOptions, DashaPeriod, DashaSeed, DashaSystem,
+    DashaTree, DignityAdjustment, FirstPeriodMode, JULIAN_YEAR_DAYS, SAVANA_YEAR_DAYS,
+    SankataLords, SecondCycleRule, SolarYearFrame, SolarYearMode, TROPICAL_YEAR_DAYS,
+    VimshottariOptions, VimshottariSeed, YearLength, Yogini, YoginiOptions, YoginiStartRule,
+    chara_dasha, chara_dasha_from_signs, vimshottari_dasha, yogini_dasha,
+};
 pub use drishti::{
     Graha, NodeAspectScheme, VedicAspectOptions, graha_drishti, graha_drishti_for_graha,
     graha_drishti_signs, graha_drishti_signs_for_graha, rashi_drishti, rashi_drishti_signs,
+};
+pub use gochara::{
+    GocharaEntry, GocharaOptions, GocharaReference, GocharaResult, NodeGocharaScheme, VedhaCause,
+    VedhaReference, ViparitaCause, gochara, gochara_with_ashtakavarga,
 };
 pub use nakshatra::{
     Nakshatra, NakshatraLord, NakshatraPosition, NakshatraScheme, nakshatra_position,

@@ -170,18 +170,27 @@ pub use genitura_time::{
     is_leap_year, julian_date_from_civil,
 };
 pub use genitura_vedic::{
-    ArudhaMode, ArudhaOptions, ArudhaPadas, CoLordPolicy, DayWindow, Graha, HoraScheme,
-    MandiScheme, Nakshatra, NakshatraLord, NakshatraPosition, NakshatraScheme, NodeAspectScheme,
-    PartForGulika, PolarFallback, ShashtiamsaScheme, SolarUpagrahas, SudarshanaChart,
-    SudarshanaPoint, SudarshanaWheel, SunriseDefinition, TemporalUpagrahas, TrimsamsaScheme,
-    Upagraha, UpagrahaOptions, UpagrahaPosition, UpagrahaUnavailable, Upagrahas, Vara, Varga,
-    VargaLongitudeMode, VargaOptions, VargaPosition, VargaScheme, VedicAspectOptions, VedicChart,
-    VedicOptions, VedicPoint, VelaMoment, WeekdayBoundary, arudha_pada_for_sign, arudha_padas,
-    arudha_padas_from_graha_signs, graha_drishti, graha_drishti_for_graha, graha_drishti_signs,
+    ArudhaMode, ArudhaOptions, ArudhaPadas, Ashtakavarga, AshtakavargaChecks, AshtakavargaOptions,
+    AshtakavargaPlanet, AshtakavargaTables, AshtakavargaTradition, CharaAntardashaScheme,
+    CharaCoLordRule, CharaDashaOptions, CharaDurationRule, CharaScheme, CoLordPolicy, CoLordReason,
+    DashaChecks, DashaLord, DashaOptions, DashaPeriod, DashaSeed, DashaSystem, DashaTree,
+    DayWindow, DignityAdjustment, FirstPeriodMode, GocharaEntry, GocharaOptions, GocharaReference,
+    GocharaResult, Graha, HoraScheme, MandiScheme, Nakshatra, NakshatraLord, NakshatraPosition,
+    NakshatraScheme, NodeAspectScheme, NodeGocharaScheme, PartForGulika, PolarFallback,
+    SankataLords, SecondCycleRule, ShashtiamsaScheme, SolarUpagrahas, SolarYearFrame,
+    SolarYearMode, SudarshanaChart, SudarshanaPoint, SudarshanaWheel, SunriseDefinition,
+    TemporalUpagrahas, TrimsamsaScheme, Upagraha, UpagrahaOptions, UpagrahaPosition,
+    UpagrahaUnavailable, Upagrahas, Vara, Varga, VargaLongitudeMode, VargaOptions, VargaPosition,
+    VargaScheme, VedhaCause, VedhaReference, VedicAspectOptions, VedicChart, VedicOptions,
+    VedicPoint, VelaMoment, VimshottariOptions, VimshottariSeed, ViparitaCause, WeekdayBoundary,
+    YearLength, Yogini, YoginiOptions, YoginiStartRule, arudha_pada_for_sign, arudha_padas,
+    arudha_padas_from_graha_signs, ashtakavarga, ashtakavarga_from_signs,
+    ashtakavarga_with_options, chara_dasha, chara_dasha_from_signs, gochara,
+    gochara_with_ashtakavarga, graha_drishti, graha_drishti_for_graha, graha_drishti_signs,
     graha_drishti_signs_for_graha, nakshatra_position, nakshatra_position_with_scheme,
     rashi_drishti, rashi_drishti_signs, solar_upagrahas, sudarshana_chart, temporal_upagrahas,
     upagrahas, varga_longitude, varga_position, varga_position_with_options, varga_sign,
-    varga_sign_with_options,
+    varga_sign_with_options, vimshottari_dasha, yogini_dasha,
 };
 
 /// Предметные типы-значения, инварианты, ошибки и предупреждения.
@@ -218,10 +227,12 @@ pub mod chart {
     pub use genitura_chart::*;
 }
 
-/// Статический ведический слой v0.2-A/v0.2-B: накшатры и пады, шодашаварга
+/// Ведический слой v0.2-A/v0.2-B/v0.3: накшатры и пады, шодашаварга
 /// (16 варг), граха- и раши-дришти, арудха-пады, упаграхи (солнечные и
-/// временные), Сударшана-карта и [`VedicChart`] над сидерической
-/// [`NatalChart`].
+/// временные), Сударшана-карта, [`VedicChart`] над сидерической
+/// [`NatalChart`], а также прогнозный слой v0.3: даши
+/// ([`vimshottari_dasha`], [`yogini_dasha`], [`chara_dasha`]), гочара
+/// ([`gochara()`]) и Аштакаварга ([`ashtakavarga()`]).
 ///
 /// Астрономия не дублируется: функции принимают готовые сидерические
 /// долготы (`EclipticLongitude`) или сидерическую `NatalChart`. Все интервалы
@@ -289,6 +300,44 @@ pub mod chart {
 ///     Sign::Cancer,
 ///     Sign::Leo,
 /// ]);
+/// ```
+///
+/// # Пример v0.3 (синтетическая карта: даши, гочара, Аштакаварга)
+///
+/// ```
+/// use genitura::prelude::*;
+///
+/// let civil = CivilDateTime::parse_iso("2000-01-01T12:00:00").unwrap();
+/// let moment =
+///     Moment::from_local(civil, TimeZone::Utc, None, AmbiguityPolicy::default()).unwrap();
+/// let lon = |degrees: f64| EclipticLongitude::from_degrees(degrees).unwrap();
+/// let placements = [
+///     (ChartPoint::Body(Body::Sun), lon(10.0)),
+///     (ChartPoint::Body(Body::Moon), lon(0.0)),
+///     (ChartPoint::Body(Body::Mercury), lon(20.0)),
+///     (ChartPoint::Body(Body::Venus), lon(40.0)),
+///     (ChartPoint::Body(Body::Mars), lon(70.0)),
+///     (ChartPoint::Body(Body::Jupiter), lon(100.0)),
+///     (ChartPoint::Body(Body::Saturn), lon(130.0)),
+///     (ChartPoint::Node(Node::MeanNorth), lon(160.0)),
+///     (ChartPoint::Node(Node::MeanSouth), lon(340.0)),
+/// ];
+/// let chart = VedicChart::from_placements(moment, lon(0.0), &placements, VedicOptions::default())
+///     .unwrap();
+///
+/// // Луна в 0° Овна (Ашвини): первая махадаша Кету, полные 7 лет от рождения.
+/// let dasha = vimshottari_dasha(&chart, &VimshottariOptions::new()).unwrap();
+/// assert_eq!(dasha.roots()[0].graha(), Some(Graha::Ketu));
+/// assert!(dasha.checks().valid());
+///
+/// // Аштакаварга: SAV = 337, BAV Лагны не входит в SAV.
+/// let av = ashtakavarga(&chart).unwrap();
+/// assert_eq!(av.checks().sav_total(), 337);
+/// assert_eq!(av.bindus(AshtakavargaPlanet::Lagna, Sign::Aries), 3);
+///
+/// // Гочара: транзит по той же синтетической карте от натальной Луны.
+/// let gochara = gochara(&chart, &chart, &GocharaOptions::new()).unwrap();
+/// assert_eq!(gochara.transits().len(), 9);
 /// ```
 pub mod vedic {
     pub use genitura_vedic::*;
@@ -361,6 +410,11 @@ pub mod prelude {
         VelaMoment, WeekdayBoundary, arudha_padas, arudha_padas_from_graha_signs, graha_drishti,
         nakshatra_position, rashi_drishti, solar_upagrahas, sudarshana_chart, temporal_upagrahas,
         upagrahas, varga_longitude, varga_position, varga_sign,
+    };
+    pub use crate::{
+        Ashtakavarga, AshtakavargaOptions, AshtakavargaPlanet, CharaDashaOptions, DashaOptions,
+        DashaPeriod, DashaTree, GocharaOptions, GocharaResult, VimshottariOptions, YearLength,
+        YoginiOptions, ashtakavarga, chara_dasha, gochara, vimshottari_dasha, yogini_dasha,
     };
     #[cfg(feature = "octant")]
     pub use crate::{OctantConfig, OctantEphemeris, PlanetTheory};

@@ -20,6 +20,7 @@ use genitura_chart::NatalChart;
 use genitura_core::{
     Body, ChartPoint, EclipticLongitude, Error, HouseNumber, InputError, Node, Sign, Zodiac,
 };
+use genitura_time::Moment;
 
 use crate::drishti::{
     Graha, VedicAspectOptions, graha_drishti_signs_for_graha, rashi_drishti_signs,
@@ -207,6 +208,7 @@ impl VedicPoint {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VedicChart {
     options: VedicOptions,
+    moment: Moment,
     lagna_longitude: EclipticLongitude,
     lagna_sign: Sign,
     lagna_nakshatra: NakshatraPosition,
@@ -251,6 +253,7 @@ impl VedicChart {
 
         Ok(Self {
             options,
+            moment: chart.moment().clone(),
             lagna_longitude,
             lagna_sign,
             lagna_nakshatra,
@@ -269,10 +272,69 @@ impl VedicChart {
         Self::from_natal(chart, VedicOptions::default())
     }
 
+    /// Строит ведическое представление из уже готовых сидерических долгот
+    /// (без астрономического расчёта).
+    ///
+    /// Полезно для синтетических карт и тестов: долготы Лагны и точек
+    /// задаются явно, а `moment` становится якорем даш. Дубликаты
+    /// [`ChartPoint`] отклоняются с [`Error::Input`].
+    pub fn from_placements(
+        moment: Moment,
+        ascendant: EclipticLongitude,
+        placements: &[(ChartPoint, EclipticLongitude)],
+        options: impl Into<VedicOptions>,
+    ) -> Result<Self, Error> {
+        let options = options.into();
+        let lagna_longitude = ascendant;
+        let lagna_sign = lagna_longitude.sign();
+        let lagna_nakshatra = nakshatra_position_with_scheme(lagna_longitude, options.nakshatra());
+        let lagna_vargas = compute_vargas(lagna_longitude, options.varga());
+
+        let mut seen = Vec::with_capacity(placements.len());
+        let mut points = Vec::with_capacity(placements.len());
+        for &(point, longitude) in placements {
+            if seen.contains(&point) {
+                return Err(Error::Input(InputError::InvalidValue {
+                    field: "placements",
+                    message: "duplicate chart point",
+                }));
+            }
+            seen.push(point);
+            points.push(build_point(point, longitude, lagna_sign, options));
+        }
+        points.sort_by_key(|point| point.point);
+
+        Ok(Self {
+            options,
+            moment,
+            lagna_longitude,
+            lagna_sign,
+            lagna_nakshatra,
+            lagna_vargas,
+            points,
+        })
+    }
+
     /// Использованные настройки.
     #[must_use]
     pub fn options(&self) -> VedicOptions {
         self.options
+    }
+
+    /// Момент карты (якорь для даш и транзитных расчётов).
+    #[must_use]
+    pub fn moment(&self) -> &Moment {
+        &self.moment
+    }
+
+    /// Знак грахи D-1: первый подходящий пункт в каноническом порядке
+    /// точек (если присутствуют средние и истинные узлы, выбираются средние).
+    #[must_use]
+    pub fn graha_sign(&self, graha: Graha) -> Option<Sign> {
+        self.points
+            .iter()
+            .find(|point| point.graha() == Some(graha))
+            .map(VedicPoint::sign)
     }
 
     /// Сидерическая долгота Лагны (ASC).

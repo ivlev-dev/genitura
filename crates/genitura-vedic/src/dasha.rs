@@ -1,0 +1,2392 @@
+//! Даши (прогнозный слой, `docs/conventions/vedic.md` §8):
+//! Вимшоттари, Йогини и Чара-даша.
+//!
+//! # Общая модель
+//!
+//! * Все интервалы полуоткрытые `[start, end)`; `end` одного периода равен
+//!   `start` следующего.
+//! * Дерево возвращается целиком, включая часть первого махадаша до
+//!   рождения ([`FirstPeriodMode::FullPeriod`], по умолчанию). Опция
+//!   [`FirstPeriodMode::ClipAtBirth`] обрезает дерево по моменту рождения.
+//! * Внутренние границы считаются от якоря (рождения) и долей года без
+//!   накопления округлений по уровням; `start`/`end` — абсолютные
+//!   [`JulianDate<Utc>`].
+//! * Длительность «года» задаётся [`YearLength`]. По умолчанию —
+//!   `FixedDays(365.25)` (юлианский год, `vedic.md` §8.6/§13). Переменные
+//!   модели (`SolarReturn`, `SolarLongitude360`, `Tithi360`) требуют
+//!   эфемеридного слоя/`YearArithmetic` и в этом крейте явно отклоняются с
+//!   [`Error::Input`] (`field = "year_length"`), без тихой подмены 365.25.
+//! * Узлы считаются по средним узлам, если в карте присутствуют и средние, и
+//!   истинные (тот же приоритет, что у [`crate::arudha`]).
+//!
+//! # Школы и дефолты
+//!
+//! * **Вимшоттари**: цикл 120 лет, порядок Ketu → Venus → Sun → Moon → Mars →
+//!   Rahu → Jupiter → Saturn → Mercury; старт по джанма-накшатре Луны
+//!   ([`VimshottariSeed::MoonJanma`]), альтернативные seed — по §8.2/§11.
+//!   Уровни `1..=6`, по умолчанию 3.
+//! * **Йогини**: 8 йогинь с длительностями 1..8 лет (цикл 36 лет), старт
+//!   `r = (nak_number + 3) mod 8` (0 → 8), по умолчанию Санката = Rahu.
+//!   Уровни `1..=3`, по умолчанию 3.
+//! * **Чара-даша**: по умолчанию школа K.N. Rao — `CountMinusOne` (собственный
+//!   знак = 12), без коррекции достоинства, антардаши
+//!   `KnRaoNextSignLastOwn`, повтор длительностей во втором цикле.
+//!   Направление последовательности/длительности определяется «падами» из
+//!   групп по три знака (§8.4.1), а не наивной чётностью знака.
+//!   Соуправители Скорпиона/Водолея выбираются детерминированно по правилу
+//!   сильнейшего знака (§8.4.3/§13); выбор и причина сохраняются в периоде.
+//!   Антардаша-схема `Bphs51` — упрощённая: равные 12 частей, старт от
+//!   сильнейшего по занятости из MD-знака и 7-го от него, направление по
+//!   чётности знака; особые порядки для фиксированных/двойственных знаков
+//!   не реализованы и задокументированы как упрощение.
+
+use std::array;
+use std::fmt;
+
+use genitura_core::{Error, InputError, JulianDate, Sign, Utc};
+
+use crate::chart::VedicChart;
+use crate::drishti::Graha;
+use crate::nakshatra::Nakshatra;
+use crate::{sign_from_index, sign_index};
+
+/// Минимальная длина юлианского года в сутках (`vedic.md` §8.6).
+pub const JULIAN_YEAR_DAYS: f64 = 365.25;
+/// Средний тропический / григорианский год в сутках.
+pub const TROPICAL_YEAR_DAYS: f64 = 365.2425;
+/// Савана-год (360 дней).
+pub const SAVANA_YEAR_DAYS: f64 = 360.0;
+
+const DAYS_TOLERANCE: f64 = 1e-6;
+const VIMSHOTTARI_TOTAL_YEARS: u16 = 120;
+const YOGINI_TOTAL_YEARS: u16 = 36;
+
+/// Система отсчёта длины года для возвратных моделей.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SolarYearFrame {
+    /// Сидерический (нираяна) солнечный возврат.
+    Sidereal,
+    /// Тропический солнечный возврат.
+    Tropical,
+}
+
+/// Средний или истинный солнечный год.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SolarYearMode {
+    /// Средний солнечный год.
+    Mean,
+    /// Истинный солнечный год.
+    True,
+}
+
+/// Модель длины года в дашах (`vedic.md` §8.6).
+///
+/// По умолчанию — [`YearLength::FixedDays`] с 365.25 сутками.
+/// Переменные варианты зарезервированы в API, но требуют эфемеридного слоя и
+/// пока возвращают явную ошибку.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum YearLength {
+    /// Фиксированная длина года в сутках (`365.25`, `365.2425`, `360.0`, …).
+    FixedDays(f64),
+    /// Солнечный возврат (требует эфемерид).
+    SolarReturn {
+        /// Сидерический или тропический зодиак.
+        frame: SolarYearFrame,
+        /// Средний или истинный солнечный год.
+        mean_or_true: SolarYearMode,
+    },
+    /// Год = время прохождения Солнцем 360° от натальной долготы.
+    SolarLongitude360,
+    /// 360 лунных дней (титхи).
+    Tithi360,
+}
+
+impl Default for YearLength {
+    fn default() -> Self {
+        Self::FixedDays(JULIAN_YEAR_DAYS)
+    }
+}
+
+impl YearLength {
+    /// Фиксированная длина года в сутках, если вариант фиксированный и
+    /// корректный (`> 0`, конечное число).
+    #[must_use]
+    pub fn fixed_days(self) -> Option<f64> {
+        match self {
+            Self::FixedDays(days) if days.is_finite() && days > 0.0 => Some(days),
+            _ => None,
+        }
+    }
+
+    /// Поддерживается ли модель в чисто математическом слое даш.
+    #[must_use]
+    pub fn is_supported(self) -> bool {
+        matches!(self, Self::FixedDays(_))
+    }
+
+    /// Длина года в сутках или явная ошибка для неподдерживаемых моделей.
+    ///
+    /// # Ошибки
+    ///
+    /// [`Error::Input`] с `field = "year_length"` для не-конечных/неположительных
+    /// `FixedDays` и для переменных моделей, требующих эфемерид.
+    pub fn days(self) -> Result<f64, Error> {
+        match self {
+            Self::FixedDays(days) => {
+                if !days.is_finite() {
+                    return Err(Error::Input(InputError::NonFinite {
+                        field: "year_length",
+                    }));
+                }
+                if days <= 0.0 {
+                    return Err(Error::Input(InputError::OutOfRange {
+                        field: "year_length",
+                    }));
+                }
+                Ok(days)
+            }
+            _ => Err(Error::Input(InputError::InvalidValue {
+                field: "year_length",
+                message: "variable year length requires an ephemeris/YearArithmetic",
+            })),
+        }
+    }
+}
+
+/// Точка/накшатра, от которой начинается Вимшоттари (`vedic.md` §8.2, §11).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum VimshottariSeed {
+    /// Джанма-накшатра Луны (по умолчанию).
+    #[default]
+    MoonJanma,
+    /// 4-я накшатра от джанма-накшатры Луны (кшема).
+    Moon4Kshema,
+    /// 5-я накшатра от джанма-накшатры Луны (утпанна).
+    Moon5Utpanna,
+    /// 8-я накшатра от джанма-накшатры Луны (адхана).
+    Moon8Adhana,
+    /// Накшатра Лагны.
+    Lagna,
+}
+
+impl VimshottariSeed {
+    /// Каноническое имя seed.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::MoonJanma => "MoonJanma",
+            Self::Moon4Kshema => "Moon4Kshema",
+            Self::Moon5Utpanna => "Moon5Utpanna",
+            Self::Moon8Adhana => "Moon8Adhana",
+            Self::Lagna => "Lagna",
+        }
+    }
+}
+
+/// Режим первого периода (`vedic.md` §8.1, §11).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FirstPeriodMode {
+    /// Полное дерево, включая часть первого махадаша до рождения (default).
+    #[default]
+    FullPeriod,
+    /// Обрезать дерево по моменту рождения.
+    ClipAtBirth,
+}
+
+/// Опции Вимшоттари-даши (`vedic.md` §8.2, §11.1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VimshottariOptions {
+    seed: VimshottariSeed,
+    levels: u8,
+    first_period_mode: FirstPeriodMode,
+    year_length_override: Option<YearLength>,
+    cycles: u8,
+}
+
+impl Default for VimshottariOptions {
+    fn default() -> Self {
+        Self {
+            seed: VimshottariSeed::MoonJanma,
+            levels: 3,
+            first_period_mode: FirstPeriodMode::FullPeriod,
+            year_length_override: None,
+            cycles: 1,
+        }
+    }
+}
+
+impl VimshottariOptions {
+    /// Опции по умолчанию: `MoonJanma`, 3 уровня, полный первый период,
+    /// длина года — общая (365.25), один цикл.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Seed стартовой накшатры.
+    #[must_use]
+    pub fn seed(self) -> VimshottariSeed {
+        self.seed
+    }
+
+    /// Заменяет seed.
+    #[must_use]
+    pub fn with_seed(mut self, seed: VimshottariSeed) -> Self {
+        self.seed = seed;
+        self
+    }
+
+    /// Число уровней `1..=6`.
+    #[must_use]
+    pub fn levels(self) -> u8 {
+        self.levels
+    }
+
+    /// Заменяет число уровней.
+    #[must_use]
+    pub fn with_levels(mut self, levels: u8) -> Self {
+        self.levels = levels;
+        self
+    }
+
+    /// Режим первого периода.
+    #[must_use]
+    pub fn first_period_mode(self) -> FirstPeriodMode {
+        self.first_period_mode
+    }
+
+    /// Заменяет режим первого периода.
+    #[must_use]
+    pub fn with_first_period_mode(mut self, mode: FirstPeriodMode) -> Self {
+        self.first_period_mode = mode;
+        self
+    }
+
+    /// Переопределение длины года; `None` — использовать общую/365.25.
+    #[must_use]
+    pub fn year_length_override(self) -> Option<YearLength> {
+        self.year_length_override
+    }
+
+    /// Задаёт переопределение длины года (`Some`/`None`).
+    #[must_use]
+    pub fn with_year_length_override(mut self, year_length: Option<YearLength>) -> Self {
+        self.year_length_override = year_length;
+        self
+    }
+
+    /// Задаёт фиксированную длину года.
+    #[must_use]
+    pub fn with_year_length(mut self, year_length: YearLength) -> Self {
+        self.year_length_override = Some(year_length);
+        self
+    }
+
+    /// Число циклов (по умолчанию 1).
+    #[must_use]
+    pub fn cycles(self) -> u8 {
+        self.cycles
+    }
+
+    /// Заменяет число циклов.
+    #[must_use]
+    pub fn with_cycles(mut self, cycles: u8) -> Self {
+        self.cycles = cycles;
+        self
+    }
+
+    /// Эффективная длина года с учётом базового значения.
+    #[must_use]
+    pub fn effective_year_length(self, base: YearLength) -> YearLength {
+        self.year_length_override.unwrap_or(base)
+    }
+}
+
+/// Одна из 8 йогинь (`vedic.md` §8.3).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Yogini {
+    /// Мангала (Луна, 1 год).
+    Mangala,
+    /// Пингала (Солнце, 2 года).
+    Pingala,
+    /// Дханья (Юпитер, 3 года).
+    Dhanya,
+    /// Бхрамари (Марс, 4 года).
+    Bhramari,
+    /// Бхадрика (Меркурий, 5 лет).
+    Bhadrika,
+    /// Улка (Сатурн, 6 лет).
+    Ulka,
+    /// Сиддха (Венера, 7 лет).
+    Siddha,
+    /// Санката (Раху, 8 лет).
+    Sankata,
+}
+
+impl Yogini {
+    /// Все йогини в каноническом порядке.
+    pub const ALL: [Yogini; 8] = [
+        Self::Mangala,
+        Self::Pingala,
+        Self::Dhanya,
+        Self::Bhramari,
+        Self::Bhadrika,
+        Self::Ulka,
+        Self::Siddha,
+        Self::Sankata,
+    ];
+
+    /// Индекс `0..8`.
+    #[must_use]
+    pub fn index(self) -> u8 {
+        match self {
+            Self::Mangala => 0,
+            Self::Pingala => 1,
+            Self::Dhanya => 2,
+            Self::Bhramari => 3,
+            Self::Bhadrika => 4,
+            Self::Ulka => 5,
+            Self::Siddha => 6,
+            Self::Sankata => 7,
+        }
+    }
+
+    /// Номер `1..=8`.
+    #[must_use]
+    pub fn number(self) -> u8 {
+        self.index() + 1
+    }
+
+    /// Йогиня по индексу `0..8`.
+    #[must_use]
+    pub fn from_index(index: u8) -> Option<Self> {
+        Self::ALL.get(usize::from(index)).copied()
+    }
+
+    /// Каноническое имя.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Mangala => "Mangala",
+            Self::Pingala => "Pingala",
+            Self::Dhanya => "Dhanya",
+            Self::Bhramari => "Bhramari",
+            Self::Bhadrika => "Bhadrika",
+            Self::Ulka => "Ulka",
+            Self::Siddha => "Siddha",
+            Self::Sankata => "Sankata",
+        }
+    }
+
+    /// Планета-управитель йогини.
+    #[must_use]
+    pub fn graha(self) -> Graha {
+        match self {
+            Self::Mangala => Graha::Moon,
+            Self::Pingala => Graha::Sun,
+            Self::Dhanya => Graha::Jupiter,
+            Self::Bhramari => Graha::Mars,
+            Self::Bhadrika => Graha::Mercury,
+            Self::Ulka => Graha::Saturn,
+            Self::Siddha => Graha::Venus,
+            Self::Sankata => Graha::Rahu,
+        }
+    }
+
+    /// Длительность в годах (`1..=8`).
+    #[must_use]
+    pub fn years(self) -> u8 {
+        self.index() + 1
+    }
+}
+
+impl fmt::Display for Yogini {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// Правило старта Йогини-даши.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum YoginiStartRule {
+    /// Классическое `r = (nak_number + 3) mod 8`, `0 → 8` (default).
+    #[default]
+    AddThreeModEight,
+    /// Альтернатива без `+3`: `r = nak_number mod 8`, `0 → 8` (не BPHS).
+    NoOffset,
+}
+
+/// Трактовка Санкаты.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SankataLords {
+    /// Санката управляется Раху (default, BPHS).
+    #[default]
+    Rahu,
+    /// Первая половина — Раху, вторая — Кету. В API даш не поддерживается
+    /// (явная ошибка [`Error::Input`], `field = "yogini.sankata_lords"`).
+    RahuFirstHalfKetuSecond,
+}
+
+/// Опции Йогини-даши (`vedic.md` §8.3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct YoginiOptions {
+    start_rule: YoginiStartRule,
+    sankata_lords: SankataLords,
+    levels: u8,
+    year_length: YearLength,
+    cycles: u8,
+    first_period_mode: FirstPeriodMode,
+}
+
+impl Default for YoginiOptions {
+    fn default() -> Self {
+        Self {
+            start_rule: YoginiStartRule::AddThreeModEight,
+            sankata_lords: SankataLords::Rahu,
+            levels: 3,
+            year_length: YearLength::default(),
+            cycles: 1,
+            first_period_mode: FirstPeriodMode::FullPeriod,
+        }
+    }
+}
+
+impl YoginiOptions {
+    /// Опции по умолчанию: классический старт, Санката = Раху, 3 уровня,
+    /// 365.25 дня, один цикл, полный первый период.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Правило старта.
+    #[must_use]
+    pub fn start_rule(self) -> YoginiStartRule {
+        self.start_rule
+    }
+
+    /// Заменяет правило старта.
+    #[must_use]
+    pub fn with_start_rule(mut self, rule: YoginiStartRule) -> Self {
+        self.start_rule = rule;
+        self
+    }
+
+    /// Трактовка Санкаты.
+    #[must_use]
+    pub fn sankata_lords(self) -> SankataLords {
+        self.sankata_lords
+    }
+
+    /// Заменяет трактовку Санкаты.
+    #[must_use]
+    pub fn with_sankata_lords(mut self, sankata_lords: SankataLords) -> Self {
+        self.sankata_lords = sankata_lords;
+        self
+    }
+
+    /// Число уровней `1..=3` (по умолчанию 3).
+    #[must_use]
+    pub fn levels(self) -> u8 {
+        self.levels
+    }
+
+    /// Заменяет число уровней.
+    #[must_use]
+    pub fn with_levels(mut self, levels: u8) -> Self {
+        self.levels = levels;
+        self
+    }
+
+    /// Длина года.
+    #[must_use]
+    pub fn year_length(self) -> YearLength {
+        self.year_length
+    }
+
+    /// Заменяет длину года.
+    #[must_use]
+    pub fn with_year_length(mut self, year_length: YearLength) -> Self {
+        self.year_length = year_length;
+        self
+    }
+
+    /// Число циклов (по умолчанию 1).
+    #[must_use]
+    pub fn cycles(self) -> u8 {
+        self.cycles
+    }
+
+    /// Заменяет число циклов.
+    #[must_use]
+    pub fn with_cycles(mut self, cycles: u8) -> Self {
+        self.cycles = cycles;
+        self
+    }
+
+    /// Режим первого периода.
+    #[must_use]
+    pub fn first_period_mode(self) -> FirstPeriodMode {
+        self.first_period_mode
+    }
+
+    /// Заменяет режим первого периода.
+    #[must_use]
+    pub fn with_first_period_mode(mut self, mode: FirstPeriodMode) -> Self {
+        self.first_period_mode = mode;
+        self
+    }
+}
+
+/// Правило подсчёта длительности знака в Чара-даше (`vedic.md` §8.4.3).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CharaDurationRule {
+    /// `years = max(1, count - 1)`; собственный знак = 12 (default, K.N. Rao).
+    #[default]
+    CountMinusOne,
+    /// `years = count`; собственный знак = 12 (буквальное чтение BPHS/Jaimini).
+    Inclusive,
+}
+
+/// Коррекция достоинства управителя (`±1` год).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DignityAdjustment {
+    /// Без коррекции (default, K.N. Rao).
+    #[default]
+    None,
+    /// `+1` за экзальтацию, `−1` за дебитацию, ограничение `1..=12`
+    /// (BPHS 46.158–166; для узлов не применяется).
+    BphsPlusMinusOne,
+}
+
+/// Школа выбора соуправителя Скорпиона/Водолея (`vedic.md` §8.4.3).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CharaCoLordRule {
+    /// Детерминированное правило сильнейшего знака BPHS (default, §13):
+    /// занятость → число планет → тип знака → больший счёт → экзальтация.
+    #[default]
+    BphsStrongerSign,
+    /// Вариант K.N. Rao: те же шаги, кроме шага экзальтации.
+    KnRao,
+    /// Явный выбор соуправителей для Скорпиона и Водолея.
+    Explicit {
+        /// Управитель Скорпиона.
+        scorpio: Graha,
+        /// Управитель Водолея.
+        aquarius: Graha,
+    },
+}
+
+/// Школа антардаш Чара-даши.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CharaAntardashaScheme {
+    /// K.N. Rao: 12 равных частей; порядок начинается со следующего знака в
+    /// направлении от знака MD, сам знак MD — последний (default).
+    #[default]
+    KnRaoNextSignLastOwn,
+    /// Упрощённый BPHS 51: 12 равных частей; старт от более занятого из
+    /// знака MD и 7-го от него, направление по чётности знака MD (вперёд для
+    /// мужского/нечётного). Особые порядки фиксированных/двойственных знаков
+    /// не реализованы.
+    Bphs51,
+}
+
+/// Правило второго и последующих циклов Чара-даши.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SecondCycleRule {
+    /// Повтор тех же длительностей (default).
+    #[default]
+    Repeat,
+    /// Дополнение до 12: `12 − duration`, ограничено `1..=12`.
+    Complement12,
+}
+
+/// Метка школы Чара-даши (метаданные; конкретные правила задаются
+/// отдельными полями [`CharaDashaOptions`]).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CharaScheme {
+    /// Школа K.N. Rao (default).
+    #[default]
+    KnRao,
+    /// Классический BPHS с ±1 и антардашами BPHS 51.
+    BphsClassical,
+    /// Пользовательская комбинация опций.
+    Custom,
+}
+
+/// Опции Чара-даши (`vedic.md` §8.4).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CharaDashaOptions {
+    scheme: CharaScheme,
+    duration_rule: CharaDurationRule,
+    dignity_adjustment: DignityAdjustment,
+    co_lord_rule: CharaCoLordRule,
+    antardasha_scheme: CharaAntardashaScheme,
+    second_cycle_rule: SecondCycleRule,
+    cycles: u8,
+    levels: u8,
+    year_length: YearLength,
+}
+
+impl Default for CharaDashaOptions {
+    fn default() -> Self {
+        Self {
+            scheme: CharaScheme::KnRao,
+            duration_rule: CharaDurationRule::CountMinusOne,
+            dignity_adjustment: DignityAdjustment::None,
+            co_lord_rule: CharaCoLordRule::BphsStrongerSign,
+            antardasha_scheme: CharaAntardashaScheme::KnRaoNextSignLastOwn,
+            second_cycle_rule: SecondCycleRule::Repeat,
+            cycles: 1,
+            levels: 3,
+            year_length: YearLength::default(),
+        }
+    }
+}
+
+impl CharaDashaOptions {
+    /// Опции по умолчанию: K.N. Rao, `CountMinusOne`, без `±1`,
+    /// `KnRaoNextSignLastOwn`, повтор второго цикла, 1 цикл, 3 уровня.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Пресет классического BPHS: `CountMinusOne`, `±1`, BPHS 51.
+    #[must_use]
+    pub fn bphs_classical() -> Self {
+        Self {
+            scheme: CharaScheme::BphsClassical,
+            duration_rule: CharaDurationRule::CountMinusOne,
+            dignity_adjustment: DignityAdjustment::BphsPlusMinusOne,
+            co_lord_rule: CharaCoLordRule::BphsStrongerSign,
+            antardasha_scheme: CharaAntardashaScheme::Bphs51,
+            ..Self::default()
+        }
+    }
+
+    /// Метка школы.
+    #[must_use]
+    pub fn scheme(self) -> CharaScheme {
+        self.scheme
+    }
+
+    /// Заменяет метку школы.
+    #[must_use]
+    pub fn with_scheme(mut self, scheme: CharaScheme) -> Self {
+        self.scheme = scheme;
+        self
+    }
+
+    /// Правило подсчёта длительности.
+    #[must_use]
+    pub fn duration_rule(self) -> CharaDurationRule {
+        self.duration_rule
+    }
+
+    /// Заменяет правило подсчёта длительности.
+    #[must_use]
+    pub fn with_duration_rule(mut self, rule: CharaDurationRule) -> Self {
+        self.duration_rule = rule;
+        self
+    }
+
+    /// Коррекция достоинства.
+    #[must_use]
+    pub fn dignity_adjustment(self) -> DignityAdjustment {
+        self.dignity_adjustment
+    }
+
+    /// Заменяет коррекцию достоинства.
+    #[must_use]
+    pub fn with_dignity_adjustment(mut self, adjustment: DignityAdjustment) -> Self {
+        self.dignity_adjustment = adjustment;
+        self
+    }
+
+    /// Правило соуправителей Скорпиона/Водолея.
+    #[must_use]
+    pub fn co_lord_rule(self) -> CharaCoLordRule {
+        self.co_lord_rule
+    }
+
+    /// Заменяет правило соуправителей.
+    #[must_use]
+    pub fn with_co_lord_rule(mut self, rule: CharaCoLordRule) -> Self {
+        self.co_lord_rule = rule;
+        self
+    }
+
+    /// Схема антардаш.
+    #[must_use]
+    pub fn antardasha_scheme(self) -> CharaAntardashaScheme {
+        self.antardasha_scheme
+    }
+
+    /// Заменяет схему антардаш.
+    #[must_use]
+    pub fn with_antardasha_scheme(mut self, scheme: CharaAntardashaScheme) -> Self {
+        self.antardasha_scheme = scheme;
+        self
+    }
+
+    /// Правило второго цикла.
+    #[must_use]
+    pub fn second_cycle_rule(self) -> SecondCycleRule {
+        self.second_cycle_rule
+    }
+
+    /// Заменяет правило второго цикла.
+    #[must_use]
+    pub fn with_second_cycle_rule(mut self, rule: SecondCycleRule) -> Self {
+        self.second_cycle_rule = rule;
+        self
+    }
+
+    /// Число циклов (по умолчанию 1).
+    #[must_use]
+    pub fn cycles(self) -> u8 {
+        self.cycles
+    }
+
+    /// Заменяет число циклов.
+    #[must_use]
+    pub fn with_cycles(mut self, cycles: u8) -> Self {
+        self.cycles = cycles;
+        self
+    }
+
+    /// Число уровней `1..=3`.
+    #[must_use]
+    pub fn levels(self) -> u8 {
+        self.levels
+    }
+
+    /// Заменяет число уровней.
+    #[must_use]
+    pub fn with_levels(mut self, levels: u8) -> Self {
+        self.levels = levels;
+        self
+    }
+
+    /// Длина года.
+    #[must_use]
+    pub fn year_length(self) -> YearLength {
+        self.year_length
+    }
+
+    /// Заменяет длину года.
+    #[must_use]
+    pub fn with_year_length(mut self, year_length: YearLength) -> Self {
+        self.year_length = year_length;
+        self
+    }
+}
+
+/// Корневой контейнер школьных опций даш (`vedic.md` §11.1).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DashaOptions {
+    year_length: YearLength,
+    vimshottari: VimshottariOptions,
+    yogini: YoginiOptions,
+    chara: CharaDashaOptions,
+}
+
+impl DashaOptions {
+    /// Опции по умолчанию для всех систем (длина года 365.25).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Общая длина года.
+    #[must_use]
+    pub fn year_length(self) -> YearLength {
+        self.year_length
+    }
+
+    /// Заменяет общую длину года и синхронизирует подопции.
+    #[must_use]
+    pub fn with_year_length(mut self, year_length: YearLength) -> Self {
+        self.year_length = year_length;
+        self.vimshottari = self
+            .vimshottari
+            .with_year_length_override(Some(year_length));
+        self.yogini = self.yogini.with_year_length(year_length);
+        self.chara = self.chara.with_year_length(year_length);
+        self
+    }
+
+    /// Опции Вимшоттари.
+    #[must_use]
+    pub fn vimshottari(self) -> VimshottariOptions {
+        self.vimshottari
+    }
+
+    /// Заменяет опции Вимшоттари.
+    #[must_use]
+    pub fn with_vimshottari(mut self, options: VimshottariOptions) -> Self {
+        self.vimshottari = options;
+        self
+    }
+
+    /// Опции Йогини.
+    #[must_use]
+    pub fn yogini(self) -> YoginiOptions {
+        self.yogini
+    }
+
+    /// Заменяет опции Йогини.
+    #[must_use]
+    pub fn with_yogini(mut self, options: YoginiOptions) -> Self {
+        self.yogini = options;
+        self
+    }
+
+    /// Опции Чара-даши.
+    #[must_use]
+    pub fn chara(self) -> CharaDashaOptions {
+        self.chara
+    }
+
+    /// Заменяет опции Чара-даши.
+    #[must_use]
+    pub fn with_chara(mut self, options: CharaDashaOptions) -> Self {
+        self.chara = options;
+        self
+    }
+
+    /// Строит Вимшоттари-дерево с этими опциями.
+    ///
+    /// # Ошибки
+    ///
+    /// См. [`vimshottari_dasha`].
+    pub fn vimshottari_dasha(&self, chart: &VedicChart) -> Result<DashaTree, Error> {
+        let options = self.vimshottari.with_year_length_override(Some(
+            self.vimshottari.effective_year_length(self.year_length),
+        ));
+        vimshottari_dasha(chart, &options)
+    }
+
+    /// Строит Йогини-дерево с этими опциями.
+    ///
+    /// # Ошибки
+    ///
+    /// См. [`yogini_dasha`].
+    pub fn yogini_dasha(&self, chart: &VedicChart) -> Result<DashaTree, Error> {
+        let options = self.yogini.with_year_length(self.year_length);
+        yogini_dasha(chart, &options)
+    }
+
+    /// Строит Чара-дерево с этими опциями.
+    ///
+    /// # Ошибки
+    ///
+    /// См. [`chara_dasha`].
+    pub fn chara_dasha(&self, chart: &VedicChart) -> Result<DashaTree, Error> {
+        let options = self.chara.with_year_length(self.year_length);
+        chara_dasha(chart, &options)
+    }
+}
+
+/// Управитель периода даши: граха, йогиня или знак.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DashaLord {
+    /// Планета (Вимшоттари).
+    Graha(Graha),
+    /// Йогиня (Йогини-даша).
+    Yogini(Yogini),
+    /// Знак зодиака (Чара-даша).
+    Sign(Sign),
+}
+
+impl DashaLord {
+    /// Планета-управитель: для грахи — она сама, для йогини — её
+    /// планета-управитель; для знака — `None`.
+    #[must_use]
+    pub fn graha(self) -> Option<Graha> {
+        match self {
+            Self::Graha(graha) => Some(graha),
+            Self::Yogini(yogini) => Some(yogini.graha()),
+            Self::Sign(_) => None,
+        }
+    }
+
+    /// Йогиня, если управитель — йогиня.
+    #[must_use]
+    pub fn yogini(self) -> Option<Yogini> {
+        match self {
+            Self::Yogini(yogini) => Some(yogini),
+            _ => None,
+        }
+    }
+
+    /// Знак, если управитель — знак.
+    #[must_use]
+    pub fn sign(self) -> Option<Sign> {
+        match self {
+            Self::Sign(sign) => Some(sign),
+            _ => None,
+        }
+    }
+
+    /// Каноническое имя управителя.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Graha(graha) => graha_name(graha),
+            Self::Yogini(yogini) => yogini.name(),
+            Self::Sign(sign) => sign_name(sign),
+        }
+    }
+}
+
+impl fmt::Display for DashaLord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// Причина выбора соуправителя Скорпиона/Водолея в Чара-даше.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CoLordReason {
+    /// Явный выбор (`Explicit`).
+    Explicit,
+    /// Оба соуправителя в собственном знаке (12 лет).
+    BothInOwnSign,
+    /// Один в собственном знаке, выбран другой.
+    OtherThanOwnSign,
+    /// Оба соуправителя в одном и том же другом знаке.
+    SameSign,
+    /// Более занятый знак (планета против пустого).
+    SignOccupied,
+    /// Большее число планет в знаке.
+    MorePlanets,
+    /// Приоритет типа знака: двойственный > фиксированный > подвижный.
+    SignTypePriority,
+    /// Больший счёт лет до знака.
+    MoreYears,
+    /// В знаке есть экзальтированная планета.
+    ExaltedPlanet,
+    /// Детерминированный fallback на основного соуправителя.
+    DefaultPrimary,
+}
+
+/// Система даш.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DashaSystem {
+    /// Вимшоттари.
+    Vimshottari,
+    /// Йогини.
+    Yogini,
+    /// Чара-даша (джаймини).
+    Chara,
+}
+
+/// Seed, от которого построено дерево.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DashaSeed {
+    /// Вимшоттари: накшатра и правило seed.
+    Vimshottari {
+        /// Стартовая накшатра.
+        nakshatra: Nakshatra,
+        /// Выбранный seed.
+        seed: VimshottariSeed,
+    },
+    /// Йогини: накшатра Луны и правило старта.
+    Yogini {
+        /// Джанма-накшатра Луны.
+        nakshatra: Nakshatra,
+        /// Правило старта.
+        rule: YoginiStartRule,
+    },
+    /// Чара-даша: знак Лагны.
+    Chara {
+        /// Знак Лагны (первая махадаша).
+        lagna_sign: Sign,
+    },
+}
+
+/// Один период дерева даш.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DashaPeriod {
+    lord: DashaLord,
+    level: u8,
+    start: JulianDate<Utc>,
+    end: JulianDate<Utc>,
+    fraction: f64,
+    children: Vec<DashaPeriod>,
+    co_lord: Option<Graha>,
+    co_lord_reason: Option<CoLordReason>,
+}
+
+impl DashaPeriod {
+    /// Управитель периода.
+    #[must_use]
+    pub fn lord(&self) -> DashaLord {
+        self.lord
+    }
+
+    /// Граха-управитель, если применимо.
+    #[must_use]
+    pub fn graha(&self) -> Option<Graha> {
+        self.lord.graha()
+    }
+
+    /// Йогиня-управитель, если применимо.
+    #[must_use]
+    pub fn yogini(&self) -> Option<Yogini> {
+        self.lord.yogini()
+    }
+
+    /// Знак-управитель, если применимо.
+    #[must_use]
+    pub fn sign(&self) -> Option<Sign> {
+        self.lord.sign()
+    }
+
+    /// Уровень: 1 — махадаша, 2 — антардаша, 3 — пратьянтардаша, …
+    #[must_use]
+    pub fn level(&self) -> u8 {
+        self.level
+    }
+
+    /// Начало периода (включительно), UTC.
+    #[must_use]
+    pub fn start(&self) -> JulianDate<Utc> {
+        self.start
+    }
+
+    /// Конец периода (исключительно), UTC.
+    #[must_use]
+    pub fn end(&self) -> JulianDate<Utc> {
+        self.end
+    }
+
+    /// Фактическая длительность периода в сутках (`end − start`).
+    #[must_use]
+    pub fn duration_days(&self) -> f64 {
+        self.end.to_jd() - self.start.to_jd()
+    }
+
+    /// Доля родительского периода (для корней — доля полного цикла
+    /// системы/цикла Чара-даши), использованная при построении.
+    #[must_use]
+    pub fn fraction(&self) -> f64 {
+        self.fraction
+    }
+
+    /// Вложенные подпериоды.
+    #[must_use]
+    pub fn children(&self) -> &[DashaPeriod] {
+        &self.children
+    }
+
+    /// Выбранный соуправитель знака (только для MD Скорпиона/Водолея в
+    /// Чара-даше).
+    #[must_use]
+    pub fn co_lord(&self) -> Option<Graha> {
+        self.co_lord
+    }
+
+    /// Причина выбора соуправителя.
+    #[must_use]
+    pub fn co_lord_reason(&self) -> Option<CoLordReason> {
+        self.co_lord_reason
+    }
+
+    /// Попадает ли момент `instant` в полуоткрытый интервал `[start, end)`.
+    #[must_use]
+    pub fn contains(&self, instant: JulianDate<Utc>) -> bool {
+        self.start <= instant && instant < self.end
+    }
+}
+
+/// Проверки инвариантов дерева даш.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DashaChecks {
+    period_count: usize,
+    root_count: usize,
+    levels: u8,
+    continuous: bool,
+    children_sum_ok: bool,
+    bounds_valid: bool,
+    root_span_ok: bool,
+    root_total_days: f64,
+    nominal_root_days: f64,
+    clip_prebirth_days: f64,
+    valid: bool,
+}
+
+impl DashaChecks {
+    /// Общее число периодов в дереве (все уровни).
+    #[must_use]
+    pub fn period_count(self) -> usize {
+        self.period_count
+    }
+
+    /// Число корневых (махадаша) периодов.
+    #[must_use]
+    pub fn root_count(self) -> usize {
+        self.root_count
+    }
+
+    /// Число уровней дерева.
+    #[must_use]
+    pub fn levels(self) -> u8 {
+        self.levels
+    }
+
+    /// Непрерывны ли корневые периоды (`end[i] == start[i+1]`).
+    #[must_use]
+    pub fn continuous(self) -> bool {
+        self.continuous
+    }
+
+    /// Покрывают ли дети каждого периода его интервал без зазоров/перекрытий.
+    #[must_use]
+    pub fn children_sum_ok(self) -> bool {
+        self.children_sum_ok
+    }
+
+    /// Корректны ли границы (`start < end`, конечность, уровни `1..=levels`).
+    #[must_use]
+    pub fn bounds_valid(self) -> bool {
+        self.bounds_valid
+    }
+
+    /// Совпадает ли суммарная длительность корней с номинальной (с учётом
+    /// допустимой обрезки до рождения).
+    #[must_use]
+    pub fn root_span_ok(self) -> bool {
+        self.root_span_ok
+    }
+
+    /// Сумма фактических длительностей корневых периодов, сутки.
+    #[must_use]
+    pub fn root_total_days(self) -> f64 {
+        self.root_total_days
+    }
+
+    /// Номинальная сумма корневых периодов (циклы/полный цикл), сутки.
+    #[must_use]
+    pub fn nominal_root_days(self) -> f64 {
+        self.nominal_root_days
+    }
+
+    /// Сколько суток первого периода отрезано при `ClipAtBirth`.
+    #[must_use]
+    pub fn clip_prebirth_days(self) -> f64 {
+        self.clip_prebirth_days
+    }
+
+    /// Все инварианты выполнены.
+    #[must_use]
+    pub fn valid(self) -> bool {
+        self.valid
+    }
+}
+
+/// Дерево периодов даши.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DashaTree {
+    system: DashaSystem,
+    seed: DashaSeed,
+    options: DashaOptions,
+    year_length: YearLength,
+    year_days: f64,
+    anchor: JulianDate<Utc>,
+    levels: u8,
+    roots: Vec<DashaPeriod>,
+    clip_to_birth: bool,
+    checks: DashaChecks,
+}
+
+impl DashaTree {
+    /// Система даш.
+    #[must_use]
+    pub fn system(&self) -> DashaSystem {
+        self.system
+    }
+
+    /// Seed дерева.
+    #[must_use]
+    pub fn seed(&self) -> DashaSeed {
+        self.seed
+    }
+
+    /// Опции, с которыми построено дерево.
+    #[must_use]
+    pub fn options(&self) -> &DashaOptions {
+        &self.options
+    }
+
+    /// Эффективная длина года.
+    #[must_use]
+    pub fn year_length(&self) -> YearLength {
+        self.year_length
+    }
+
+    /// Длина года в сутках.
+    #[must_use]
+    pub fn year_days(&self) -> f64 {
+        self.year_days
+    }
+
+    /// Момент рождения — якорь дерева, UTC.
+    #[must_use]
+    pub fn anchor(&self) -> JulianDate<Utc> {
+        self.anchor
+    }
+
+    /// Число уровней.
+    #[must_use]
+    pub fn levels(&self) -> u8 {
+        self.levels
+    }
+
+    /// Корневые (махадаша) периоды.
+    #[must_use]
+    pub fn roots(&self) -> &[DashaPeriod] {
+        &self.roots
+    }
+
+    /// Обрезано ли дерево по рождению.
+    #[must_use]
+    pub fn clip_to_birth(&self) -> bool {
+        self.clip_to_birth
+    }
+
+    /// Плоский список всех периодов дерева (в порядке обхода).
+    #[must_use]
+    pub fn periods(&self) -> Vec<&DashaPeriod> {
+        let mut out = Vec::new();
+        for root in &self.roots {
+            collect_periods(root, &mut out);
+        }
+        out
+    }
+
+    /// Итератор по всем периодам дерева.
+    pub fn iter(&self) -> impl Iterator<Item = &DashaPeriod> {
+        self.periods().into_iter()
+    }
+
+    /// Цепочка активных периодов в момент `instant`: от махадаша к текущему
+    /// уровню. Вне покрытия дерева — пустой вектор. Точка на границе
+    /// принадлежит следующему периоду (`[start, end)`).
+    #[must_use]
+    pub fn active_periods_at(&self, instant: JulianDate<Utc>) -> Vec<&DashaPeriod> {
+        let mut out = Vec::new();
+        let mut level = self.roots.as_slice();
+        while let Some(found) = level.iter().find(|period| period.contains(instant)) {
+            out.push(found);
+            level = found.children.as_slice();
+        }
+        out
+    }
+
+    /// Проверки инвариантов дерева.
+    #[must_use]
+    pub fn checks(&self) -> DashaChecks {
+        self.checks
+    }
+
+    /// Сумма длительностей корневых периодов, сутки.
+    #[must_use]
+    pub fn total_root_days(&self) -> f64 {
+        self.checks.root_total_days
+    }
+}
+
+fn collect_periods<'a>(period: &'a DashaPeriod, out: &mut Vec<&'a DashaPeriod>) {
+    out.push(period);
+    for child in &period.children {
+        collect_periods(child, out);
+    }
+}
+
+fn graha_name(graha: Graha) -> &'static str {
+    match graha {
+        Graha::Sun => "Sun",
+        Graha::Moon => "Moon",
+        Graha::Mercury => "Mercury",
+        Graha::Venus => "Venus",
+        Graha::Mars => "Mars",
+        Graha::Jupiter => "Jupiter",
+        Graha::Saturn => "Saturn",
+        Graha::Rahu => "Rahu",
+        Graha::Ketu => "Ketu",
+    }
+}
+
+fn sign_name(sign: Sign) -> &'static str {
+    match sign {
+        Sign::Aries => "Aries",
+        Sign::Taurus => "Taurus",
+        Sign::Gemini => "Gemini",
+        Sign::Cancer => "Cancer",
+        Sign::Leo => "Leo",
+        Sign::Virgo => "Virgo",
+        Sign::Libra => "Libra",
+        Sign::Scorpio => "Scorpio",
+        Sign::Sagittarius => "Sagittarius",
+        Sign::Capricorn => "Capricorn",
+        Sign::Aquarius => "Aquarius",
+        Sign::Pisces => "Pisces",
+        _ => "Unknown",
+    }
+}
+
+fn graha_index(graha: Graha) -> usize {
+    match graha {
+        Graha::Sun => 0,
+        Graha::Moon => 1,
+        Graha::Mercury => 2,
+        Graha::Venus => 3,
+        Graha::Mars => 4,
+        Graha::Jupiter => 5,
+        Graha::Saturn => 6,
+        Graha::Rahu => 7,
+        Graha::Ketu => 8,
+    }
+}
+
+const VIMSHOTTARI_ORDER: [Graha; 9] = [
+    Graha::Ketu,
+    Graha::Venus,
+    Graha::Sun,
+    Graha::Moon,
+    Graha::Mars,
+    Graha::Rahu,
+    Graha::Jupiter,
+    Graha::Saturn,
+    Graha::Mercury,
+];
+
+const VIMSHOTTARI_YEARS: [u16; 9] = [7, 20, 6, 10, 7, 18, 16, 19, 17];
+
+fn graha_from_nakshatra_lord(lord: crate::nakshatra::NakshatraLord) -> Graha {
+    use crate::nakshatra::NakshatraLord;
+    match lord {
+        NakshatraLord::Ketu => Graha::Ketu,
+        NakshatraLord::Venus => Graha::Venus,
+        NakshatraLord::Sun => Graha::Sun,
+        NakshatraLord::Moon => Graha::Moon,
+        NakshatraLord::Mars => Graha::Mars,
+        NakshatraLord::Rahu => Graha::Rahu,
+        NakshatraLord::Jupiter => Graha::Jupiter,
+        NakshatraLord::Saturn => Graha::Saturn,
+        NakshatraLord::Mercury => Graha::Mercury,
+    }
+}
+
+fn validate_levels(levels: u8, max: u8) -> Result<(), Error> {
+    if levels == 0 || levels > max {
+        return Err(Error::Input(InputError::InvalidValue {
+            field: "dasha.levels",
+            message: "levels must be >= 1 and within supported range",
+        }));
+    }
+    Ok(())
+}
+
+fn validate_cycles(cycles: u8) -> Result<(), Error> {
+    if cycles == 0 {
+        return Err(Error::Input(InputError::InvalidValue {
+            field: "dasha.cycles",
+            message: "cycles must be >= 1",
+        }));
+    }
+    Ok(())
+}
+
+fn jd_from(value: f64) -> Result<JulianDate<Utc>, Error> {
+    JulianDate::<Utc>::from_jd(value)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_period_sequence(
+    lords: &[DashaLord],
+    years: &[u16],
+    start_index: usize,
+    total_years: f64,
+    bounds_start: JulianDate<Utc>,
+    bounds_end: JulianDate<Utc>,
+    level: u8,
+    max_level: u8,
+) -> Result<Vec<DashaPeriod>, Error> {
+    let count = lords.len();
+    let start_jd = bounds_start.to_jd();
+    let end_jd = bounds_end.to_jd();
+    let duration = end_jd - start_jd;
+    let mut prefix: u32 = 0;
+    let mut out = Vec::with_capacity(count);
+    for step in 0..count {
+        let index = (start_index + step) % count;
+        let years_value = u32::from(years[index]);
+        let child_start_jd = if step == 0 {
+            start_jd
+        } else {
+            start_jd + duration * (f64::from(prefix) / total_years)
+        };
+        let next_prefix = prefix + years_value;
+        let child_end_jd = if step + 1 == count {
+            end_jd
+        } else {
+            start_jd + duration * (f64::from(next_prefix) / total_years)
+        };
+        let start = jd_from(child_start_jd)?;
+        let end = jd_from(child_end_jd)?;
+        let children = if level < max_level {
+            build_period_sequence(
+                lords,
+                years,
+                index,
+                total_years,
+                start,
+                end,
+                level + 1,
+                max_level,
+            )?
+        } else {
+            Vec::new()
+        };
+        out.push(DashaPeriod {
+            lord: lords[index],
+            level,
+            start,
+            end,
+            fraction: f64::from(years_value) / total_years,
+            children,
+            co_lord: None,
+            co_lord_reason: None,
+        });
+        prefix = next_prefix;
+    }
+    Ok(out)
+}
+
+fn clip_period(period: &mut DashaPeriod, birth_jd: f64) -> Result<bool, Error> {
+    if period.end.to_jd() <= birth_jd {
+        return Ok(false);
+    }
+    if period.start.to_jd() < birth_jd {
+        period.start = jd_from(birth_jd)?;
+    }
+    let mut kept = Vec::new();
+    for mut child in std::mem::take(&mut period.children) {
+        if clip_period(&mut child, birth_jd)? {
+            kept.push(child);
+        }
+    }
+    period.children = kept;
+    Ok(true)
+}
+
+fn approx_eq(a: f64, b: f64) -> bool {
+    (a - b).abs() <= DAYS_TOLERANCE
+}
+
+fn validate_period_bounds(period: &DashaPeriod, levels: u8) -> bool {
+    if period.level == 0 || period.level > levels {
+        return false;
+    }
+    let start = period.start.to_jd();
+    let end = period.end.to_jd();
+    if !start.is_finite() || !end.is_finite() || start >= end {
+        return false;
+    }
+    if !period.fraction.is_finite() || period.fraction <= 0.0 {
+        return false;
+    }
+    period
+        .children
+        .iter()
+        .all(|child| child.level == period.level + 1 && validate_period_bounds(child, levels))
+}
+
+fn siblings_continuous(periods: &[DashaPeriod]) -> bool {
+    periods
+        .windows(2)
+        .all(|pair| approx_eq(pair[0].end.to_jd(), pair[1].start.to_jd()))
+}
+
+fn children_cover_parent(period: &DashaPeriod) -> bool {
+    if period.children.is_empty() {
+        return true;
+    }
+    let first = &period.children[0];
+    let last = &period.children[period.children.len() - 1];
+    if !approx_eq(first.start.to_jd(), period.start.to_jd()) {
+        return false;
+    }
+    if !approx_eq(last.end.to_jd(), period.end.to_jd()) {
+        return false;
+    }
+    if !siblings_continuous(&period.children) {
+        return false;
+    }
+    period.children.iter().all(children_cover_parent)
+}
+
+fn count_periods(periods: &[DashaPeriod]) -> usize {
+    periods
+        .iter()
+        .map(|period| 1 + count_periods(&period.children))
+        .sum()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finalize_tree(
+    system: DashaSystem,
+    seed: DashaSeed,
+    options: DashaOptions,
+    year_length: YearLength,
+    year_days: f64,
+    anchor: JulianDate<Utc>,
+    levels: u8,
+    mut roots: Vec<DashaPeriod>,
+    clip: bool,
+    nominal_root_days: f64,
+) -> Result<DashaTree, Error> {
+    let birth_jd = anchor.to_jd();
+    if clip {
+        let mut kept = Vec::new();
+        for mut root in std::mem::take(&mut roots) {
+            if clip_period(&mut root, birth_jd)? {
+                kept.push(root);
+            }
+        }
+        roots = kept;
+    }
+    let root_total_days: f64 = roots.iter().map(DashaPeriod::duration_days).sum();
+    let continuous = siblings_continuous(&roots);
+    let children_sum_ok = roots.iter().all(children_cover_parent);
+    let bounds_valid = !roots.is_empty()
+        && roots
+            .iter()
+            .all(|root| root.level == 1 && validate_period_bounds(root, levels));
+    let root_span_ok = if clip {
+        root_total_days > 0.0 && root_total_days <= nominal_root_days + DAYS_TOLERANCE
+    } else {
+        approx_eq(root_total_days, nominal_root_days)
+    };
+    let valid = continuous && children_sum_ok && bounds_valid && root_span_ok;
+    let checks = DashaChecks {
+        period_count: count_periods(&roots),
+        root_count: roots.len(),
+        levels,
+        continuous,
+        children_sum_ok,
+        bounds_valid,
+        root_span_ok,
+        root_total_days,
+        nominal_root_days,
+        clip_prebirth_days: (nominal_root_days - root_total_days).max(0.0),
+        valid,
+    };
+    Ok(DashaTree {
+        system,
+        seed,
+        options,
+        year_length,
+        year_days,
+        anchor,
+        levels,
+        roots,
+        clip_to_birth: clip,
+        checks,
+    })
+}
+
+fn chart_moon(chart: &VedicChart) -> Result<crate::nakshatra::NakshatraPosition, Error> {
+    chart
+        .moon()
+        .map(|point| point.nakshatra())
+        .ok_or(Error::Input(InputError::InvalidValue {
+            field: "dasha.moon",
+            message: "Moon is required for dasha calculation",
+        }))
+}
+
+/// Строит дерево Вимшоттари-даши по сидерической карте (`vedic.md` §8.2).
+///
+/// # Ошибки
+///
+/// * [`Error::Input`] с `field = "dasha.moon"` — в карте нет Луны (для
+///   seed-ов от Луны; для `VimshottariSeed::Lagna` Луна не нужна).
+/// * [`Error::Input`] с `field = "dasha.levels"` — уровни вне `1..=6`.
+/// * [`Error::Input`] с `field = "dasha.cycles"` — `cycles == 0`.
+/// * [`Error::Input`] с `field = "year_length"` — неподдерживаемая модель года.
+///
+/// Длина года: `options.year_length_override()`, иначе [`YearLength::default`]
+/// (365.25 суток). Для общей настройки см. [`DashaOptions`] и
+/// [`DashaOptions::with_year_length`].
+pub fn vimshottari_dasha(
+    chart: &VedicChart,
+    options: &VimshottariOptions,
+) -> Result<DashaTree, Error> {
+    validate_levels(options.levels, 6)?;
+    validate_cycles(options.cycles)?;
+    let year_length = options.effective_year_length(YearLength::default());
+    let year_days = year_length.days()?;
+
+    let (nakshatra, remaining_fraction) = match options.seed {
+        VimshottariSeed::Lagna => {
+            let position = chart.lagna_nakshatra();
+            (position.nakshatra(), position.remaining_fraction())
+        }
+        seed => {
+            let moon = chart_moon(chart)?;
+            let offset: u8 = match seed {
+                VimshottariSeed::MoonJanma => 0,
+                VimshottariSeed::Moon4Kshema => 3,
+                VimshottariSeed::Moon5Utpanna => 4,
+                VimshottariSeed::Moon8Adhana => 7,
+                VimshottariSeed::Lagna => 0,
+            };
+            let index = (moon.nakshatra().index() + offset) % 27;
+            let seed_nakshatra =
+                Nakshatra::from_index(index).expect("nakshatra index is normalized to 0..27");
+            (seed_nakshatra, moon.remaining_fraction())
+        }
+    };
+
+    let first_lord = graha_from_nakshatra_lord(nakshatra.lord());
+    let first_index = VIMSHOTTARI_ORDER
+        .iter()
+        .position(|graha| *graha == first_lord)
+        .expect("nakshatra lord belongs to Vimshottari order");
+
+    let anchor = chart.moment().utc();
+    let birth_jd = anchor.to_jd();
+    let first_years = f64::from(VIMSHOTTARI_YEARS[first_index]);
+    let first_duration = first_years * year_days;
+    let elapsed = (1.0 - remaining_fraction).clamp(0.0, 1.0);
+    let first_start_jd = birth_jd - elapsed * first_duration;
+    let cycle_days = f64::from(VIMSHOTTARI_TOTAL_YEARS) * year_days;
+
+    let lords: Vec<DashaLord> = VIMSHOTTARI_ORDER
+        .iter()
+        .copied()
+        .map(DashaLord::Graha)
+        .collect();
+    let years: Vec<u16> = VIMSHOTTARI_YEARS.to_vec();
+
+    let mut roots = Vec::new();
+    for cycle in 0..options.cycles {
+        let cycle_start_jd = first_start_jd + f64::from(cycle) * cycle_days;
+        let cycle_end_jd = first_start_jd + f64::from(cycle + 1) * cycle_days;
+        let cycle_roots = build_period_sequence(
+            &lords,
+            &years,
+            first_index,
+            f64::from(VIMSHOTTARI_TOTAL_YEARS),
+            jd_from(cycle_start_jd)?,
+            jd_from(cycle_end_jd)?,
+            1,
+            options.levels,
+        )?;
+        roots.extend(cycle_roots);
+    }
+
+    let clip = options.first_period_mode == FirstPeriodMode::ClipAtBirth;
+    let nominal_root_days = f64::from(options.cycles) * cycle_days;
+    let mut dasha_options = DashaOptions::default().with_year_length(year_length);
+    dasha_options.vimshottari = *options;
+
+    finalize_tree(
+        DashaSystem::Vimshottari,
+        DashaSeed::Vimshottari {
+            nakshatra,
+            seed: options.seed,
+        },
+        dasha_options,
+        year_length,
+        year_days,
+        anchor,
+        options.levels,
+        roots,
+        clip,
+        nominal_root_days,
+    )
+}
+
+fn yogini_start_index(nakshatra: Nakshatra, rule: YoginiStartRule) -> usize {
+    let number = u16::from(nakshatra.number());
+    let raw = match rule {
+        YoginiStartRule::AddThreeModEight => (number + 3) % 8,
+        YoginiStartRule::NoOffset => number % 8,
+    };
+    let one_based = if raw == 0 { 8 } else { raw };
+    usize::from(one_based - 1)
+}
+
+/// Строит дерево Йогини-даши (`vedic.md` §8.3).
+///
+/// # Ошибки
+///
+/// * [`Error::Input`] с `field = "dasha.moon"` — нет Луны в карте.
+/// * [`Error::Input`] с `field = "dasha.levels"` — уровни вне `1..=3`.
+/// * [`Error::Input`] с `field = "yogini.sankata_lords"` — выбран неподдерживаемый
+///   вариант `RahuFirstHalfKetuSecond`.
+/// * [`Error::Input`] с `field = "year_length"` — неподдерживаемая модель года.
+pub fn yogini_dasha(chart: &VedicChart, options: &YoginiOptions) -> Result<DashaTree, Error> {
+    validate_levels(options.levels, 3)?;
+    validate_cycles(options.cycles)?;
+    if options.sankata_lords != SankataLords::Rahu {
+        return Err(Error::Input(InputError::InvalidValue {
+            field: "yogini.sankata_lords",
+            message: "split Sankata lords (Rahu/Ketu halves) are not supported",
+        }));
+    }
+    let year_days = options.year_length.days()?;
+    let moon = chart_moon(chart)?;
+    let nakshatra = moon.nakshatra();
+    let remaining_fraction = moon.remaining_fraction();
+    let start_index = yogini_start_index(nakshatra, options.start_rule);
+
+    let anchor = chart.moment().utc();
+    let birth_jd = anchor.to_jd();
+    let first_duration = f64::from(Yogini::ALL[start_index].years()) * year_days;
+    let elapsed = (1.0 - remaining_fraction).clamp(0.0, 1.0);
+    let first_start_jd = birth_jd - elapsed * first_duration;
+    let cycle_days = f64::from(YOGINI_TOTAL_YEARS) * year_days;
+
+    let lords: Vec<DashaLord> = Yogini::ALL.iter().copied().map(DashaLord::Yogini).collect();
+    let years: Vec<u16> = Yogini::ALL
+        .iter()
+        .map(|yogini| u16::from(yogini.years()))
+        .collect();
+
+    let mut roots = Vec::new();
+    for cycle in 0..options.cycles {
+        let cycle_start_jd = first_start_jd + f64::from(cycle) * cycle_days;
+        let cycle_end_jd = first_start_jd + f64::from(cycle + 1) * cycle_days;
+        let cycle_roots = build_period_sequence(
+            &lords,
+            &years,
+            start_index,
+            f64::from(YOGINI_TOTAL_YEARS),
+            jd_from(cycle_start_jd)?,
+            jd_from(cycle_end_jd)?,
+            1,
+            options.levels,
+        )?;
+        roots.extend(cycle_roots);
+    }
+
+    let clip = options.first_period_mode == FirstPeriodMode::ClipAtBirth;
+    let nominal_root_days = f64::from(options.cycles) * cycle_days;
+    let mut dasha_options = DashaOptions::default().with_year_length(options.year_length);
+    dasha_options.yogini = *options;
+
+    finalize_tree(
+        DashaSystem::Yogini,
+        DashaSeed::Yogini {
+            nakshatra,
+            rule: options.start_rule,
+        },
+        dasha_options,
+        options.year_length,
+        year_days,
+        anchor,
+        options.levels,
+        roots,
+        clip,
+        nominal_root_days,
+    )
+}
+
+fn is_savya(sign: Sign) -> bool {
+    // Группы «пад» BPHS 46.155–156: Ar–Ge и Li–Sg вперёд; Cn–Vi и Cp–Pi назад.
+    let index = sign_index(sign);
+    (index / 3) % 2 == 0
+}
+
+fn chara_sequence_direction(reference: Sign) -> i16 {
+    let ninth_index = (sign_index(reference) + 8) % 12;
+    if is_savya(sign_from_index(ninth_index)) {
+        1
+    } else {
+        -1
+    }
+}
+
+fn chara_count(sign: Sign, lord_sign: Sign) -> u8 {
+    let direction = if is_savya(sign) { 1_i16 } else { -1_i16 };
+    let s = i16::from(sign_index(sign));
+    let l = i16::from(sign_index(lord_sign));
+    let diff = ((l - s) * direction).rem_euclid(12);
+    u8::try_from(diff + 1).expect("count fits in 1..=12")
+}
+
+fn primary_sign_lord(sign: Sign) -> Graha {
+    match sign {
+        Sign::Aries => Graha::Mars,
+        Sign::Taurus => Graha::Venus,
+        Sign::Gemini => Graha::Mercury,
+        Sign::Cancer => Graha::Moon,
+        Sign::Leo => Graha::Sun,
+        Sign::Virgo => Graha::Mercury,
+        Sign::Libra => Graha::Venus,
+        Sign::Scorpio => Graha::Mars,
+        Sign::Sagittarius => Graha::Jupiter,
+        Sign::Capricorn => Graha::Saturn,
+        Sign::Aquarius => Graha::Saturn,
+        Sign::Pisces => Graha::Jupiter,
+        _ => Graha::Sun,
+    }
+}
+
+fn exaltation_sign(graha: Graha) -> Option<Sign> {
+    match graha {
+        Graha::Sun => Some(Sign::Aries),
+        Graha::Moon => Some(Sign::Taurus),
+        Graha::Mars => Some(Sign::Capricorn),
+        Graha::Mercury => Some(Sign::Virgo),
+        Graha::Jupiter => Some(Sign::Cancer),
+        Graha::Venus => Some(Sign::Pisces),
+        Graha::Saturn => Some(Sign::Libra),
+        Graha::Rahu | Graha::Ketu => None,
+    }
+}
+
+fn sign_has_exalted_planet(sign: Sign, graha_signs: &[Option<Sign>; 9]) -> bool {
+    [
+        Graha::Sun,
+        Graha::Moon,
+        Graha::Mars,
+        Graha::Mercury,
+        Graha::Jupiter,
+        Graha::Venus,
+        Graha::Saturn,
+    ]
+    .into_iter()
+    .any(|planet| {
+        graha_signs[graha_index(planet)] == Some(sign) && exaltation_sign(planet) == Some(sign)
+    })
+}
+
+fn sign_type_rank(sign: Sign) -> u8 {
+    match sign_index(sign) % 3 {
+        2 => 3, // двойственный
+        1 => 2, // фиксированный
+        _ => 1, // подвижный
+    }
+}
+
+struct CharaLordChoice {
+    lord: Graha,
+    co_lord: Option<Graha>,
+    reason: Option<CoLordReason>,
+    fixed_years: Option<u8>,
+}
+
+fn choose_chara_co_lord(
+    sign: Sign,
+    graha_signs: &[Option<Sign>; 9],
+    occupancy: &[u8; 12],
+    rule: CharaCoLordRule,
+) -> CharaLordChoice {
+    let (primary, secondary) = match sign {
+        Sign::Scorpio => (Graha::Mars, Graha::Ketu),
+        Sign::Aquarius => (Graha::Saturn, Graha::Rahu),
+        _ => {
+            let lord = primary_sign_lord(sign);
+            return CharaLordChoice {
+                lord,
+                co_lord: None,
+                reason: None,
+                fixed_years: None,
+            };
+        }
+    };
+    if let CharaCoLordRule::Explicit { scorpio, aquarius } = rule {
+        let chosen = if sign == Sign::Scorpio {
+            scorpio
+        } else {
+            aquarius
+        };
+        return CharaLordChoice {
+            lord: chosen,
+            co_lord: Some(chosen),
+            reason: Some(CoLordReason::Explicit),
+            fixed_years: None,
+        };
+    }
+
+    let pos_primary = graha_signs[graha_index(primary)].expect("all graha signs are present");
+    let pos_secondary = graha_signs[graha_index(secondary)].expect("all graha signs are present");
+
+    if pos_primary == sign && pos_secondary == sign {
+        return CharaLordChoice {
+            lord: primary,
+            co_lord: Some(primary),
+            reason: Some(CoLordReason::BothInOwnSign),
+            fixed_years: Some(12),
+        };
+    }
+    if pos_primary == sign {
+        return CharaLordChoice {
+            lord: secondary,
+            co_lord: Some(secondary),
+            reason: Some(CoLordReason::OtherThanOwnSign),
+            fixed_years: None,
+        };
+    }
+    if pos_secondary == sign {
+        return CharaLordChoice {
+            lord: primary,
+            co_lord: Some(primary),
+            reason: Some(CoLordReason::OtherThanOwnSign),
+            fixed_years: None,
+        };
+    }
+    if pos_primary == pos_secondary {
+        return CharaLordChoice {
+            lord: primary,
+            co_lord: Some(primary),
+            reason: Some(CoLordReason::SameSign),
+            fixed_years: None,
+        };
+    }
+
+    let occupancy_primary = occupancy[usize::from(sign_index(pos_primary))];
+    let occupancy_secondary = occupancy[usize::from(sign_index(pos_secondary))];
+    let prefer_primary = if occupancy_primary != occupancy_secondary {
+        occupancy_primary > occupancy_secondary
+    } else {
+        let type_primary = sign_type_rank(pos_primary);
+        let type_secondary = sign_type_rank(pos_secondary);
+        if type_primary != type_secondary {
+            type_primary > type_secondary
+        } else {
+            let count_primary = chara_count(sign, pos_primary);
+            let count_secondary = chara_count(sign, pos_secondary);
+            if count_primary != count_secondary {
+                count_primary > count_secondary
+            } else if rule == CharaCoLordRule::BphsStrongerSign {
+                let exalt_primary = sign_has_exalted_planet(pos_primary, graha_signs);
+                let exalt_secondary = sign_has_exalted_planet(pos_secondary, graha_signs);
+                if exalt_primary != exalt_secondary {
+                    exalt_primary
+                } else {
+                    true
+                }
+            } else {
+                true
+            }
+        }
+    };
+    let reason = if occupancy_primary != occupancy_secondary {
+        if (occupancy_primary > 0) != (occupancy_secondary > 0) {
+            CoLordReason::SignOccupied
+        } else {
+            CoLordReason::MorePlanets
+        }
+    } else if sign_type_rank(pos_primary) != sign_type_rank(pos_secondary) {
+        CoLordReason::SignTypePriority
+    } else if chara_count(sign, pos_primary) != chara_count(sign, pos_secondary) {
+        CoLordReason::MoreYears
+    } else if rule == CharaCoLordRule::BphsStrongerSign
+        && sign_has_exalted_planet(pos_primary, graha_signs)
+            != sign_has_exalted_planet(pos_secondary, graha_signs)
+    {
+        CoLordReason::ExaltedPlanet
+    } else {
+        CoLordReason::DefaultPrimary
+    };
+    let chosen = if prefer_primary { primary } else { secondary };
+    CharaLordChoice {
+        lord: chosen,
+        co_lord: Some(chosen),
+        reason: Some(reason),
+        fixed_years: None,
+    }
+}
+
+struct CharaMdEvaluation {
+    sign: Sign,
+    co_lord: Option<Graha>,
+    reason: Option<CoLordReason>,
+    years: u8,
+}
+
+fn evaluate_chara_sign(
+    sign: Sign,
+    graha_signs: &[Option<Sign>; 9],
+    occupancy: &[u8; 12],
+    options: CharaDashaOptions,
+) -> CharaMdEvaluation {
+    let choice = choose_chara_co_lord(sign, graha_signs, occupancy, options.co_lord_rule);
+    let years = if let Some(fixed) = choice.fixed_years {
+        fixed
+    } else {
+        let lord_position =
+            graha_signs[graha_index(choice.lord)].expect("all graha signs are present");
+        let count = chara_count(sign, lord_position);
+        if count == 1 {
+            12
+        } else {
+            let mut value = match options.duration_rule {
+                CharaDurationRule::CountMinusOne => count - 1,
+                CharaDurationRule::Inclusive => count,
+            };
+            if options.dignity_adjustment == DignityAdjustment::BphsPlusMinusOne {
+                if let Some(exaltation) = exaltation_sign(choice.lord) {
+                    let debilitation = sign_from_index((sign_index(exaltation) + 6) % 12);
+                    if lord_position == exaltation {
+                        value = (value + 1).min(12);
+                    } else if lord_position == debilitation {
+                        value = value.saturating_sub(1).max(1);
+                    }
+                }
+            }
+            value.clamp(1, 12)
+        }
+    };
+    CharaMdEvaluation {
+        sign,
+        co_lord: choice.co_lord,
+        reason: choice.reason,
+        years,
+    }
+}
+
+fn chara_antardasha_order(
+    parent_sign: Sign,
+    occupancy: &[u8; 12],
+    scheme: CharaAntardashaScheme,
+) -> [Sign; 12] {
+    let parent_index = sign_index(parent_sign);
+    match scheme {
+        CharaAntardashaScheme::KnRaoNextSignLastOwn => {
+            let direction = chara_sequence_direction(parent_sign);
+            array::from_fn(|step| {
+                let offset = step as i16 + 1;
+                let delta = if direction > 0 {
+                    offset % 12
+                } else {
+                    12 - (offset % 12)
+                };
+                let index = (i16::from(parent_index) + delta).rem_euclid(12);
+                sign_from_index(u8::try_from(index).expect("index fits in u8"))
+            })
+        }
+        CharaAntardashaScheme::Bphs51 => {
+            let seventh = sign_from_index((parent_index + 6) % 12);
+            let start = if occupancy[usize::from(sign_index(seventh))]
+                > occupancy[usize::from(parent_index)]
+            {
+                seventh
+            } else {
+                parent_sign
+            };
+            let start_index = sign_index(start);
+            let direction: i16 = if sign_index(parent_sign) % 2 == 0 {
+                1
+            } else {
+                -1
+            };
+            array::from_fn(|step| {
+                let index = (i16::from(start_index) + direction * step as i16).rem_euclid(12);
+                sign_from_index(u8::try_from(index).expect("index fits in u8"))
+            })
+        }
+    }
+}
+
+fn build_chara_subperiods(
+    parent_sign: Sign,
+    parent_start: JulianDate<Utc>,
+    parent_end: JulianDate<Utc>,
+    occupancy: &[u8; 12],
+    options: CharaDashaOptions,
+    level: u8,
+    max_level: u8,
+) -> Result<Vec<DashaPeriod>, Error> {
+    const PARTS: f64 = 12.0;
+    let order = chara_antardasha_order(parent_sign, occupancy, options.antardasha_scheme);
+    let start_jd = parent_start.to_jd();
+    let end_jd = parent_end.to_jd();
+    let duration = end_jd - start_jd;
+    let mut out = Vec::with_capacity(12);
+    for (step, sign) in order.into_iter().enumerate() {
+        let child_start_jd = if step == 0 {
+            start_jd
+        } else {
+            start_jd + duration * (step as f64 / PARTS)
+        };
+        let child_end_jd = if step == 11 {
+            end_jd
+        } else {
+            start_jd + duration * ((step + 1) as f64 / PARTS)
+        };
+        let start = jd_from(child_start_jd)?;
+        let end = jd_from(child_end_jd)?;
+        let children = if level < max_level {
+            build_chara_subperiods(sign, start, end, occupancy, options, level + 1, max_level)?
+        } else {
+            Vec::new()
+        };
+        out.push(DashaPeriod {
+            lord: DashaLord::Sign(sign),
+            level,
+            start,
+            end,
+            fraction: 1.0 / PARTS,
+            children,
+            co_lord: None,
+            co_lord_reason: None,
+        });
+    }
+    Ok(out)
+}
+
+fn gather_all_graha_signs(chart: &VedicChart) -> Result<[Option<Sign>; 9], Error> {
+    let mut lookup = [None; 9];
+    for graha in Graha::ALL {
+        let sign = chart
+            .graha_sign(graha)
+            .ok_or(Error::Input(InputError::InvalidValue {
+                field: "chara.graha_signs",
+                message: "all nine grahas are required for Chara dasha",
+            }))?;
+        lookup[graha_index(graha)] = Some(sign);
+    }
+    Ok(lookup)
+}
+
+/// Строит дерево Чара-даши по сидерической D-1 карте (`vedic.md` §8.4).
+///
+/// Требуются знаки всех 9 грах (включая Раху/Кету — для соуправителей
+/// Скорпиона/Водолея и занятости знаков). Для каждого MD Скорпиона/Водолея
+/// выбранный соуправитель и причина сохраняются в
+/// [`DashaPeriod::co_lord`]/[`DashaPeriod::co_lord_reason`].
+///
+/// # Ошибки
+///
+/// * [`Error::Input`] с `field = "chara.graha_signs"` — отсутствует одна из
+///   грах.
+/// * [`Error::Input`] с `field = "dasha.levels"` — уровни вне `1..=3`.
+/// * [`Error::Input`] с `field = "dasha.cycles"` — `cycles == 0`.
+/// * [`Error::Input`] с `field = "year_length"` — неподдерживаемая модель года.
+pub fn chara_dasha(chart: &VedicChart, options: &CharaDashaOptions) -> Result<DashaTree, Error> {
+    let graha_signs = gather_all_graha_signs(chart)?;
+    chara_dasha_from_lookup(
+        chart.lagna_sign(),
+        &graha_signs,
+        chart.moment().utc(),
+        options,
+    )
+}
+
+/// Строит Чара-дашу из явных знаков Лагны и 9 грах (чистое ядро, без
+/// астрономии).
+///
+/// # Ошибки
+///
+/// См. [`chara_dasha`]; дубликаты/недостающие грахи в `graha_signs` дают
+/// [`Error::Input`] с `field = "chara.graha_signs"`.
+pub fn chara_dasha_from_signs(
+    lagna_sign: Sign,
+    graha_signs: &[(Graha, Sign)],
+    birth: JulianDate<Utc>,
+    options: &CharaDashaOptions,
+) -> Result<DashaTree, Error> {
+    let mut lookup = [None; 9];
+    for &(graha, sign) in graha_signs {
+        let slot = &mut lookup[graha_index(graha)];
+        if slot.is_some() {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "chara.graha_signs",
+                message: "duplicate graha in graha_signs",
+            }));
+        }
+        *slot = Some(sign);
+    }
+    for slot in &lookup {
+        if slot.is_none() {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "chara.graha_signs",
+                message: "all nine grahas are required for Chara dasha",
+            }));
+        }
+    }
+    chara_dasha_from_lookup(lagna_sign, &lookup, birth, options)
+}
+
+fn chara_dasha_from_lookup(
+    lagna_sign: Sign,
+    graha_signs: &[Option<Sign>; 9],
+    anchor: JulianDate<Utc>,
+    options: &CharaDashaOptions,
+) -> Result<DashaTree, Error> {
+    validate_levels(options.levels, 3)?;
+    validate_cycles(options.cycles)?;
+    let year_days = options.year_length.days()?;
+
+    let mut occupancy = [0_u8; 12];
+    for sign in graha_signs.iter().flatten() {
+        let slot = &mut occupancy[usize::from(sign_index(*sign))];
+        *slot = slot.saturating_add(1);
+    }
+
+    let sequence_direction = chara_sequence_direction(lagna_sign);
+    let lagna_index = i16::from(sign_index(lagna_sign));
+    let order: [Sign; 12] = array::from_fn(|step| {
+        let index = (lagna_index + sequence_direction * step as i16).rem_euclid(12);
+        sign_from_index(u8::try_from(index).expect("index fits in u8"))
+    });
+
+    let birth_jd = anchor.to_jd();
+    let mut roots = Vec::new();
+    let mut global_years: u32 = 0;
+    for cycle in 0..options.cycles {
+        let mut evaluations = Vec::with_capacity(12);
+        for &sign in &order {
+            let evaluation = evaluate_chara_sign(sign, graha_signs, &occupancy, *options);
+            evaluations.push(evaluation);
+        }
+        if cycle > 0 && options.second_cycle_rule == SecondCycleRule::Complement12 {
+            for evaluation in &mut evaluations {
+                evaluation.years = 12_u8.saturating_sub(evaluation.years).clamp(1, 12);
+            }
+        }
+        let cycle_total: u32 = evaluations.iter().map(|item| u32::from(item.years)).sum();
+        if cycle_total == 0 {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "chara.cycles",
+                message: "cycle duration must be positive",
+            }));
+        }
+        let cycle_total_f64 = f64::from(cycle_total);
+        let mut local_years: u32 = 0;
+        for evaluation in evaluations {
+            let years_value = u32::from(evaluation.years);
+            let start_jd = birth_jd + f64::from(global_years + local_years) * year_days;
+            let end_jd = birth_jd + f64::from(global_years + local_years + years_value) * year_days;
+            let start = jd_from(start_jd)?;
+            let end = jd_from(end_jd)?;
+            let children = if options.levels >= 2 {
+                build_chara_subperiods(
+                    evaluation.sign,
+                    start,
+                    end,
+                    &occupancy,
+                    *options,
+                    2,
+                    options.levels,
+                )?
+            } else {
+                Vec::new()
+            };
+            roots.push(DashaPeriod {
+                lord: DashaLord::Sign(evaluation.sign),
+                level: 1,
+                start,
+                end,
+                fraction: f64::from(years_value) / cycle_total_f64,
+                children,
+                co_lord: evaluation.co_lord,
+                co_lord_reason: evaluation.reason,
+            });
+            local_years += years_value;
+        }
+        global_years += cycle_total;
+    }
+
+    let nominal_root_days = f64::from(global_years) * year_days;
+    let mut dasha_options = DashaOptions::default().with_year_length(options.year_length);
+    dasha_options.chara = *options;
+
+    finalize_tree(
+        DashaSystem::Chara,
+        DashaSeed::Chara { lagna_sign },
+        dasha_options,
+        options.year_length,
+        year_days,
+        anchor,
+        options.levels,
+        roots,
+        false,
+        nominal_root_days,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn year_length_default_and_rejections() {
+        assert_eq!(YearLength::default(), YearLength::FixedDays(365.25));
+        assert_eq!(YearLength::default().days().unwrap(), 365.25);
+        assert_eq!(YearLength::FixedDays(360.0).days().unwrap(), 360.0);
+        assert!(YearLength::FixedDays(0.0).days().is_err());
+        assert!(YearLength::FixedDays(f64::NAN).days().is_err());
+        assert!(!YearLength::Tithi360.is_supported());
+        assert!(YearLength::Tithi360.days().is_err());
+    }
+
+    #[test]
+    fn savya_groups_follow_bphs_table() {
+        for sign in [
+            Sign::Aries,
+            Sign::Taurus,
+            Sign::Gemini,
+            Sign::Libra,
+            Sign::Scorpio,
+            Sign::Sagittarius,
+        ] {
+            assert!(is_savya(sign), "{sign:?}");
+        }
+        for sign in [
+            Sign::Cancer,
+            Sign::Leo,
+            Sign::Virgo,
+            Sign::Capricorn,
+            Sign::Aquarius,
+            Sign::Pisces,
+        ] {
+            assert!(!is_savya(sign), "{sign:?}");
+        }
+    }
+
+    #[test]
+    fn yogini_start_examples() {
+        assert_eq!(
+            yogini_start_index(Nakshatra::Mrigashira, YoginiStartRule::AddThreeModEight),
+            7
+        );
+        assert_eq!(
+            yogini_start_index(Nakshatra::Ashvini, YoginiStartRule::AddThreeModEight),
+            3
+        );
+        assert_eq!(
+            yogini_start_index(Nakshatra::Punarvasu, YoginiStartRule::AddThreeModEight),
+            1
+        );
+    }
+}
