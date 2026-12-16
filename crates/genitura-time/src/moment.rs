@@ -9,8 +9,8 @@ use crate::delta_t::DeltaT;
 use crate::jd::{civil_from_julian_date, julian_date_from_civil};
 use crate::policy::AmbiguityPolicy;
 use crate::scales::{
-    JD_1972_01_01_UTC, SECONDS_PER_DAY, TT_MINUS_TAI_SECONDS, check_tt_range, delta_t_for_utc_like,
-    early_outside_error, tai_minus_utc, tt_jd_to_tdb_jd, utc_from_tt_jd,
+    JD_1972_01_01_UTC, SECONDS_PER_DAY, check_tt_range, delta_t_for_utc_like, early_outside_error,
+    resolve_lmt_after_1972, resolve_utc_after_1972, tt_jd_to_tdb_jd,
 };
 use crate::zone::{TimeZone, TzId};
 
@@ -97,11 +97,15 @@ impl TimeResolution {
 ///
 /// Момент всегда лежит в гарантированном диапазоне
 /// `[1600-01-01T00:00:00 TT, 2401-01-01T00:00:00 TT)`. Связи:
-/// - после 1972-01-01 UTC: `TT = UTC + 32.184 + (TAI−UTC)`;
+/// - после 1972-01-01 UTC: `TT = UTC + 32.184 + (TAI−UTC)`; в наблюдаемом
+///   сегменте IERS EOP (до 2026-11-16 00:00 UTC)
+///   `UT1 = UTC + DUT1(t)`, `ΔT = 32.184 + (TAI−UTC) − DUT1(t)`;
+/// - после последней точки EOP: `ΔT` по модели SMH 2016
+///   (`PolynomialModel` + [`Warning::EstimatedDeltaT`]), `UT1 = TT − ΔT`;
 /// - до 1972-01-01 гражданское время `Utc`/`FixedOffset`/`Iana` трактуется
 ///   как UT1 с предупреждением [`Warning::Pre1972CivilTimeApproximation`];
 /// - `Lmt` всегда: `UT1 = local − longitude_east/15h`, `TT = UT1 + ΔT`;
-/// - `UT1 = TT − ΔT`, `TDB = TT + (TDB−TT)`.
+/// - `TDB = TT + (TDB−TT)`.
 ///
 /// `Debug` намеренно редактирует численные моменты времени и локальные
 /// данные, чтобы случайное логирование не раскрывало данные рождения.
@@ -161,12 +165,16 @@ impl Moment {
                 Some(civil.year()),
             )
         } else {
-            let tai = tai_minus_utc(utc_jd)?;
-            let tt_jd = utc_jd + (TT_MINUS_TAI_SECONDS + f64::from(tai)) / SECONDS_PER_DAY;
-            check_tt_range(tt_jd)?;
-            let delta_t = delta_t_for_utc_like(utc_jd)?;
-            let ut1_jd = tt_jd - delta_t.seconds() / SECONDS_PER_DAY;
-            assemble(utc_jd, tt_jd, ut1_jd, delta_t, resolution, None)
+            let resolved = resolve_utc_after_1972(utc_jd)?;
+            check_tt_range(resolved.tt_jd)?;
+            assemble(
+                utc_jd,
+                resolved.tt_jd,
+                resolved.ut1_jd,
+                resolved.delta_t,
+                resolution,
+                None,
+            )
         }
     }
 
@@ -255,12 +263,16 @@ fn resolve_utc(civil: CivilDateTime, local_jd: f64) -> Result<Moment, Error> {
             Some(civil.year()),
         )
     } else {
-        let tai = tai_minus_utc(local_jd)?;
-        let tt_jd = local_jd + (TT_MINUS_TAI_SECONDS + f64::from(tai)) / SECONDS_PER_DAY;
-        check_tt_range(tt_jd)?;
-        let delta_t = delta_t_for_utc_like(local_jd)?;
-        let ut1_jd = tt_jd - delta_t.seconds() / SECONDS_PER_DAY;
-        assemble(local_jd, tt_jd, ut1_jd, delta_t, resolution, None)
+        let resolved = resolve_utc_after_1972(local_jd)?;
+        check_tt_range(resolved.tt_jd)?;
+        assemble(
+            local_jd,
+            resolved.tt_jd,
+            resolved.ut1_jd,
+            resolved.delta_t,
+            resolution,
+            None,
+        )
     }
 }
 
@@ -293,12 +305,16 @@ fn resolve_fixed(
             Some(civil.year()),
         )
     } else {
-        let tai = tai_minus_utc(base_jd)?;
-        let tt_jd = base_jd + (TT_MINUS_TAI_SECONDS + f64::from(tai)) / SECONDS_PER_DAY;
-        check_tt_range(tt_jd)?;
-        let delta_t = delta_t_for_utc_like(base_jd)?;
-        let ut1_jd = tt_jd - delta_t.seconds() / SECONDS_PER_DAY;
-        assemble(base_jd, tt_jd, ut1_jd, delta_t, resolution, None)
+        let resolved = resolve_utc_after_1972(base_jd)?;
+        check_tt_range(resolved.tt_jd)?;
+        assemble(
+            base_jd,
+            resolved.tt_jd,
+            resolved.ut1_jd,
+            resolved.delta_t,
+            resolution,
+            None,
+        )
     }
 }
 
@@ -429,12 +445,16 @@ fn resolve_iana(civil: CivilDateTime, id: TzId, policy: AmbiguityPolicy) -> Resu
             Some(civil.year()),
         )
     } else {
-        let tai = tai_minus_utc(base_jd)?;
-        let tt_jd = base_jd + (TT_MINUS_TAI_SECONDS + f64::from(tai)) / SECONDS_PER_DAY;
-        check_tt_range(tt_jd)?;
-        let delta_t = delta_t_for_utc_like(base_jd)?;
-        let ut1_jd = tt_jd - delta_t.seconds() / SECONDS_PER_DAY;
-        assemble(base_jd, tt_jd, ut1_jd, delta_t, resolution, None)
+        let resolved = resolve_utc_after_1972(base_jd)?;
+        check_tt_range(resolved.tt_jd)?;
+        assemble(
+            base_jd,
+            resolved.tt_jd,
+            resolved.ut1_jd,
+            resolved.delta_t,
+            resolution,
+            None,
+        )
     }
 }
 
@@ -459,18 +479,27 @@ fn resolve_lmt(
     if let Some(error) = early_outside_error(ut1_jd, 110.0) {
         return Err(error);
     }
-    let delta_t = delta_t_for_utc_like(ut1_jd)?;
-    let tt_jd = ut1_jd + delta_t.seconds() / SECONDS_PER_DAY;
-    check_tt_range(tt_jd)?;
-    let utc_jd = if ut1_jd < JD_1972_01_01_UTC {
+    if ut1_jd < JD_1972_01_01_UTC {
+        let delta_t = delta_t_for_utc_like(ut1_jd)?;
+        let tt_jd = ut1_jd + delta_t.seconds() / SECONDS_PER_DAY;
+        check_tt_range(tt_jd)?;
         // До 1972 UTC ещё не определена как секундная шкала: приближение
         // UTC = UT1 без предупреждения (LMT всегда трактуется через UT1+ΔT).
-        ut1_jd
+        let resolution = TimeResolution::new(civil, TimeZone::Lmt, ResolutionKind::Lmt, None);
+        assemble(ut1_jd, tt_jd, ut1_jd, delta_t, resolution, None)
     } else {
-        utc_from_tt_jd(tt_jd)
-    };
-    let resolution = TimeResolution::new(civil, TimeZone::Lmt, ResolutionKind::Lmt, None);
-    assemble(utc_jd, tt_jd, ut1_jd, delta_t, resolution, None)
+        let resolved = resolve_lmt_after_1972(ut1_jd)?;
+        check_tt_range(resolved.tt_jd)?;
+        let resolution = TimeResolution::new(civil, TimeZone::Lmt, ResolutionKind::Lmt, None);
+        assemble(
+            resolved.utc_jd,
+            resolved.tt_jd,
+            resolved.ut1_jd,
+            resolved.delta_t,
+            resolution,
+            None,
+        )
+    }
 }
 
 fn assemble(

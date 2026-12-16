@@ -1,9 +1,17 @@
 //! Преобразования шкал времени: леап-секунды, ΔT, TT→TDB и гарантированный
 //! диапазон.
+//!
+//! В наблюдаемом сегменте 1972–2026 используется таблица IERS EOP 20 C04
+//! (`DUT1 = UT1 − UTC`): `UT1 = UTC + DUT1(t)`,
+//! `ΔT = 32.184 + (TAI−UTC) − DUT1(t)`, источник `ObservedEop`.
+//! После последней точки EOP (2026-11-16 00:00 UTC) — прогнозная модель
+//! SMH 2016 с `EstimatedDeltaT`; до 1972-01-01 — историческая таблица
+//! S15.2020.
 
 use genitura_core::{DeltaTSource, Error, JulianDate, Tdb, TimeError, Tt};
 use genitura_data::{
-    evaluate_s15, evaluate_smh2016_extrapolation, tai_minus_utc_for_utc_jd, uncertainty_seconds,
+    DUT1_FIRST_JD_UTC, DUT1_LAST_JD_UTC, DUT1_UNCERTAINTY_SECONDS, dut1_at_utc_jd, evaluate_s15,
+    evaluate_smh2016_extrapolation, tai_minus_utc_for_utc_jd, uncertainty_seconds,
 };
 
 use crate::delta_t::DeltaT;
@@ -20,16 +28,10 @@ pub(crate) const JD_1600_01_01_TT: f64 = 2_305_447.5;
 pub(crate) const JD_2401_01_01_TT: f64 = 2_598_007.5;
 /// Граница применения таблицы високосных секунд: JD 1972-01-01 00:00:00 UTC.
 pub(crate) const JD_1972_01_01_UTC: f64 = 2_441_317.5;
-/// Начало прогнозного периода ΔT: JD 2026-01-01 00:00:00 UTC.
-pub(crate) const JD_2026_01_01_UTC: f64 = 2_461_041.5;
 
 /// Запас вокруг границ диапазона, внутри которого вычисляется точный TT;
 /// вне него дата заведомо вне диапазона при любом смещении зоны/долготе.
 pub(crate) const RANGE_MARGIN_DAYS: f64 = 3.0;
-
-/// Консервативная оценка неопределённости ΔT в 1972–2026 при `DUT1 = 0`
-/// (IERS удерживает |UT1 − UTC| < 0.9 с).
-pub(crate) const DUT1_UNCERTAINTY_SECONDS: f64 = 0.9;
 
 /// Проверяет, что `tt_jd` лежит в `[1600-01-01T00:00:00 TT, 2401-01-01T00:00:00 TT)`.
 pub(crate) fn check_tt_range(tt_jd: f64) -> Result<(), Error> {
@@ -97,6 +99,22 @@ pub(crate) fn tai_minus_utc(utc_jd: f64) -> Result<i32, Error> {
     tai_lookup_lenient(utc_jd).ok_or(Error::Time(TimeError::DeltaTUnavailable))
 }
 
+/// Поиск DUT1 с допуском на ошибку округления f64 у границ таблицы EOP
+/// (не более секунды за пределами диапазона). Используется только при
+/// обращении TT→UTC, где граница таблицы задана через TT.
+fn dut1_lookup_lenient(utc_jd: f64) -> Option<f64> {
+    if let Some(dut1) = dut1_at_utc_jd(utc_jd) {
+        return Some(dut1);
+    }
+    if (DUT1_FIRST_JD_UTC - 1.0 / SECONDS_PER_DAY..DUT1_FIRST_JD_UTC).contains(&utc_jd) {
+        return dut1_at_utc_jd(DUT1_FIRST_JD_UTC);
+    }
+    if utc_jd > DUT1_LAST_JD_UTC && utc_jd <= DUT1_LAST_JD_UTC + 1.0 / SECONDS_PER_DAY {
+        return dut1_at_utc_jd(DUT1_LAST_JD_UTC);
+    }
+    None
+}
+
 /// Переводит TT JD в UTC JD обращением `TT = UTC + 32.184 + (TAI−UTC)`.
 ///
 /// Использует итерацию по таблице високосных секунд (сходится за 1–2 шага;
@@ -119,15 +137,118 @@ pub(crate) fn utc_from_tt_jd(tt_jd: f64) -> f64 {
     utc
 }
 
-/// ΔT для момента, заданного в UTC-подобной шкале (UTC после 1972-01-01,
-/// UT1/гражданское основание до 1972-01-01 или LMT).
+/// Результаты разрешения момента UTC после 1972-01-01 в шкалах TT/UT1 и ΔT.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct UtcScales {
+    pub(crate) tt_jd: f64,
+    pub(crate) ut1_jd: f64,
+    pub(crate) delta_t: DeltaT,
+}
+
+/// Разрешает момент UTC (после 1972-01-01) в TT/UT1/ΔT.
+///
+/// В наблюдаемом сегменте 1972-01-01 … 2026-11-16 00:00 UTC:
+/// `TT = UTC + 32.184 + (TAI−UTC)`,
+/// `UT1 = UTC + DUT1(t)`,
+/// `ΔT = 32.184 + (TAI−UTC) − DUT1(t)` (`ObservedEop`, 0.02 с).
+/// После последней точки таблицы EOP: `ΔT` по SMH 2016 (`PolynomialModel`,
+/// `EstimatedDeltaT`), `UT1 = TT − ΔT`.
+pub(crate) fn resolve_utc_after_1972(utc_jd: f64) -> Result<UtcScales, Error> {
+    let tai = tai_minus_utc(utc_jd)?;
+    let tt_jd = utc_jd + (TT_MINUS_TAI_SECONDS + f64::from(tai)) / SECONDS_PER_DAY;
+    if let Some(dut1) = dut1_at_utc_jd(utc_jd) {
+        let ut1_jd = utc_jd + dut1 / SECONDS_PER_DAY;
+        let delta_t = DeltaT::new(
+            TT_MINUS_TAI_SECONDS + f64::from(tai) - dut1,
+            DUT1_UNCERTAINTY_SECONDS,
+            DeltaTSource::ObservedEop,
+        )?;
+        Ok(UtcScales {
+            tt_jd,
+            ut1_jd,
+            delta_t,
+        })
+    } else {
+        let delta_t = delta_t_for_utc_like(utc_jd)?;
+        let ut1_jd = tt_jd - delta_t.seconds() / SECONDS_PER_DAY;
+        Ok(UtcScales {
+            tt_jd,
+            ut1_jd,
+            delta_t,
+        })
+    }
+}
+
+/// Результаты разрешения момента LMT после 1972-01-01.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LmtScales {
+    pub(crate) utc_jd: f64,
+    pub(crate) tt_jd: f64,
+    pub(crate) ut1_jd: f64,
+    pub(crate) delta_t: DeltaT,
+}
+
+/// Разрешает момент LMT (`UT1` задан локальным средним временем и долготой)
+/// в наблюдаемом сегменте EOP или в прогнозном сегменте.
+///
+/// В наблюдаемом сегменте решается уравнение `UT1 = UTC + DUT1(UTC)`:
+/// `UTC = UT1 − DUT1(UTC)` (несколько итераций; DUT1 меняется медленно),
+/// затем `TT = UTC + 32.184 + (TAI−UTC)` и
+/// `ΔT = 32.184 + (TAI−UTC) − DUT1`. После последней точки EOP:
+/// `TT = UT1 + ΔT_SMH2016`, `UTC` получается обращением таблицы високосных
+/// секунд.
+pub(crate) fn resolve_lmt_after_1972(ut1_jd: f64) -> Result<LmtScales, Error> {
+    if ut1_jd <= DUT1_LAST_JD_UTC + 1.0 / SECONDS_PER_DAY {
+        let mut utc = ut1_jd;
+        for _ in 0..5 {
+            let Some(dut1) = dut1_at_utc_jd(utc) else {
+                break;
+            };
+            let next = ut1_jd - dut1 / SECONDS_PER_DAY;
+            if (next - utc).abs() < 1e-12 {
+                utc = next;
+                break;
+            }
+            utc = next;
+        }
+        if let Some(dut1) = dut1_at_utc_jd(utc) {
+            let tai = tai_minus_utc(utc)?;
+            let tt_jd = utc + (TT_MINUS_TAI_SECONDS + f64::from(tai)) / SECONDS_PER_DAY;
+            let delta_t = DeltaT::new(
+                TT_MINUS_TAI_SECONDS + f64::from(tai) - dut1,
+                DUT1_UNCERTAINTY_SECONDS,
+                DeltaTSource::ObservedEop,
+            )?;
+            return Ok(LmtScales {
+                utc_jd: utc,
+                tt_jd,
+                ut1_jd,
+                delta_t,
+            });
+        }
+    }
+
+    let delta_t = delta_t_for_utc_like(ut1_jd)?;
+    let tt_jd = ut1_jd + delta_t.seconds() / SECONDS_PER_DAY;
+    let utc_jd = utc_from_tt_jd(tt_jd);
+    Ok(LmtScales {
+        utc_jd,
+        tt_jd,
+        ut1_jd,
+        delta_t,
+    })
+}
+
+/// ΔT для момента, заданного в UTC-подобной шкале (UTC после 1972-01-01
+/// либо прогнозное/историческое основание), без вычисления UT1.
 ///
 /// Сегменты:
 /// - до 1972-01-01: S15.2020 (`HistoricalTable`);
-/// - 1972-01-01 .. 2026-01-01: `32.184 + (TAI−UTC)` при `DUT1 = 0`
-///   (`ObservedEop`, неопределённость 0.9 с);
-/// - с 2026-01-01: кубическая экстраполяция SMH 2016 (`PolynomialModel`,
-///   оценка неопределённости растёт по таблице HMNAO/SMH).
+/// - 1972-01-01 .. 2026-11-16 00:00 UTC: `32.184 + (TAI−UTC) − DUT1(t)`
+///   по IERS EOP 20 C04 (`ObservedEop`, неопределённость 0.02 с);
+/// - после 2026-11-16 00:00 UTC: кубическая экстраполяция SMH 2016
+///   (`PolynomialModel`, оценка неопределённости растёт по таблице
+///   HMNAO/SMH).
 pub(crate) fn delta_t_for_utc_like(jd: f64) -> Result<DeltaT, Error> {
     if !jd.is_finite() {
         return Err(Error::Time(TimeError::NonFinite { field: "time" }));
@@ -138,10 +259,11 @@ pub(crate) fn delta_t_for_utc_like(jd: f64) -> Result<DeltaT, Error> {
         let uncertainty =
             uncertainty_seconds(year).ok_or(Error::Time(TimeError::DeltaTUnavailable))?;
         DeltaT::new(seconds, uncertainty, DeltaTSource::HistoricalTable)
-    } else if jd < JD_2026_01_01_UTC {
+    } else if jd <= DUT1_LAST_JD_UTC {
         let tai = tai_minus_utc(jd)?;
+        let dut1 = dut1_at_utc_jd(jd).ok_or(Error::Time(TimeError::DeltaTUnavailable))?;
         DeltaT::new(
-            TT_MINUS_TAI_SECONDS + f64::from(tai),
+            TT_MINUS_TAI_SECONDS + f64::from(tai) - dut1,
             DUT1_UNCERTAINTY_SECONDS,
             DeltaTSource::ObservedEop,
         )
@@ -159,8 +281,8 @@ pub(crate) fn delta_t_for_utc_like(jd: f64) -> Result<DeltaT, Error> {
 pub(crate) fn delta_t_at_tt_jd(tt_jd: f64) -> Result<DeltaT, Error> {
     // Первый момент UTC 1972-01-01 00:00:00 соответствует TT = UTC + 42.184 с.
     let cutoff_1972_tt = JD_1972_01_01_UTC + (TT_MINUS_TAI_SECONDS + 10.0) / SECONDS_PER_DAY;
-    // Первый момент 2026-01-01 00:00:00 UTC при последней записи TAI−UTC = 37 с.
-    let cutoff_2026_tt = JD_2026_01_01_UTC + (TT_MINUS_TAI_SECONDS + 37.0) / SECONDS_PER_DAY;
+    // Последняя точка EOP (2026-11-16 00:00 UTC) при TAI−UTC = 37 с.
+    let cutoff_eop_end_tt = DUT1_LAST_JD_UTC + (TT_MINUS_TAI_SECONDS + 37.0) / SECONDS_PER_DAY;
 
     if tt_jd < cutoff_1972_tt {
         let year = decimal_year_from_jd(tt_jd).ok_or(Error::Time(TimeError::DeltaTUnavailable))?;
@@ -168,11 +290,12 @@ pub(crate) fn delta_t_at_tt_jd(tt_jd: f64) -> Result<DeltaT, Error> {
         let uncertainty =
             uncertainty_seconds(year).ok_or(Error::Time(TimeError::DeltaTUnavailable))?;
         DeltaT::new(seconds, uncertainty, DeltaTSource::HistoricalTable)
-    } else if tt_jd < cutoff_2026_tt {
+    } else if tt_jd < cutoff_eop_end_tt {
         let utc = utc_from_tt_jd(tt_jd);
         let tai = tai_minus_utc(utc)?;
+        let dut1 = dut1_lookup_lenient(utc).ok_or(Error::Time(TimeError::DeltaTUnavailable))?;
         DeltaT::new(
-            TT_MINUS_TAI_SECONDS + f64::from(tai),
+            TT_MINUS_TAI_SECONDS + f64::from(tai) - dut1,
             DUT1_UNCERTAINTY_SECONDS,
             DeltaTSource::ObservedEop,
         )
@@ -192,9 +315,10 @@ pub(crate) fn delta_t_at_tt_jd(tt_jd: f64) -> Result<DeltaT, Error> {
 /// `[1600-01-01T00:00:00 TT, 2401-01-01T00:00:00 TT)`; вне него возвращается
 /// [`TimeError::DeltaTUnavailable`].
 ///
-/// Для дат после последней наблюдённой эпохи (2026-01-01) источник —
-/// [`DeltaTSource::PolynomialModel`], а [`DeltaT::warnings`] содержит
-/// [`genitura_core::Warning::EstimatedDeltaT`].
+/// В наблюдаемом сегменте 1972–2026 (до 2026-11-16 00:00 UTC) источник —
+/// [`DeltaTSource::ObservedEop`] (IERS EOP 20 C04). После последней точки
+/// EOP источник — [`DeltaTSource::PolynomialModel`], а [`DeltaT::warnings`]
+/// содержит [`genitura_core::Warning::EstimatedDeltaT`].
 pub fn delta_t(tt: JulianDate<Tt>) -> Result<DeltaT, Error> {
     let tt_jd = tt.to_jd();
     if !(JD_1600_01_01_TT..JD_2401_01_01_TT).contains(&tt_jd) {

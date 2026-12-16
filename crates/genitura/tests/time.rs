@@ -740,9 +740,12 @@ fn utc_tt_leap_seconds_and_1972_boundary() {
     );
     let delta_before = before_leap.delta_t();
     assert_eq!(delta_before.source(), DeltaTSource::ObservedEop);
-    assert!((delta_before.seconds() - 68.184).abs() < 1e-9);
-    assert!((delta_before.uncertainty_seconds() - 0.9).abs() < 1e-12);
+    // ΔT = 32.184 + 36 − DUT1; DUT1 непосредственно перед скачком ≈ −0.4087 с.
+    assert!((delta_before.seconds() - 68.5927).abs() < 0.002);
+    assert!((delta_before.uncertainty_seconds() - 0.02).abs() < 1e-12);
     assert!(before_leap.warnings().is_empty());
+    let dut1_before = (before_leap.ut1().to_jd() - before_leap.utc().to_jd()) * 86_400.0;
+    assert!((dut1_before + 0.4087).abs() < 0.003);
 
     // 2017-01-01 00:00:00 UTC: TAI−UTC = 37 → TT−UTC = 69.184 с.
     let after_leap = Moment::from_local(
@@ -757,15 +760,27 @@ fn utc_tt_leap_seconds_and_1972_boundary() {
         69.184 / 86_400.0,
         0.001,
     );
-    assert!((after_leap.delta_t().seconds() - 69.184).abs() < 1e-9);
+    // ΔT = 32.184 + 37 − (+0.591287) = 68.592713 с — непрерывна через
+    // високосную секунду, как и физическая TT − UT1.
+    assert!((after_leap.delta_t().seconds() - 68.592713).abs() < 0.001);
+    assert!((after_leap.delta_t().seconds() - before_leap.delta_t().seconds()).abs() < 0.001);
     assert_eq!(after_leap.resolution().kind(), ResolutionKind::Utc);
     assert_eq!(after_leap.resolution().utc_offset_seconds(), Some(0));
+    // DUT1 скачком меняется с ≈ −0.4087 на +0.591287 с.
+    let dut1_after = (after_leap.ut1().to_jd() - after_leap.utc().to_jd()) * 86_400.0;
+    assert!((dut1_after - 0.591287).abs() < 1e-3);
+    assert!((dut1_after - dut1_before - 1.0).abs() < 0.003);
     // Между соседними гражданскими секундами TT сдвигается на 2 с:
-    // +1 с UTC и +1 с из-за новой високосной секунды.
+    // +1 с UTC и +1 с из-за новой високосной секунды. UT1 также +2 с.
     assert_jd_close_seconds(
         after_leap.tt().to_jd() - before_leap.tt().to_jd(),
         2.0 / 86_400.0,
         0.001,
+    );
+    assert_jd_close_seconds(
+        after_leap.ut1().to_jd() - before_leap.ut1().to_jd(),
+        2.0 / 86_400.0,
+        0.003,
     );
 
     // Ещё один скачок таблицы: 2015-07-01 (35 → 36).
@@ -809,7 +824,8 @@ fn utc_tt_leap_seconds_and_1972_boundary() {
     assert!((pre_delta - pre_boundary.delta_t().seconds()).abs() < 0.002);
     assert!((pre_delta - 42.0).abs() < 0.2);
 
-    // 1972-01-01 00:00:00 UTC: TAI−UTC = 10 → TT−UT1 = 42.184 с, без pre-1972.
+    // 1972-01-01 00:00:00 UTC: TAI−UTC = 10, DUT1 = −0.0454859 с (IERS C04)
+    // → ΔT = 32.184 + 10 − (−0.0454859) = 42.2294859 с, без pre-1972.
     let boundary = Moment::from_local(
         civil("1972-01-01T00:00:00"),
         TimeZone::Utc,
@@ -819,7 +835,7 @@ fn utc_tt_leap_seconds_and_1972_boundary() {
     .unwrap();
     assert_eq!(boundary.resolution().kind(), ResolutionKind::Utc);
     assert_eq!(boundary.delta_t().source(), DeltaTSource::ObservedEop);
-    assert!((boundary.delta_t().seconds() - 42.184).abs() < 1e-9);
+    assert!((boundary.delta_t().seconds() - 42.2294859).abs() < 1e-3);
     assert_jd_close_seconds(
         boundary.tt().to_jd() - boundary.utc().to_jd(),
         42.184 / 86_400.0,
@@ -827,9 +843,11 @@ fn utc_tt_leap_seconds_and_1972_boundary() {
     );
     assert_jd_close_seconds(
         boundary.tt().to_jd() - boundary.ut1().to_jd(),
-        42.184 / 86_400.0,
+        42.2294859 / 86_400.0,
         0.001,
     );
+    let boundary_dut1 = (boundary.ut1().to_jd() - boundary.utc().to_jd()) * 86_400.0;
+    assert!((boundary_dut1 + 0.0454859).abs() < 1e-3);
     assert!(boundary.warnings().is_empty());
 
     // from_utc и from_local(Utc) дают одинаковый результат для поста-1972 даты.
@@ -847,10 +865,138 @@ fn utc_tt_leap_seconds_and_1972_boundary() {
 }
 
 #[test]
+fn iers_dut1_observed_and_eop_end_boundary() {
+    // Наблюдаемые DUT1 = UT1 − UTC из IERS EOP 20 C04 (узлы таблицы — 0h UTC).
+    let known = [
+        ("1972-01-01T00:00:00", -0.0454859),
+        ("2000-01-01T00:00:00", 0.355_472_4),
+        ("2016-12-31T00:00:00", -0.407_769_7),
+        ("2017-01-01T00:00:00", 0.591_287),
+        ("2026-01-01T00:00:00", 0.074_086_9),
+        ("2026-11-16T00:00:00", -0.070_573),
+    ];
+    for (date, expected_dut1) in known {
+        let m = Moment::from_local(civil(date), TimeZone::Utc, None, AmbiguityPolicy::default())
+            .unwrap();
+        let dut1 = (m.ut1().to_jd() - m.utc().to_jd()) * 86_400.0;
+        assert!(
+            (dut1 - expected_dut1).abs() < 1e-3,
+            "{date}: DUT1 = {dut1}, expected {expected_dut1}"
+        );
+        assert_eq!(m.delta_t().source(), DeltaTSource::ObservedEop);
+        assert_eq!(m.delta_t().uncertainty_seconds(), 0.02);
+        assert!(m.warnings().is_empty());
+        let delta_seconds = (m.tt().to_jd() - m.ut1().to_jd()) * 86_400.0;
+        assert!((delta_seconds - m.delta_t().seconds()).abs() < 0.002);
+    }
+
+    // Контрольные значения ΔT на границах наблюдаемой эпохи.
+    let m2000 = Moment::from_local(
+        civil("2000-01-01T00:00:00"),
+        TimeZone::Utc,
+        None,
+        AmbiguityPolicy::default(),
+    )
+    .unwrap();
+    // 32.184 + 32 − 0.3554724 = 63.8285276 с (Swiss 2.10.03: 63.8285).
+    assert!((m2000.delta_t().seconds() - 63.828_527_6).abs() < 1e-3);
+    assert!((63.82..=63.84).contains(&m2000.delta_t().seconds()));
+
+    let m2026 = Moment::from_local(
+        civil("2026-01-01T00:00:00"),
+        TimeZone::Utc,
+        None,
+        AmbiguityPolicy::default(),
+    )
+    .unwrap();
+    // 32.184 + 37 − 0.0740869 = 69.1099131 с.
+    assert!((m2026.delta_t().seconds() - 69.109_913_1).abs() < 1e-3);
+    assert!((69.05..=69.18).contains(&m2026.delta_t().seconds()));
+
+    // from_local для FixedOffset и IANA после 1972 также использует DUT1:
+    // разность UT1 − UTC равна DUT1 в соответствующий момент UTC.
+    let fixed = Moment::from_local(
+        civil("2000-01-01T12:00:00"),
+        TimeZone::FixedOffset(FixedOffset::from_seconds(3 * 3600).unwrap()),
+        None,
+        AmbiguityPolicy::default(),
+    )
+    .unwrap();
+    assert_jd_close_seconds(
+        fixed.utc().to_jd(),
+        civil("2000-01-01T09:00:00").julian_date(),
+        0.001,
+    );
+    let fixed_dut1 = (fixed.ut1().to_jd() - fixed.utc().to_jd()) * 86_400.0;
+    assert!((fixed_dut1 - 0.355_472_4).abs() < 0.01);
+
+    let moscow = Moment::from_local(
+        civil("2000-01-01T12:00:00"),
+        iana("Europe/Moscow"),
+        None,
+        AmbiguityPolicy::default(),
+    )
+    .unwrap();
+    assert_jd_close_seconds(
+        moscow.utc().to_jd(),
+        civil("2000-01-01T09:00:00").julian_date(),
+        0.001,
+    );
+    let moscow_dut1 = (moscow.ut1().to_jd() - moscow.utc().to_jd()) * 86_400.0;
+    assert!((moscow_dut1 - 0.355_472_4).abs() < 0.01);
+
+    // Последняя точка таблицы EOP (2026-11-16 00:00 UTC) ещё наблюдаемая.
+    let last_observed = Moment::from_local(
+        civil("2026-11-16T00:00:00"),
+        TimeZone::Utc,
+        None,
+        AmbiguityPolicy::default(),
+    )
+    .unwrap();
+    assert_eq!(last_observed.delta_t().source(), DeltaTSource::ObservedEop);
+    assert!(last_observed.warnings().is_empty());
+    // 32.184 + 37 − (−0.070573) = 69.254573 с.
+    assert!((last_observed.delta_t().seconds() - 69.254_573).abs() < 1e-3);
+    assert_eq!(last_observed.delta_t().uncertainty_seconds(), 0.02);
+
+    // Через секунду после последней точки — прогноз SMH 2016 + предупреждение;
+    // UT1−UTC вне таблицы не используется (UT1 = TT − ΔT).
+    let after_observed = Moment::from_local(
+        civil("2026-11-16T00:00:01"),
+        TimeZone::Utc,
+        None,
+        AmbiguityPolicy::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        after_observed.delta_t().source(),
+        DeltaTSource::PolynomialModel
+    );
+    assert!(after_observed.delta_t().uncertainty_seconds() > 0.02);
+    assert!(after_observed.warnings().iter().any(|warning| matches!(
+        warning,
+        Warning::EstimatedDeltaT {
+            source: DeltaTSource::PolynomialModel,
+            ..
+        }
+    )));
+    let after_delta = (after_observed.tt().to_jd() - after_observed.ut1().to_jd()) * 86_400.0;
+    assert!((after_delta - after_observed.delta_t().seconds()).abs() < 0.002);
+
+    // Граница сегментов в TT-шкале: 2026-11-16 00:00 TT ещё наблюдаемая,
+    // 00:02:00 TT — уже прогноз (граница по TT ≈ 00:01:09.184).
+    let tt_before = delta_t(tt_jd("2026-11-16T00:00:00")).unwrap();
+    assert_eq!(tt_before.source(), DeltaTSource::ObservedEop);
+    let tt_after = delta_t(tt_jd("2026-11-16T00:02:00")).unwrap();
+    assert_eq!(tt_after.source(), DeltaTSource::PolynomialModel);
+    assert_eq!(tt_after.warnings().len(), 1);
+}
+
+#[test]
 fn delta_t_models_controls_and_warnings() {
     // Ориентиры из docs/conventions/astronomy.md §1.4 (Jan 1 00:00 TT).
-    // Допуски широкие, т.к. исторические модели различаются на секунды,
-    // а в наблюдаемой эпохе принято DUT1 = 0.
+    // Допуски широкие, т.к. исторические модели различаются на секунды;
+    // в наблюдаемой эпохе 1972–2026 используется IERS EOP C04 (DUT1).
     let controls = [
         (
             "1600-01-01T00:00:00",
@@ -882,8 +1028,18 @@ fn delta_t_models_controls_and_warnings() {
             0.3,
             DeltaTSource::HistoricalTable,
         ),
-        ("2000-01-01T00:00:00", 63.83, 1.0, DeltaTSource::ObservedEop),
-        ("2026-01-01T00:00:00", 69.05, 1.0, DeltaTSource::ObservedEop),
+        (
+            "2000-01-01T00:00:00",
+            63.83,
+            0.05,
+            DeltaTSource::ObservedEop,
+        ),
+        (
+            "2026-01-01T00:00:00",
+            69.11,
+            0.10,
+            DeltaTSource::ObservedEop,
+        ),
         (
             "2050-01-01T00:00:00",
             75.38,

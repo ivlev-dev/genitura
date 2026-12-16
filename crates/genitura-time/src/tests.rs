@@ -221,8 +221,9 @@ fn delta_t_internal_boundary_uses_observed_rule_at_1972() {
     assert_eq!(before.source(), DeltaTSource::HistoricalTable);
     let boundary = delta_t_at_tt_jd(2_441_317.5 + 42.184 / 86_400.0).unwrap();
     assert_eq!(boundary.source(), DeltaTSource::ObservedEop);
-    assert_close(boundary.seconds(), 42.184, 1e-9);
-    assert_close(boundary.uncertainty_seconds(), 0.9, 0.0);
+    // 1972-01-01 00:00 UTC: ΔT = 32.184 + 10 − (−0.0454859) по IERS C04.
+    assert_close(boundary.seconds(), 42.2294859, 1e-4);
+    assert_close(boundary.uncertainty_seconds(), 0.02, 0.0);
 }
 
 #[test]
@@ -233,7 +234,7 @@ fn delta_t_validation_and_warnings() {
     assert!(DeltaT::new(1.0, -0.1, DeltaTSource::ObservedEop).is_err());
     let estimated = DeltaT::new(70.0, 1.0, DeltaTSource::PolynomialModel).unwrap();
     assert_eq!(estimated.warnings().len(), 1);
-    let observed = DeltaT::new(69.184, 0.9, DeltaTSource::ObservedEop).unwrap();
+    let observed = DeltaT::new(69.11, 0.02, DeltaTSource::ObservedEop).unwrap();
     assert!(observed.warnings().is_empty());
 }
 
