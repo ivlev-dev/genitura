@@ -144,8 +144,11 @@ dependencies = [
 name = "genitura-vedic"
 version = "0.1.0"
 dependencies = [
+ "genitura-astro",
  "genitura-chart",
  "genitura-core",
+ "genitura-ephemeris",
+ "genitura-time",
 ]
 
 [[package]]

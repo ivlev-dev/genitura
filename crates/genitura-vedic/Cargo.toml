@@ -1,6 +1,6 @@
 [package]
 name = "genitura-vedic"
-description = "Статические ведические слои genitura: накшатры, варги, дришти"
+description = "Статические ведические слои genitura: накшатры, варги, дришти, арудхи, упаграхи, Сударшана"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,11 +9,20 @@ publish = false
 
 [features]
 default = ["std"]
-std = ["genitura-core/std", "genitura-chart/std"]
+std = [
+    "genitura-core/std",
+    "genitura-chart/std",
+    "genitura-astro/std",
+    "genitura-time/std",
+    "genitura-ephemeris/std",
+]
 
 [dependencies]
 genitura-core = { workspace = true }
 genitura-chart = { workspace = true }
+genitura-astro = { workspace = true }
+genitura-time = { workspace = true }
+genitura-ephemeris = { workspace = true }
 
 [lints]
 workspace = true

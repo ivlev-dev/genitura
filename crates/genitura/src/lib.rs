@@ -170,12 +170,17 @@ pub use genitura_time::{
     is_leap_year, julian_date_from_civil,
 };
 pub use genitura_vedic::{
-    Graha, HoraScheme, Nakshatra, NakshatraLord, NakshatraPosition, NakshatraScheme,
-    NodeAspectScheme, ShashtiamsaScheme, TrimsamsaScheme, Varga, VargaLongitudeMode, VargaOptions,
-    VargaPosition, VargaScheme, VedicAspectOptions, VedicChart, VedicOptions, VedicPoint,
-    graha_drishti, graha_drishti_for_graha, graha_drishti_signs, graha_drishti_signs_for_graha,
-    nakshatra_position, nakshatra_position_with_scheme, rashi_drishti, rashi_drishti_signs,
-    varga_longitude, varga_position, varga_position_with_options, varga_sign,
+    ArudhaMode, ArudhaOptions, ArudhaPadas, CoLordPolicy, DayWindow, Graha, HoraScheme,
+    MandiScheme, Nakshatra, NakshatraLord, NakshatraPosition, NakshatraScheme, NodeAspectScheme,
+    PartForGulika, PolarFallback, ShashtiamsaScheme, SolarUpagrahas, SudarshanaChart,
+    SudarshanaPoint, SudarshanaWheel, SunriseDefinition, TemporalUpagrahas, TrimsamsaScheme,
+    Upagraha, UpagrahaOptions, UpagrahaPosition, UpagrahaUnavailable, Upagrahas, Vara, Varga,
+    VargaLongitudeMode, VargaOptions, VargaPosition, VargaScheme, VedicAspectOptions, VedicChart,
+    VedicOptions, VedicPoint, VelaMoment, WeekdayBoundary, arudha_pada_for_sign, arudha_padas,
+    arudha_padas_from_graha_signs, graha_drishti, graha_drishti_for_graha, graha_drishti_signs,
+    graha_drishti_signs_for_graha, nakshatra_position, nakshatra_position_with_scheme,
+    rashi_drishti, rashi_drishti_signs, solar_upagrahas, sudarshana_chart, temporal_upagrahas,
+    upagrahas, varga_longitude, varga_position, varga_position_with_options, varga_sign,
     varga_sign_with_options,
 };
 
@@ -213,8 +218,9 @@ pub mod chart {
     pub use genitura_chart::*;
 }
 
-/// Статический ведический слой v0.2-A: накшатры и пады, шодашаварга (16
-/// варг), граха- и раши-дришти, [`VedicChart`] над сидерической
+/// Статический ведический слой v0.2-A/v0.2-B: накшатры и пады, шодашаварга
+/// (16 варг), граха- и раши-дришти, арудха-пады, упаграхи (солнечные и
+/// временные), Сударшана-карта и [`VedicChart`] над сидерической
 /// [`NatalChart`].
 ///
 /// Астрономия не дублируется: функции принимают готовые сидерические
@@ -245,6 +251,44 @@ pub mod chart {
 ///     VedicAspectOptions::default(),
 /// ));
 /// assert!(rashi_drishti(Sign::Aries, Sign::Leo));
+/// ```
+///
+/// # Пример v0.2-B (арудхи, солнечные упаграхи, Сударшана)
+///
+/// ```
+/// use genitura::prelude::*;
+///
+/// let graha_signs = [
+///     (Graha::Sun, Sign::Aries),
+///     (Graha::Moon, Sign::Aries),
+///     (Graha::Mercury, Sign::Pisces),
+///     (Graha::Venus, Sign::Aries),
+///     (Graha::Mars, Sign::Aries),
+///     (Graha::Jupiter, Sign::Aries),
+///     (Graha::Saturn, Sign::Aries),
+///     (Graha::Rahu, Sign::Aries),
+///     (Graha::Ketu, Sign::Aries),
+/// ];
+/// let padas = arudha_padas_from_graha_signs(
+///     Sign::Virgo,
+///     &graha_signs,
+///     &ArudhaOptions::new(),
+/// )
+/// .unwrap();
+/// assert_eq!(padas.signs()[0], Sign::Gemini);
+///
+/// let solar = solar_upagrahas(EclipticLongitude::from_degrees(0.0).unwrap());
+/// assert_eq!(
+///     solar.upaketu(),
+///     EclipticLongitude::from_degrees(330.0).unwrap()
+/// );
+///
+/// let chart = SudarshanaChart::from_signs(Sign::Aries, Sign::Cancer, Sign::Leo, &[]);
+/// assert_eq!(chart.house_signs(HouseNumber::new(1).unwrap()), [
+///     Sign::Aries,
+///     Sign::Cancer,
+///     Sign::Leo,
+/// ]);
 /// ```
 pub mod vedic {
     pub use genitura_vedic::*;
@@ -308,10 +352,15 @@ pub mod prelude {
         mean_ayanamsha_value, mean_lilith, node_position, sidereal_time, term_at,
     };
     pub use crate::{
-        Graha, HoraScheme, Nakshatra, NakshatraLord, NakshatraPosition, NakshatraScheme,
-        NodeAspectScheme, ShashtiamsaScheme, TrimsamsaScheme, Varga, VargaOptions, VargaPosition,
-        VedicAspectOptions, VedicChart, VedicOptions, VedicPoint, graha_drishti,
-        nakshatra_position, rashi_drishti, varga_longitude, varga_position, varga_sign,
+        ArudhaOptions, ArudhaPadas, CoLordPolicy, DayWindow, Graha, HoraScheme, MandiScheme,
+        Nakshatra, NakshatraLord, NakshatraPosition, NakshatraScheme, NodeAspectScheme,
+        PartForGulika, PolarFallback, ShashtiamsaScheme, SolarUpagrahas, SudarshanaChart,
+        SudarshanaPoint, SudarshanaWheel, SunriseDefinition, TemporalUpagrahas, TrimsamsaScheme,
+        Upagraha, UpagrahaOptions, UpagrahaPosition, UpagrahaUnavailable, Upagrahas, Vara, Varga,
+        VargaOptions, VargaPosition, VedicAspectOptions, VedicChart, VedicOptions, VedicPoint,
+        VelaMoment, WeekdayBoundary, arudha_padas, arudha_padas_from_graha_signs, graha_drishti,
+        nakshatra_position, rashi_drishti, solar_upagrahas, sudarshana_chart, temporal_upagrahas,
+        upagrahas, varga_longitude, varga_position, varga_sign,
     };
     #[cfg(feature = "octant")]
     pub use crate::{OctantConfig, OctantEphemeris, PlanetTheory};
