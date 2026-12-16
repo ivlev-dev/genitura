@@ -31,6 +31,7 @@ use genitura_core::{
 };
 use genitura_ephemeris::{BarycentricState, Ephemeris, EphemerisError};
 use genitura_kernels::Kernels;
+use genitura_time::Moment;
 
 use crate::aberration::aberrate_direction;
 use crate::epoch::Epoch;
@@ -373,6 +374,52 @@ fn compute_raw_positions(
     }
 
     Ok(raw_out)
+}
+
+/// Видимое положение одного тела для разрешённого [`Moment`]
+/// (геоцентрическое при `observer = None`, топоцентрическое при `Some`).
+pub fn apparent_position(
+    ephemeris: &dyn SolarSystemEphemeris,
+    moment: &Moment,
+    observer: Option<&Observer>,
+    body: Body,
+) -> Result<ApparentPosition, Error> {
+    let epoch = Epoch::from_moment(moment)?;
+    apparent_position_at(ephemeris, epoch, observer, body)
+}
+
+/// Пакетно вычисляет видимые положения для набора [`Moment`] (дата-мажорно:
+/// индекс `moment * bodies.len() + body`).
+pub fn apparent_positions(
+    ephemeris: &dyn SolarSystemEphemeris,
+    moments: &[Moment],
+    bodies: &[Body],
+    observer: Option<&Observer>,
+) -> Result<Vec<ApparentPosition>, Error> {
+    let mut epochs = Vec::with_capacity(moments.len());
+    for moment in moments {
+        epochs.push(Epoch::from_moment(moment)?);
+    }
+    apparent_positions_at(ephemeris, &epochs, bodies, observer)
+}
+
+/// Видимое положение без вычисления скорости долготы (для внутренних
+/// итерационных поисков, где нужны только направление и расстояние).
+pub(crate) fn apparent_ecliptic_instant(
+    ephemeris: &dyn SolarSystemEphemeris,
+    epoch: Epoch,
+    observer: Option<&Observer>,
+    body: Body,
+) -> Result<(EclipticLongitude, EclipticLatitude, f64), Error> {
+    let raw = compute_raw_positions(ephemeris, &[epoch], &[body], observer, Kernels::detect())?;
+    let entry = raw.first().ok_or(Error::Input(InputError::InvalidValue {
+        field: "apparent_position_instant",
+        message: "empty result",
+    }))?;
+    let longitude = EclipticLongitude::from_degrees(entry.longitude_rad * RAD_TO_DEG)?;
+    let latitude =
+        EclipticLatitude::from_degrees((entry.latitude_rad * RAD_TO_DEG).clamp(-90.0, 90.0))?;
+    Ok((longitude, latitude, entry.distance_au))
 }
 
 /// Видимое положение одного тела на момент `epoch` (геоцентрическое при

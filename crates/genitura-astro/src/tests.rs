@@ -30,7 +30,7 @@ use crate::precession::{
     bias_precession_matrix, mean_obliquity_iau2006, precession_nutation_matrices,
     precession_nutation_matrix, true_obliquity_iau2006,
 };
-use crate::sidereal::{gast_iau2006, gmst_iau2006, sidereal_time};
+use crate::sidereal::{gast_iau2006, gmst_iau2006, sidereal_time_at};
 use crate::topocentric::{earth_from_emb, emb_from_earth};
 
 #[derive(Clone, Copy, Debug)]
@@ -735,7 +735,7 @@ fn oracle_nutation_obliquity_sidereal_and_matrices() {
             "{} gast vs ERFA gst06a diff={gast_erfa_diff}\"",
             case.label
         );
-        let sid = sidereal_time(ut1, tt).unwrap();
+        let sid = sidereal_time_at(ut1, tt).unwrap();
         assert!(longitude_difference_arcsec(sid.gast_degrees(), case.gast_simple_deg) < 0.001);
 
         let bp = bias_precession_matrix(tt).unwrap().rows();
@@ -769,14 +769,14 @@ fn oracle_batch_precession_nutation_matches_single() {
 /// Состояния линейно распространяются от базового момента (достаточно для
 /// светового времени в пределах долей суток). Центр Земли движется
 /// равномерно со скоростью `earth_velocity`; начало координат произвольно.
-struct FixtureEphemeris {
+pub(crate) struct FixtureEphemeris {
     case_index: usize,
     info: EphemerisInfo,
     body_infos: Vec<BodyInfo>,
 }
 
 impl FixtureEphemeris {
-    fn new(case_index: usize) -> Self {
+    pub(crate) fn new(case_index: usize) -> Self {
         let validity =
             ValidityWindow::new(tdb(2_305_447.5), tdb(2_598_007.0)).expect("valid window");
         let case = &PIPELINE_CASES[case_index];

@@ -5,6 +5,7 @@
 //! этапе B после готовности `genitura-time`.
 
 use genitura_core::{Error, JulianDate, RangeError, Tdb, Tt, Ut1};
+use genitura_time::Moment;
 
 use crate::math::{JD_GUARANTEED_END, JD_GUARANTEED_START, require_finite_value};
 
@@ -48,6 +49,13 @@ impl Epoch {
         let tdb = JulianDate::<Tdb>::from_jd(jd_tdb)?;
         let ut1 = JulianDate::<Ut1>::from_jd(jd_ut1)?;
         Self::new(tt, tdb, ut1)
+    }
+
+    /// Создаёт астрономический момент из разрешённого [`Moment`].
+    ///
+    /// TT проверяется на попадание в гарантированный диапазон `[1600, 2401)`.
+    pub fn from_moment(moment: &Moment) -> Result<Self, Error> {
+        Self::new(moment.tt(), moment.tdb(), moment.ut1())
     }
 
     /// Момент TT.

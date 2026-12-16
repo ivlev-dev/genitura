@@ -12,7 +12,8 @@
 //!   1″ это допустимо, остаточное расхождение с `GAST — GMST` SOFA
 //!   составляет ~0.002–0.003″).
 
-use genitura_core::{Error, JulianDate, Tt, Ut1};
+use genitura_core::{Error, JulianDate, Observer, Tt, Ut1};
+use genitura_time::Moment;
 
 use crate::epoch::validate_tt_range;
 use crate::math::{
@@ -123,14 +124,19 @@ impl SiderealTime {
     }
 }
 
-/// Звёздное время Гринвича (GAST) по UT1 и TT.
+/// Звёздное время Гринвича (GAST) по явным шкалам UT1 и TT.
 ///
-/// Для совместимости с эскизом ADR имя `sidereal_time` принимает явные
-/// `JulianDate<Ut1>` и `JulianDate<Tt>`; обёртка с `Moment` добавляется на
-/// этапе B.
-pub fn sidereal_time(ut1: JulianDate<Ut1>, tt: JulianDate<Tt>) -> Result<SiderealTime, Error> {
+/// Для вызовов с разрешённым [`Moment`] используйте [`sidereal_time`].
+pub fn sidereal_time_at(ut1: JulianDate<Ut1>, tt: JulianDate<Tt>) -> Result<SiderealTime, Error> {
     let gast = gast_iau2006(ut1, tt)?;
     SiderealTime::from_gast_radians(gast)
+}
+
+/// Звёздное время Гринвича (GAST) для разрешённого [`Moment`].
+///
+/// Использует UT1 (вращение Земли) и TT (нутация и прецессия).
+pub fn sidereal_time(moment: &Moment) -> Result<SiderealTime, Error> {
+    sidereal_time_at(moment.ut1(), moment.tt())
 }
 
 /// ARMC = LST = GAST + восточная долгота, градусы `[0, 360)`.
@@ -140,8 +146,20 @@ pub fn armc_degrees(
     east_longitude_deg: f64,
 ) -> Result<f64, Error> {
     require_finite_value(east_longitude_deg, "armc.east_longitude_deg")?;
-    let sid = sidereal_time(ut1, tt)?;
+    let sid = sidereal_time_at(ut1, tt)?;
     sid.local_sidereal_degrees(east_longitude_deg)
+}
+
+/// Местное звёздное время LST = GAST + восточная долгота, градусы `[0, 360)`.
+pub fn local_sidereal_time(moment: &Moment, east_longitude_deg: f64) -> Result<f64, Error> {
+    require_finite_value(east_longitude_deg, "sidereal_time.east_longitude_deg")?;
+    sidereal_time(moment)?.local_sidereal_degrees(east_longitude_deg)
+}
+
+/// ARMC (Right Ascension of the Medium Coeli) = LST наблюдателя, градусы
+/// `[0, 360)`.
+pub fn armc(moment: &Moment, observer: &Observer) -> Result<f64, Error> {
+    local_sidereal_time(moment, observer.longitude().degrees())
 }
 
 #[cfg(test)]
@@ -163,7 +181,7 @@ mod tests {
         // ARMC = 280°27′25.4608″ = 280.457072444...°, ΔT = 63.828915 с.
         let jd_ut1 = 2_451_545.0;
         let jd_tt = jd_ut1 + 63.828_915 / 86_400.0;
-        let sid = sidereal_time(ut1(jd_ut1), tt(jd_tt)).unwrap();
+        let sid = sidereal_time_at(ut1(jd_ut1), tt(jd_tt)).unwrap();
         let expected = 280.0 + 27.0 / 60.0 + 25.4608 / 3600.0;
         let diff_arcsec = (sid.gast_degrees() - expected).abs() * 3600.0;
         assert!(
@@ -189,9 +207,9 @@ mod tests {
 
     #[test]
     fn sidereal_time_rejects_out_of_range_and_non_finite() {
-        assert!(sidereal_time(ut1(2_451_545.0), tt(2_598_007.5)).is_err());
+        assert!(sidereal_time_at(ut1(2_451_545.0), tt(2_598_007.5)).is_err());
         assert!(JulianDate::<Ut1>::from_jd(f64::NAN).is_err());
-        let sid = sidereal_time(ut1(JD_J2000), tt(JD_J2000)).unwrap();
+        let sid = sidereal_time_at(ut1(JD_J2000), tt(JD_J2000)).unwrap();
         assert!(sid.local_sidereal_degrees(f64::NAN).is_err());
         assert!((sid.gast_radians() / ARCSEC_TO_RAD - sid.gast_degrees() * 3600.0).abs() < 1e-6);
     }

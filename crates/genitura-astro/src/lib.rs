@@ -9,12 +9,14 @@
 //!   топоцентрика WGS84 + GAST, EMB ↔ Earth ↔ Moon;
 //! * видимые гео-/топоцентрические положения в истинной эклиптике даты,
 //!   скорость долготы и ретроградность;
-//! * горизонтальные координаты (азимут от севера по часовой, высота).
+//! * горизонтальные координаты (азимут от севера по часовой, высота);
+//! * тонкие обёртки с [`genitura_time::Moment`] для звёздного времени,
+//!   видимых и горизонтальных положений, а также расчёт по явным шкалам
+//!   [`Epoch`] (`JulianDate<Tt>`, `JulianDate<Tdb>`, `JulianDate<Ut1>`);
+//! * средние/истинные узлы Луны, средняя Лилит (`DerivedPosition`) и
+//!   горизонтные события (восходы, закаты, кульминации) с `WithWarnings`.
 //!
-//! Часть A этапа M3 не зависит от `Moment`: входы задаются явными шкалами
-//! [`Epoch`] (`JulianDate<Tt>`, `JulianDate<Tdb>`, `JulianDate<Ut1>`) или
-//! `JulianDate<Tt>`/`JulianDate<Ut1>`. Тонкие обёртки с `Moment` будут
-//! добавлены на этапе B; `unsafe` в крейте запрещён (`forbid(unsafe_code)`).
+//! `unsafe` в крейте запрещён (`forbid(unsafe_code)`).
 //!
 //! # Источник состояний Земли и Луны
 //!
@@ -32,22 +34,26 @@ use genitura_kernels::KernelError;
 
 pub mod aberration;
 pub mod apparent;
+pub mod derived;
 pub mod epoch;
 pub mod frames;
+pub mod horizon;
 pub mod horizontal;
 pub mod math;
 pub mod nutation;
 pub mod precession;
 pub mod sidereal;
 pub mod topocentric;
+pub mod with_warnings;
 
 pub use aberration::aberrate_direction;
 pub use apparent::{
     ApparentPosition, LIGHT_TIME_TOLERANCE_DAYS, LONGITUDE_SPEED_STEP_DAYS,
-    MAX_LIGHT_TIME_ITERATIONS, SolarSystemEphemeris, apparent_position_at,
-    apparent_position_geocentric, apparent_position_topocentric, apparent_positions_at,
-    apparent_positions_at_into,
+    MAX_LIGHT_TIME_ITERATIONS, SolarSystemEphemeris, apparent_position, apparent_position_at,
+    apparent_position_geocentric, apparent_position_topocentric, apparent_positions,
+    apparent_positions_at, apparent_positions_at_into,
 };
+pub use derived::{DerivedPosition, mean_lilith, node_position};
 pub use epoch::Epoch;
 pub use frames::{
     EclipticSphericalDegrees, cartesian_to_spherical_degrees, ecliptic_j2000_to_ecliptic_of_date,
@@ -56,7 +62,11 @@ pub use frames::{
     ecliptic_to_equatorial, equatorial_to_ecliptic, mean_equatorial_j2000_to_ecliptic_j2000,
     spherical_degrees_to_cartesian,
 };
-pub use horizontal::{HorizontalPosition, horizontal_position_at};
+pub use horizon::{
+    DEFAULT_MOON_HORIZON_ALTITUDE_DEG, DEFAULT_SUN_HORIZON_ALTITUDE_DEG, HorizonEvent,
+    HorizonEventKind, HorizonOptions, horizon_events,
+};
+pub use horizontal::{HorizontalPosition, horizontal_position, horizontal_position_at};
 pub use math::{
     ARCSEC_TO_DEG, ARCSEC_TO_RAD, AU_IN_METERS, DEG_TO_RAD, JD_GUARANTEED_END, JD_GUARANTEED_START,
     JD_J2000, Matrix3, PI, RAD_TO_DEG, SPEED_OF_LIGHT_AU_PER_DAY, Spherical, TAU,
@@ -71,12 +81,14 @@ pub use precession::{
     precession_nutation_matrices, precession_nutation_matrix, true_obliquity_iau2006,
 };
 pub use sidereal::{
-    SiderealTime, armc_degrees, earth_rotation_angle, gast_iau2006, gmst_iau2006, sidereal_time,
+    SiderealTime, armc, armc_degrees, earth_rotation_angle, gast_iau2006, gmst_iau2006,
+    local_sidereal_time, sidereal_time, sidereal_time_at,
 };
 pub use topocentric::{
     EARTH_ROTATION_RATE_RAD_PER_DAY, EMRAT_DE440, MOON_MASS_FRACTION_DE440, earth_from_emb,
     emb_from_earth, geodetic_to_ecef_m, moon_barycentric,
 };
+pub use with_warnings::WithWarnings;
 
 pub(crate) fn require_finite_value(value: f64, field: &'static str) -> Result<(), Error> {
     math::require_finite_value(value, field)
@@ -99,9 +111,11 @@ pub(crate) fn kernel_error(error: KernelError) -> Error {
     }
 }
 
-// Фиксируем зависимости DAG (используются профильными модулями выше).
+// Фиксируем зависимость DAG (таблицы данных используются профильными модулями).
 use genitura_data as _;
-use genitura_time as _;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tests_m3b;
