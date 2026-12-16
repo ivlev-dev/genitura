@@ -9,6 +9,7 @@ members = [
     "crates/genitura-kernels",
     "crates/genitura-astro",
     "crates/genitura-chart",
+    "crates/genitura-vedic",
     "crates/genitura-testkit",
     "crates/genitura",
 ]
@@ -29,6 +30,7 @@ genitura-octant = { path = "crates/genitura-octant", version = "0.1.0", default-
 genitura-kernels = { path = "crates/genitura-kernels", version = "0.1.0", default-features = false }
 genitura-astro = { path = "crates/genitura-astro", version = "0.1.0", default-features = false }
 genitura-chart = { path = "crates/genitura-chart", version = "0.1.0", default-features = false }
+genitura-vedic = { path = "crates/genitura-vedic", version = "0.1.0", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

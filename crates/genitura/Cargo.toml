@@ -15,6 +15,7 @@ std = [
     "genitura-astro/std",
     "genitura-ephemeris/std",
     "genitura-chart/std",
+    "genitura-vedic/std",
 ]
 octant = ["dep:genitura-octant", "genitura-octant/std"]
 simd = ["genitura-astro/simd"]
@@ -26,6 +27,7 @@ genitura-time = { workspace = true }
 genitura-astro = { workspace = true }
 genitura-ephemeris = { workspace = true }
 genitura-chart = { workspace = true }
+genitura-vedic = { workspace = true }
 genitura-octant = { workspace = true, optional = true }
 
 [lints]

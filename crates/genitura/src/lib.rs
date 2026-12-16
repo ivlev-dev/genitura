@@ -11,7 +11,9 @@
 //! `octant`), айанамши ([`ayanamsha_value`], [`mean_ayanamsha_value`]) и
 //! таблицы ([`decan_at`], [`term_at`]) M4, а также углы ([`angles`],
 //! [`Angles`]), системы домов ([`houses()`]) и сборка карты ([`BirthData`],
-//! [`NatalChart`], [`NatalChartBuilder`]) M5.
+//! [`NatalChart`], [`NatalChartBuilder`]) M5, а также статический ведический
+//! слой v0.2-A ([`vedic`]: накшатры/пады, 16 варг, граха-/раши-дришти,
+//! [`VedicChart`]).
 //!
 //! # Пример: ядро
 //!
@@ -167,6 +169,15 @@ pub use genitura_time::{
     ResolutionKind, TimeResolution, TimeZone, TzId, civil_from_julian_date, days_in_month, delta_t,
     is_leap_year, julian_date_from_civil,
 };
+pub use genitura_vedic::{
+    Graha, HoraScheme, Nakshatra, NakshatraLord, NakshatraPosition, NakshatraScheme,
+    NodeAspectScheme, ShashtiamsaScheme, TrimsamsaScheme, Varga, VargaLongitudeMode, VargaOptions,
+    VargaPosition, VargaScheme, VedicAspectOptions, VedicChart, VedicOptions, VedicPoint,
+    graha_drishti, graha_drishti_for_graha, graha_drishti_signs, graha_drishti_signs_for_graha,
+    nakshatra_position, nakshatra_position_with_scheme, rashi_drishti, rashi_drishti_signs,
+    varga_longitude, varga_position, varga_position_with_options, varga_sign,
+    varga_sign_with_options,
+};
 
 /// Предметные типы-значения, инварианты, ошибки и предупреждения.
 pub mod core {
@@ -200,6 +211,43 @@ pub mod birth {
 /// Сборка натальной карты и производных представлений.
 pub mod chart {
     pub use genitura_chart::*;
+}
+
+/// Статический ведический слой v0.2-A: накшатры и пады, шодашаварга (16
+/// варг), граха- и раши-дришти, [`VedicChart`] над сидерической
+/// [`NatalChart`].
+///
+/// Астрономия не дублируется: функции принимают готовые сидерические
+/// долготы (`EclipticLongitude`) или сидерическую `NatalChart`. Все интервалы
+/// полуоткрытые `[start, end)`; аспекты считаются по сидерическим знакам, а не
+/// по орбисам градусов.
+///
+/// # Пример (синтетическая долгота)
+///
+/// ```
+/// use genitura::prelude::*;
+///
+/// let longitude = EclipticLongitude::from_degrees(0.0).unwrap();
+/// let position = nakshatra_position(longitude);
+/// assert_eq!(position.nakshatra(), Nakshatra::Ashvini);
+/// assert_eq!(position.pada(), 1);
+/// assert_eq!(position.pada_sign(), Sign::Aries);
+/// assert_eq!(position.lord(), NakshatraLord::Ketu);
+///
+/// assert_eq!(varga_sign(Varga::D9Navamsa, longitude), Sign::Aries);
+/// let navamsa = EclipticLongitude::from_degrees(3.0 + 20.0 / 60.0).unwrap();
+/// assert_eq!(varga_sign(Varga::D9Navamsa, navamsa), Sign::Taurus);
+///
+/// assert!(graha_drishti(
+///     Body::Mars,
+///     Sign::Aries,
+///     Sign::Cancer,
+///     VedicAspectOptions::default(),
+/// ));
+/// assert!(rashi_drishti(Sign::Aries, Sign::Leo));
+/// ```
+pub mod vedic {
+    pub use genitura_vedic::*;
 }
 
 #[cfg(feature = "octant")]
@@ -258,6 +306,12 @@ pub mod prelude {
         Tt, TzId, Ut1, Utc, ValidityWindow, Warning, WithWarnings, Zodiac, angles,
         apparent_position, ayanamsha_value, decan_at, horizon_events, horizontal_position, houses,
         mean_ayanamsha_value, mean_lilith, node_position, sidereal_time, term_at,
+    };
+    pub use crate::{
+        Graha, HoraScheme, Nakshatra, NakshatraLord, NakshatraPosition, NakshatraScheme,
+        NodeAspectScheme, ShashtiamsaScheme, TrimsamsaScheme, Varga, VargaOptions, VargaPosition,
+        VedicAspectOptions, VedicChart, VedicOptions, VedicPoint, graha_drishti,
+        nakshatra_position, rashi_drishti, varga_longitude, varga_position, varga_sign,
     };
     #[cfg(feature = "octant")]
     pub use crate::{OctantConfig, OctantEphemeris, PlanetTheory};

@@ -66,6 +66,7 @@ dependencies = [
  "genitura-ephemeris",
  "genitura-octant",
  "genitura-time",
+ "genitura-vedic",
 ]
 
 [[package]]
@@ -137,6 +138,14 @@ dependencies = [
  "genitura-core",
  "genitura-data",
  "jiff",
+]
+
+[[package]]
+name = "genitura-vedic"
+version = "0.1.0"
+dependencies = [
+ "genitura-chart",
+ "genitura-core",
 ]
 
 [[package]]
