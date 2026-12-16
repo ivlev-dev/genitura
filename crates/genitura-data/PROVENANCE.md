@@ -1,0 +1,59 @@
+# Происхождение данных `genitura-data` (M1)
+
+## ΔT: историческая таблица S15.2020 (1500–2019)
+
+- Источник: L. V. Morrison, F. R. Stephenson, C. Y. Hohenkerk, M. Zawilski,
+  «Addendum 2020 to "Measurement of the Earth's rotation: 720 BC to AD 2015"»,
+  *Proc. R. Soc. A* 477 (2021), 20200776, <https://doi.org/10.1098/rspa.2020.0776>.
+- Файл коэффициентов: `Table-S15.2020.txt` (версия 2020, −720…2019),
+  <https://raw.githubusercontent.com/skyfielders/python-skyfield/master/Table-S15.2020.txt>.
+- Снято: 2026-12-16.
+- SHA-256: `cfcb7dfcac62484f7175b3ca3831ca0345a79b806e8a3ef218093ffd19e5e723`.
+- Метод: для `Y = year + fraction`, `t = (Y − K_i)/(K_{i+1} − K_i)`,
+  `ΔT = a0 + a1 t + a2 t² + a3 t³` секунд. Включены строки 7–58
+  (интервалы с 1500 по 2019).
+- Код: `crates/genitura-data/src/delta_t.rs`, `S15_ROWS`, `evaluate_s15`.
+
+## ΔT: прогнозная кубическая экстраполяция (с 2026)
+
+- Источник: F. R. Stephenson, L. V. Morrison, C. Y. Hohenkerk,
+  «Measurement of the Earth's rotation: 720 BC to AD 2015»,
+  *Proc. R. Soc. A* 472 (2016), 20160404,
+  <https://doi.org/10.1098/rspa.2016.0404>.
+- Опубликованная HMNAO кубическая формула (используется для прогноза):
+  `B = Y − 2000`,
+  `ΔT = 64 + (521/3000) B + B²/1250 + (121/30000000) B³` секунд.
+- Область: в `genitura-time` применяется с 2026-01-01 (последняя
+  наблюдённая эпоха, принятая в модели) до конца гарантированного
+  диапазона 2401-01-01 TT.
+- Код: `evaluate_smh2016_extrapolation`.
+
+## Високосные секунды
+
+- Источник: IANA `leap-seconds.list`,
+  <https://data.iana.org/time-zones/data/leap-seconds.list>.
+- Снято: 2026-12-16; SHA-256:
+  `db5a895f16853b03bfc865e8d68f9fc8710ef1740e3400c701cd46a5bbbc3433`.
+- Последняя запись: `TAI − UTC = 37 с` с 2017-01-01; новых секунд
+  координации на 2026-12-16 не объявлено (IERS Bulletin C).
+- Срок действия файла по комментарию: 2027-06-28 (`LEAP_SECONDS_EXPIRES`).
+- Публичный домен (см. комментарий «COPYRIGHT STATUS OF THIS FILE» в файле).
+- Код: `LEAP_SECONDS`, `tai_minus_utc_for_utc_jd`.
+
+## Оценки неопределённости ΔT
+
+- Округлённые оценки из таблицы погрешностей HMNAO/SMH
+  (<http://astro.ukho.gov.uk/nao/lvm/>), транскрипция
+  <https://github.com/ytliu0/DeltaT> (`DeltaT.py`, массив `eps_tab`).
+- Для 1972–2026 в `genitura-time` неопределённость принудительно равна
+  0.9 с: DUT1 не моделируется (принято `DUT1 = 0`), а IERS удерживает
+  `|UT1 − UTC| < 0.9 с`.
+- Код: `UNCERTAINTY_TABLE`, `uncertainty_seconds`.
+
+## Встроенная tzdb
+
+- `jiff = 1.1.1` (Unlicense OR MIT) с `jiff-tzdb 1.0.0`,
+  IANA tzdb версии `2026f`.
+- Системная tzdb и переменная `TZ` не используются: `jiff` подключён с
+  `default-features = false`, features `std` и `tzdb-bundle-always`.
+- Код: `TZDB_VERSION`.

@@ -28,7 +28,7 @@ pub use aspects::{
 };
 pub use error::{
     DataError, EphemerisError, Error, HouseError, HouseUndefinedReason, InputError, ObserverError,
-    RangeError,
+    RangeError, TimeError,
 };
 pub use houses::{HouseFallback, HouseNumber, HouseOptions, HouseSystem, Houses};
 pub use observer::{Observer, WGS84_FLATTENING, WGS84_SEMI_MAJOR_AXIS_M};

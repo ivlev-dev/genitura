@@ -9,11 +9,15 @@ publish = false
 
 [features]
 default = ["std"]
-std = ["genitura-core/std", "genitura-data/std"]
+std = ["genitura-core/std", "genitura-data/std", "jiff/std"]
 
 [dependencies]
 genitura-core = { workspace = true }
 genitura-data = { workspace = true }
+# Точная версия зафиксирована ADR-0001 (D5). Системная tzdb и переменная TZ
+# не используются: default-features = false отключает tz-system/zoneinfo,
+# остаётся только встроенная база tzdb-bundle-always.
+jiff = { version = "=1.1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 
 [lints]
 workspace = true

@@ -316,10 +316,175 @@ impl fmt::Display for DataError {
 
 impl std::error::Error for DataError {}
 
-/// Единая умбрелла-ошибка предметного API.
+/// Ошибка календаря, часовых поясов и шкал времени.
 ///
-/// Вариант для ошибок времени будет добавлен владельцем `genitura-time`
-/// на этапе M1; перечисление помечено `#[non_exhaustive]`.
+/// `Display` не эхоит сырой ввод пользователя (строку ISO, `TzId` и т. п.):
+/// варианты содержат только статические сообщения и канонические
+/// валидированные поля (компоненты даты/времени и каноническое имя зоны).
+/// Исключение — `AmbiguousLocalTime`/`NonExistentLocalTime`/
+/// `OutsideGuaranteedRange`, которые неизбежно содержат дату/время; это
+/// потенциально персональные данные, не пишите их в общий журнал без
+/// согласия пользователя.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub enum TimeError {
+    /// Некорректная календарная дата или время суток (например, 29.02.1900,
+    /// месяц 13, час 24, секунда 60).
+    InvalidCivilDateTime,
+    /// Строка не соответствует строгой грамматике
+    /// `"YYYY-MM-DDTHH:MM:SS[.fraction]"` (включая не-ASCII, лишние цифры
+    /// дробной части и превышение лимита длины).
+    InvalidFormat,
+    /// Идентификатор IANA не найден точно во встроенной tzdb либо не
+    /// прошёл проверку синтаксиса (без эха сырой строки).
+    UnknownTimeZone,
+    /// Смещение фиксированной зоны не лежит строго в `(-86400, 86400)` секунд.
+    InvalidOffset,
+    /// Локальное время неоднозначно (fold): ему соответствуют два момента.
+    AmbiguousLocalTime {
+        /// Год локальной гражданской даты.
+        year: i32,
+        /// Месяц локальной гражданской даты.
+        month: u8,
+        /// День локальной гражданской даты.
+        day: u8,
+        /// Час локальной гражданской даты.
+        hour: u8,
+        /// Минута локальной гражданской даты.
+        minute: u8,
+        /// Секунда локальной гражданской даты.
+        second: u8,
+        /// Наносекунды локальной гражданской даты.
+        nanosecond: u32,
+        /// Каноническое описание зоны (имя IANA или `"UTC"`/`"fixed ..."`/`"LMT"`).
+        zone: String,
+        /// Смещение более раннего варианта в секундах восточнее UTC/UT1.
+        earlier_offset_seconds: i32,
+        /// Смещение более позднего варианта в секундах восточнее UTC/UT1.
+        later_offset_seconds: i32,
+    },
+    /// Локальное время не существует (gap перехода часов вперёд).
+    NonExistentLocalTime {
+        /// Год локальной гражданской даты.
+        year: i32,
+        /// Месяц локальной гражданской даты.
+        month: u8,
+        /// День локальной гражданской даты.
+        day: u8,
+        /// Час локальной гражданской даты.
+        hour: u8,
+        /// Минута локальной гражданской даты.
+        minute: u8,
+        /// Секунда локальной гражданской даты.
+        second: u8,
+        /// Наносекунды локальной гражданской даты.
+        nanosecond: u32,
+        /// Каноническое описание зоны.
+        zone: String,
+    },
+    /// Момент TT вне гарантированного диапазона
+    /// `[1600-01-01T00:00:00 TT, 2401-01-01T00:00:00 TT)`.
+    OutsideGuaranteedRange {
+        /// Запрошенный момент в шкале TT.
+        requested_tt: JulianDate<Tt>,
+    },
+    /// ΔT недоступна для запрошенного момента.
+    DeltaTUnavailable,
+    /// Для `TimeZone::Lmt` не передан обязательный наблюдатель.
+    LmtRequiresObserver,
+    /// Не-конечное числовое значение (например, JD `NaN`/`Inf`).
+    NonFinite {
+        /// Имя поля или величины.
+        field: &'static str,
+    },
+}
+
+fn format_civil_parts(
+    f: &mut fmt::Formatter<'_>,
+    (year, month, day): (i32, u8, u8),
+    (hour, minute, second, nanosecond): (u8, u8, u8, u32),
+) -> fmt::Result {
+    write!(
+        f,
+        "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}"
+    )?;
+    if nanosecond != 0 {
+        write!(f, ".{nanosecond:09}")?;
+    }
+    Ok(())
+}
+
+impl fmt::Display for TimeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidCivilDateTime => f.write_str("invalid civil date-time"),
+            Self::InvalidFormat => f.write_str(
+                "invalid ISO civil date-time format (expected YYYY-MM-DDTHH:MM:SS[.fffffffff])",
+            ),
+            Self::UnknownTimeZone => f.write_str("unknown time zone identifier"),
+            Self::InvalidOffset => {
+                f.write_str("fixed offset must be strictly between -86400 and 86400 seconds")
+            }
+            Self::AmbiguousLocalTime {
+                year,
+                month,
+                day,
+                hour,
+                minute,
+                second,
+                nanosecond,
+                zone,
+                earlier_offset_seconds,
+                later_offset_seconds,
+            } => {
+                f.write_str("ambiguous local time ")?;
+                format_civil_parts(
+                    f,
+                    (*year, *month, *day),
+                    (*hour, *minute, *second, *nanosecond),
+                )?;
+                write!(
+                    f,
+                    " in {zone}: earlier offset {earlier_offset_seconds} s, later offset {later_offset_seconds} s"
+                )
+            }
+            Self::NonExistentLocalTime {
+                year,
+                month,
+                day,
+                hour,
+                minute,
+                second,
+                nanosecond,
+                zone,
+            } => {
+                f.write_str("non-existent local time ")?;
+                format_civil_parts(
+                    f,
+                    (*year, *month, *day),
+                    (*hour, *minute, *second, *nanosecond),
+                )?;
+                write!(f, " in {zone}")
+            }
+            Self::OutsideGuaranteedRange { requested_tt } => write!(
+                f,
+                "requested TT JD {} is outside the guaranteed range [1600-01-01T00:00:00 TT, 2401-01-01T00:00:00 TT)",
+                requested_tt.to_jd()
+            ),
+            Self::DeltaTUnavailable => {
+                f.write_str("Delta-T is unavailable for the requested moment")
+            }
+            Self::LmtRequiresObserver => {
+                f.write_str("local mean time (LMT) requires an observer longitude")
+            }
+            Self::NonFinite { field } => write!(f, "non-finite value for {field}"),
+        }
+    }
+}
+
+impl std::error::Error for TimeError {}
+
+/// Единая умбрелла-ошибка предметного API.
 ///
 /// `Display` может содержать дату, время или координаты (например, в
 /// `OutsideGuaranteedRange` / `OutOfValidity`); это потенциально
@@ -328,6 +493,8 @@ impl std::error::Error for DataError {}
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Error {
+    /// Ошибка календаря, часовых поясов и шкал времени.
+    Time(TimeError),
     /// Некорректное входное значение.
     Input(InputError),
     /// Некорректные координаты наблюдателя.
@@ -345,6 +512,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Time(error) => error.fmt(f),
             Self::Input(error) => error.fmt(f),
             Self::Observer(error) => error.fmt(f),
             Self::Range(error) => error.fmt(f),
@@ -358,6 +526,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Time(error) => Some(error),
             Self::Input(error) => Some(error),
             Self::Observer(error) => Some(error),
             Self::Range(error) => Some(error),

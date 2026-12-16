@@ -1,3 +1,4 @@
 /target
 /vendor/octant/**/target/
 *.profraw
+/local-data/
