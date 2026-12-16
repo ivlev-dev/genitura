@@ -4,14 +4,13 @@
 //!
 //! # Контракт источника состояний
 //!
-//! Трейт [`SolarSystemEphemeris`] расширяет [`Ephemeris`] двумя методами,
-//! которых нет в перечислении [`Body`]: барицентрическим состоянием центра
-//! Земли и геоцентрическим состоянием Луны. Это необходимо, потому что
-//! [`Body`] не содержит `Earth`/`EMB`, а геоцентрические положения планет и
-//! Солнца требуют вычитания барицентрического состояния Земли. Реализация
-//! для движка, отдающего EMB, строит `earth_state` через
-//! [`crate::topocentric::earth_from_emb`]; для VSOP87E `earth_state` берётся
-//! напрямую из состояния Земли движка.
+//! Источник состояний — [`Ephemeris`] с обязательным
+//! [`Ephemeris::earth_state`] и [`Ephemeris::moon_geocentric_state`]:
+//! [`Body`] не содержит `Earth`/`EMB`, поэтому центр Земли передаётся
+//! отдельным методом. Геоцентрические положения планет и Солнца требуют
+//! вычитания барицентрического состояния Земли; геоцентрическая Луна
+//! берётся напрямую методом `moon_geocentric_state` (для движка, отдающего
+//! EMB, `earth_state` строится через [`crate::topocentric::earth_from_emb`]).
 //!
 //! # Точность
 //!
@@ -55,22 +54,6 @@ pub const LONGITUDE_SPEED_STEP_DAYS: f64 = 0.01;
 pub const MAX_LIGHT_TIME_ITERATIONS: usize = 12;
 /// Допуск сходимости светового времени, суток (~0.086 мс).
 pub const LIGHT_TIME_TOLERANCE_DAYS: f64 = 1.0e-9;
-
-/// Расширение [`Ephemeris`] состояниями Земли и геоцентрической Луны.
-///
-/// Нужно из-за отсутствия `Earth`/`EMB` в [`Body`]; см. модульную
-/// документацию. Все методы возвращают барицентрические/геоцентрические
-/// геометрические состояния в эклиптике J2000, AU и AU/сутки, шкала TDB.
-pub trait SolarSystemEphemeris: Ephemeris {
-    /// Барицентрическое геометрическое состояние центра Земли.
-    fn earth_state(&self, time: JulianDate<Tdb>) -> Result<BarycentricState, EphemerisError>;
-
-    /// Геоцентрическое геометрическое состояние Луны (от центра Земли к Луне).
-    fn moon_geocentric_state(
-        &self,
-        time: JulianDate<Tdb>,
-    ) -> Result<BarycentricState, EphemerisError>;
-}
 
 /// Видимое положение тела в истинной эклиптике даты (тропическое).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -165,7 +148,7 @@ fn map_ephemeris(error: EphemerisError) -> Error {
     Error::Ephemeris(error)
 }
 
-fn invalid_output(ephemeris: &dyn SolarSystemEphemeris, body: Body) -> Error {
+fn invalid_output(ephemeris: &dyn Ephemeris, body: Body) -> Error {
     Error::Ephemeris(EphemerisError::InvalidOutput {
         body,
         engine: ephemeris.info().engine(),
@@ -177,7 +160,7 @@ fn state_to_parts(state: BarycentricState) -> ([f64; 3], [f64; 3]) {
 }
 
 fn solve_light_time(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     epoch: Epoch,
     body: Body,
     geometry: &EpochGeometry,
@@ -246,7 +229,7 @@ fn solve_light_time(
 }
 
 fn compute_raw_positions(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     epochs: &[Epoch],
     bodies: &[Body],
     observer: Option<&Observer>,
@@ -379,7 +362,7 @@ fn compute_raw_positions(
 /// Видимое положение одного тела для разрешённого [`Moment`]
 /// (геоцентрическое при `observer = None`, топоцентрическое при `Some`).
 pub fn apparent_position(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     moment: &Moment,
     observer: Option<&Observer>,
     body: Body,
@@ -391,7 +374,7 @@ pub fn apparent_position(
 /// Пакетно вычисляет видимые положения для набора [`Moment`] (дата-мажорно:
 /// индекс `moment * bodies.len() + body`).
 pub fn apparent_positions(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     moments: &[Moment],
     bodies: &[Body],
     observer: Option<&Observer>,
@@ -406,7 +389,7 @@ pub fn apparent_positions(
 /// Видимое положение без вычисления скорости долготы (для внутренних
 /// итерационных поисков, где нужны только направление и расстояние).
 pub(crate) fn apparent_ecliptic_instant(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     epoch: Epoch,
     observer: Option<&Observer>,
     body: Body,
@@ -425,7 +408,7 @@ pub(crate) fn apparent_ecliptic_instant(
 /// Видимое положение одного тела на момент `epoch` (геоцентрическое при
 /// `observer = None`, топоцентрическое при `Some`).
 pub fn apparent_position_at(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     epoch: Epoch,
     observer: Option<&Observer>,
     body: Body,
@@ -442,7 +425,7 @@ pub fn apparent_position_at(
 
 /// Видимое геоцентрическое положение одного тела.
 pub fn apparent_position_geocentric(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     epoch: Epoch,
     body: Body,
 ) -> Result<ApparentPosition, Error> {
@@ -451,7 +434,7 @@ pub fn apparent_position_geocentric(
 
 /// Видимое топоцентрическое положение одного тела.
 pub fn apparent_position_topocentric(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     epoch: Epoch,
     observer: &Observer,
     body: Body,
@@ -462,7 +445,7 @@ pub fn apparent_position_topocentric(
 /// Пакетно вычисляет видимые положения (дата-мажорно: результат
 /// `epochs.len() * bodies.len()`, индекс `epoch * bodies.len() + body`).
 pub fn apparent_positions_at(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     epochs: &[Epoch],
     bodies: &[Body],
     observer: Option<&Observer>,
@@ -474,7 +457,7 @@ pub fn apparent_positions_at(
 /// (используется тестами паритета scalar/SIMD).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apparent_positions_at_with_kernels(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     epochs: &[Epoch],
     bodies: &[Body],
     observer: Option<&Observer>,
@@ -526,7 +509,7 @@ pub(crate) fn apparent_positions_at_with_kernels(
 ///
 /// Длина `out` проверяется до первой записи; при ошибке `out` не изменяется.
 pub fn apparent_positions_at_into(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     epochs: &[Epoch],
     bodies: &[Body],
     observer: Option<&Observer>,

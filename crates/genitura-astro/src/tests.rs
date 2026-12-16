@@ -18,8 +18,8 @@ use genitura_ephemeris::{Accuracy, BarycentricState, BodyInfo, Ephemeris, Validi
 use genitura_kernels::{Kernels, Tier};
 
 use crate::apparent::{
-    SolarSystemEphemeris, apparent_position_geocentric, apparent_position_topocentric,
-    apparent_positions_at, apparent_positions_at_into, apparent_positions_at_with_kernels,
+    apparent_position_geocentric, apparent_position_topocentric, apparent_positions_at,
+    apparent_positions_at_into, apparent_positions_at_with_kernels,
 };
 use crate::epoch::Epoch;
 use crate::frames::{cartesian_to_spherical_degrees, ecliptic_j2000_to_ecliptic_of_date_matrix};
@@ -870,6 +870,35 @@ impl Ephemeris for FixtureEphemeris {
         self.body_infos.iter().find(|info| info.body() == body)
     }
 
+    fn earth_state(&self, time: JulianDate<Tdb>) -> Result<BarycentricState, EphemerisError> {
+        let (position, velocity) = self.earth_parts(time);
+        BarycentricState::new(position, velocity).map_err(|_| EphemerisError::InvalidOutput {
+            body: Body::Sun,
+            engine: self.info.engine(),
+        })
+    }
+
+    fn moon_geocentric_state(
+        &self,
+        time: JulianDate<Tdb>,
+    ) -> Result<BarycentricState, EphemerisError> {
+        self.check_supported(Body::Moon)?;
+        self.check_time(Body::Moon, time)?;
+        let entry = self.entry(Body::Moon).expect("checked supplied");
+        let dt = time.to_jd() - self.base_jd_tt();
+        let position = [
+            entry.geo_position_au[0] + entry.geo_velocity_au_per_day[0] * dt,
+            entry.geo_position_au[1] + entry.geo_velocity_au_per_day[1] * dt,
+            entry.geo_position_au[2] + entry.geo_velocity_au_per_day[2] * dt,
+        ];
+        BarycentricState::new(position, entry.geo_velocity_au_per_day).map_err(|_| {
+            EphemerisError::InvalidOutput {
+                body: Body::Moon,
+                engine: self.info.engine(),
+            }
+        })
+    }
+
     fn state(&self, body: Body, time: JulianDate<Tdb>) -> Result<BarycentricState, EphemerisError> {
         self.check_supported(body)?;
         self.check_time(body, time)?;
@@ -958,37 +987,6 @@ impl Ephemeris for FixtureEphemeris {
         }
         out.copy_from_slice(&temp);
         Ok(())
-    }
-}
-
-impl SolarSystemEphemeris for FixtureEphemeris {
-    fn earth_state(&self, time: JulianDate<Tdb>) -> Result<BarycentricState, EphemerisError> {
-        let (position, velocity) = self.earth_parts(time);
-        BarycentricState::new(position, velocity).map_err(|_| EphemerisError::InvalidOutput {
-            body: Body::Sun,
-            engine: self.info.engine(),
-        })
-    }
-
-    fn moon_geocentric_state(
-        &self,
-        time: JulianDate<Tdb>,
-    ) -> Result<BarycentricState, EphemerisError> {
-        self.check_supported(Body::Moon)?;
-        self.check_time(Body::Moon, time)?;
-        let entry = self.entry(Body::Moon).expect("checked supplied");
-        let dt = time.to_jd() - self.base_jd_tt();
-        let position = [
-            entry.geo_position_au[0] + entry.geo_velocity_au_per_day[0] * dt,
-            entry.geo_position_au[1] + entry.geo_velocity_au_per_day[1] * dt,
-            entry.geo_position_au[2] + entry.geo_velocity_au_per_day[2] * dt,
-        ];
-        BarycentricState::new(position, entry.geo_velocity_au_per_day).map_err(|_| {
-            EphemerisError::InvalidOutput {
-                body: Body::Moon,
-                engine: self.info.engine(),
-            }
-        })
     }
 }
 
@@ -1191,6 +1189,17 @@ impl Ephemeris for StaticEphemeris {
         self.body_infos.iter().find(|info| info.body() == body)
     }
 
+    fn earth_state(&self, _time: JulianDate<Tdb>) -> Result<BarycentricState, EphemerisError> {
+        Ok(self.earth)
+    }
+
+    fn moon_geocentric_state(
+        &self,
+        _time: JulianDate<Tdb>,
+    ) -> Result<BarycentricState, EphemerisError> {
+        Ok(self.moon_geo)
+    }
+
     fn state(
         &self,
         body: Body,
@@ -1261,19 +1270,6 @@ impl Ephemeris for StaticEphemeris {
             }
         }
         Ok(())
-    }
-}
-
-impl SolarSystemEphemeris for StaticEphemeris {
-    fn earth_state(&self, _time: JulianDate<Tdb>) -> Result<BarycentricState, EphemerisError> {
-        Ok(self.earth)
-    }
-
-    fn moon_geocentric_state(
-        &self,
-        _time: JulianDate<Tdb>,
-    ) -> Result<BarycentricState, EphemerisError> {
-        Ok(self.moon_geo)
     }
 }
 

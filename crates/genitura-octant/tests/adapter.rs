@@ -1400,6 +1400,32 @@ fn configured_theory_switching_and_pluto_containers_match_direct_octant() {
 }
 
 #[test]
+fn trait_earth_and_moon_geocentric_states_match_direct_sources() {
+    let data = TestDataDir::with_standard("earth-moon-trait");
+    let config = vsop87_config();
+    let ephemeris = OctantEphemeris::open_with_config(&data.path, &config).expect("open adapter");
+    let time = genitura_jd(2_451_545.0);
+
+    let inherent_earth = ephemeris.earth_state(time).expect("inherent Earth state");
+    let trait_earth = Ephemeris::earth_state(&ephemeris, time).expect("trait Earth state");
+    assert_close_state(trait_earth, inherent_earth);
+
+    let moon_geocentric =
+        Ephemeris::moon_geocentric_state(&ephemeris, time).expect("trait Moon geocentric state");
+    let moon_barycentric = ephemeris.state(Body::Moon, time).expect("Moon barycentric");
+    let mp = moon_barycentric.position_au();
+    let ep = trait_earth.position_au();
+    let mv = moon_barycentric.velocity_au_per_day();
+    let ev = trait_earth.velocity_au_per_day();
+    let expected = BarycentricState::new(
+        [mp[0] - ep[0], mp[1] - ep[1], mp[2] - ep[2]],
+        [mv[0] - ev[0], mv[1] - ev[1], mv[2] - ev[2]],
+    )
+    .expect("finite difference state");
+    assert_close_state(moon_geocentric, expected);
+}
+
+#[test]
 #[ignore = "manual performance smoke"]
 fn timing_smoke() {
     let data = TestDataDir::with_standard("timing");

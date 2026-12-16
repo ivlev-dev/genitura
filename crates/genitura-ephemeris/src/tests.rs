@@ -48,6 +48,15 @@ impl Ephemeris for TestEphemeris {
         self.bodies.iter().find(|info| info.body() == body)
     }
 
+    fn earth_state(&self, time: JulianDate<Tdb>) -> Result<BarycentricState, EphemerisError> {
+        BarycentricState::new([time.to_jd(), 10.0, 0.0], [0.5, 0.0, 0.0]).map_err(|_| {
+            EphemerisError::InvalidOutput {
+                body: Body::Moon,
+                engine: self.info.engine(),
+            }
+        })
+    }
+
     fn state(&self, body: Body, time: JulianDate<Tdb>) -> Result<BarycentricState, EphemerisError> {
         let Some(info) = self.body_info(body) else {
             return Err(EphemerisError::UnsupportedBody {
@@ -271,6 +280,16 @@ fn trait_object_dispatch_and_date_major_batches() {
     let state = dynamic.state(Body::Sun, tdb(150.0)).expect("Sun state");
     assert_eq!(state.position_au()[0], 150.0);
     assert_eq!(state.position_au()[1], 1.0);
+
+    let earth = dynamic.earth_state(tdb(150.0)).expect("Earth state");
+    assert_eq!(earth.position_au()[0], 150.0);
+    assert_eq!(earth.position_au()[1], 10.0);
+    assert_eq!(earth.velocity_au_per_day()[0], 0.5);
+    let moon_geo = dynamic
+        .moon_geocentric_state(tdb(150.0))
+        .expect("default Moon geocentric state");
+    assert_eq!(moon_geo.position_au(), [0.0, -8.0, 0.0]);
+    assert_eq!(moon_geo.velocity_au_per_day(), [0.5, 0.0, 0.0]);
 
     let times = [tdb(10.0), tdb(20.0), tdb(30.0)];
     let mut batch = [state; 3];

@@ -20,9 +20,10 @@
 //!
 //! # Источник состояний Земли и Луны
 //!
-//! [`SolarSystemEphemeris`] расширяет [`genitura_core::Ephemeris`] методами
-//! `earth_state` и `moon_geocentric_state`, поскольку [`genitura_core::Body`]
-//! не содержит `Earth`/`EMB`. См. [`apparent`] и [`topocentric`].
+//! Астрономический слой работает с [`genitura_ephemeris::Ephemeris`]:
+//! состояние центра Земли передаётся методом `earth_state`, геоцентрическая
+//! Луна — `moon_geocentric_state`, поскольку [`genitura_core::Body`] не
+//! содержит `Earth`/`EMB`. См. [`apparent`] и [`topocentric`].
 
 #![forbid(unsafe_code)]
 
@@ -49,7 +50,7 @@ pub mod with_warnings;
 pub use aberration::aberrate_direction;
 pub use apparent::{
     ApparentPosition, LIGHT_TIME_TOLERANCE_DAYS, LONGITUDE_SPEED_STEP_DAYS,
-    MAX_LIGHT_TIME_ITERATIONS, SolarSystemEphemeris, apparent_position, apparent_position_at,
+    MAX_LIGHT_TIME_ITERATIONS, apparent_position, apparent_position_at,
     apparent_position_geocentric, apparent_position_topocentric, apparent_positions,
     apparent_positions_at, apparent_positions_at_into,
 };

@@ -2,12 +2,14 @@
 //! воспроизводимым происхождением результата.
 //!
 //! Единственный публичный фасад workspace. Доступны типы предметного ядра,
-//! контракт [`Ephemeris`], типизированные шкалы времени и API этап M1
-//! (`CivilDateTime`, `TimeZone`/`TzId`/`FixedOffset`, `AmbiguityPolicy`,
-//! `Moment`, `DeltaT`), а также айанамши ([`ayanamsha_value`],
-//! [`mean_ayanamsha_value`]) и таблицы ([`decan_at`], [`term_at`]) этапа M4.
-//! Алгоритмы эфемерид, астрономии, домов и сборки карты подключаются на
-//! следующих этапах.
+//! контракт [`Ephemeris`] (включая состояние центра Земли и геоцентрической
+//! Луны), типизированные шкалы времени и API M1 (`CivilDateTime`,
+//! `TimeZone`/`TzId`/`FixedOffset`, `AmbiguityPolicy`, `Moment`, `DeltaT`),
+//! астрономический слой M3 ([`apparent_position`], [`horizontal_position`],
+//! [`sidereal_time`], [`node_position`], [`mean_lilith`], [`horizon_events`],
+//! [`astro`]), адаптер Octant ([`octant`], [`OctantEphemeris`] под фичей
+//! `octant`), айанамши ([`ayanamsha_value`], [`mean_ayanamsha_value`]) и
+//! таблицы ([`decan_at`], [`term_at`]) M4.
 //!
 //! # Пример: ядро
 //!
@@ -67,23 +69,46 @@
 //! assert_eq!(term.ruler(), ClassicalPlanet::Venus);
 //! assert_eq!((term.start_degree(), term.end_degree()), (6.0, 12.0));
 //! ```
+//!
+//! # Пример: звёздное время и средняя Лилит
+//!
+//! ```
+//! use genitura::prelude::*;
+//!
+//! let civil = CivilDateTime::parse_iso("2000-01-01T12:00:00").unwrap();
+//! let moment =
+//!     Moment::from_local(civil, TimeZone::Utc, None, AmbiguityPolicy::default()).unwrap();
+//! let sidereal = sidereal_time(&moment).unwrap();
+//! assert!((0.0..360.0).contains(&sidereal.gast_degrees()));
+//! let lilith = mean_lilith(&moment).unwrap();
+//! assert!(lilith.longitude().degrees().is_finite());
+//! assert!(lilith.motion().is_some());
+//! ```
+//!
+//! Примеры с `OctantEphemeris` и каталогом данных — в документации модуля
+//! [`octant`] (фича `octant`, включена по умолчанию).
 
 #![forbid(unsafe_code)]
 
 #[cfg(not(feature = "std"))]
 compile_error!("genitura requires the `std` feature; no_std is not supported in v0.1");
 
+pub use genitura_astro::{
+    ApparentPosition, DerivedPosition, HorizonEvent, HorizonEventKind, HorizonOptions,
+    HorizontalPosition, SiderealTime, WithWarnings, apparent_position, apparent_positions, armc,
+    horizon_events, horizontal_position, local_sidereal_time, mean_lilith, node_position,
+    sidereal_time,
+};
 pub use genitura_chart::{ayanamsha_value, decan_at, mean_ayanamsha_value, term_at};
 pub use genitura_core::*;
 pub use genitura_ephemeris::{Accuracy, BarycentricState, BodyInfo, Ephemeris, ValidityWindow};
+#[cfg(feature = "octant")]
+pub use genitura_octant::{OctantConfig, OctantEphemeris, PlanetTheory};
 pub use genitura_time::{
     AmbiguityPolicy, CivilDateTime, DeltaT, FixedOffset, FoldChoice, GapChoice, Moment,
     ResolutionKind, TimeResolution, TimeZone, TzId, civil_from_julian_date, days_in_month, delta_t,
     is_leap_year, julian_date_from_civil,
 };
-
-// Фиксируем зависимость DAG фасада уже на этапе M0.
-use genitura_astro as _;
 
 /// Предметные типы-значения, инварианты, ошибки и предупреждения.
 pub mod core {
@@ -103,7 +128,10 @@ pub mod ephemeris {
 pub mod astro {
     //! Астрономические преобразования и модели.
     //!
-    //! Публичные функции и типы появятся на этапах M3–M5.
+    //! Полный низкоуровневый слой: прецессия/нутация, frame bias, звёздное
+    //! время, световое время, аберрация, топоцентрика, EMB↔Earth, видимые и
+    //! горизонтальные положения, узлы и средняя Лилит, горизонтные события.
+    pub use genitura_astro::*;
 }
 
 /// Сборка натальной карты и производных представлений.
@@ -111,23 +139,47 @@ pub mod chart {
     pub use genitura_chart::*;
 }
 
-/// Адаптер Octant (включается фичей `octant`).
 #[cfg(feature = "octant")]
 pub mod octant {
-    //! Публичный адаптер `OctantEphemeris` появится на этапе M2.
+    //! Адаптер `OctantEphemeris`: единственная реализация [`crate::Ephemeris`] в
+    //! workspace, читающая контейнеры Octant из явно переданного каталога.
+    //!
+    //! # Пример
+    //!
+    //! ```no_run
+    //! use genitura::prelude::*;
+    //!
+    //! let ephemeris = OctantEphemeris::open("/path/to/octant/data").unwrap();
+    //! let civil = CivilDateTime::parse_iso("2000-01-01T12:00:00").unwrap();
+    //! let moment =
+    //!     Moment::from_local(civil, TimeZone::Utc, None, AmbiguityPolicy::default()).unwrap();
+    //!
+    //! let sun = apparent_position(&ephemeris, &moment, None, Body::Sun).unwrap();
+    //! let sidereal = sidereal_time(&moment).unwrap();
+    //! let node = node_position(&ephemeris, &moment, Node::TrueNorth).unwrap();
+    //! assert!(sun.longitude().degrees().is_finite());
+    //! assert!((0.0..360.0).contains(&sidereal.gast_degrees()));
+    //! assert!(node.longitude().degrees().is_finite());
+    //! ```
+    pub use genitura_octant::{OctantConfig, OctantEphemeris, PlanetTheory};
 }
 
 /// Часто используемые типы и трейты.
 pub mod prelude {
     pub use crate::{
-        Accuracy, AmbiguityPolicy, Aspect, AspectKind, AspectOptions, Ayanamsha, AyanamshaValue,
-        BarycentricState, Body, BodyInfo, ChartOptions, ChartPoint, CivilDateTime, ClassicalPlanet,
-        Decan, DeltaT, DeltaTSource, EclipticLatitude, EclipticLongitude, Ephemeris,
-        EphemerisPoint, Error, FixedOffset, FoldChoice, GapChoice, GeographicLatitude,
-        GeographicLongitude, HouseFallback, HouseNumber, HouseOptions, HouseSystem, Houses,
+        Accuracy, AmbiguityPolicy, ApparentPosition, Aspect, AspectKind, AspectOptions, Ayanamsha,
+        AyanamshaValue, BarycentricState, Body, BodyInfo, ChartOptions, ChartPoint, CivilDateTime,
+        ClassicalPlanet, Decan, DeltaT, DeltaTSource, DerivedPosition, EclipticLatitude,
+        EclipticLongitude, Ephemeris, EphemerisPoint, Error, FixedOffset, FoldChoice, GapChoice,
+        GeographicLatitude, GeographicLongitude, HorizonEvent, HorizonEventKind, HorizonOptions,
+        HorizontalPosition, HouseFallback, HouseNumber, HouseOptions, HouseSystem, Houses,
         JulianDate, LilithKind, LotKind, Moment, Motion, Node, Observer, PointPosition, PointSet,
-        PositionFrame, PositionOrigin, Positions, Provenance, ResolutionKind, Sign, Tdb, Term,
-        TermsScheme, TimeError, TimeResolution, TimeScale, TimeZone, Tt, TzId, Ut1, Utc,
-        ValidityWindow, Warning, Zodiac, ayanamsha_value, decan_at, mean_ayanamsha_value, term_at,
+        PositionFrame, PositionOrigin, Positions, Provenance, ResolutionKind, SiderealTime, Sign,
+        Tdb, Term, TermsScheme, TimeError, TimeResolution, TimeScale, TimeZone, Tt, TzId, Ut1, Utc,
+        ValidityWindow, Warning, WithWarnings, Zodiac, apparent_position, ayanamsha_value,
+        decan_at, horizon_events, horizontal_position, mean_ayanamsha_value, mean_lilith,
+        node_position, sidereal_time, term_at,
     };
+    #[cfg(feature = "octant")]
+    pub use crate::{OctantConfig, OctantEphemeris, PlanetTheory};
 }

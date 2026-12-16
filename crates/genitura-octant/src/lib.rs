@@ -485,6 +485,10 @@ impl Ephemeris for OctantEphemeris {
         self.body_info_for(body)
     }
 
+    fn earth_state(&self, time: JulianDate<Tdb>) -> Result<BarycentricState, EphemerisError> {
+        OctantEphemeris::earth_state(self, time)
+    }
+
     fn state(&self, body: Body, time: JulianDate<Tdb>) -> Result<BarycentricState, EphemerisError> {
         let info = self.require_body_info(body)?;
         let window = info.validity();
@@ -492,6 +496,41 @@ impl Ephemeris for OctantEphemeris {
         let datasets = self.load_datasets(&[body])?;
         let (position, velocity) = eval_single(&datasets, &self.config, body, window, time)?;
         to_barycentric(body, position, velocity)
+    }
+
+    fn moon_geocentric_state(
+        &self,
+        time: JulianDate<Tdb>,
+    ) -> Result<BarycentricState, EphemerisError> {
+        let info = self.require_body_info(Body::Moon)?;
+        let window = info.validity();
+        validate_time(window, Body::Moon, time)?;
+        let datasets = self.load_datasets(&[Body::Moon])?;
+        let Some(moon_dataset) = datasets.moon.as_ref() else {
+            return Err(EphemerisError::UnsupportedBody {
+                body: Body::Moon,
+                engine: ENGINE,
+            });
+        };
+        let oct_time = to_octant_time(time)?;
+        let lunar = moon_dataset
+            .state_cartesian(oct_time)
+            .map_err(|error| map_elp_eval_error(Body::Moon, window, time, error))?;
+        let position = lunar.position();
+        let velocity = lunar.velocity();
+        to_barycentric(
+            Body::Moon,
+            [
+                position[0] / octant::AU_KM,
+                position[1] / octant::AU_KM,
+                position[2] / octant::AU_KM,
+            ],
+            [
+                velocity[0] / octant::AU_KM,
+                velocity[1] / octant::AU_KM,
+                velocity[2] / octant::AU_KM,
+            ],
+        )
     }
 
     fn states_into(

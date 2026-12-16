@@ -2,9 +2,10 @@
 //! `[0, 360)`) и геометрическая высота (`[-90, 90]`, без рефракции).
 
 use genitura_core::{Body, Error, InputError, Observer};
+use genitura_ephemeris::Ephemeris;
 use genitura_time::Moment;
 
-use crate::apparent::{SolarSystemEphemeris, apparent_ecliptic_instant};
+use crate::apparent::apparent_ecliptic_instant;
 use crate::epoch::Epoch;
 use crate::frames::ecliptic_to_equatorial;
 use crate::math::{
@@ -69,7 +70,7 @@ pub(crate) struct HorizontalGeometry {
 /// Горизонтальные координаты видимого топоцентрического центра тела и его
 /// часовой угол `LST − α` в `(-π, π]`.
 pub(crate) fn horizontal_geometry_at(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     epoch: Epoch,
     observer: &Observer,
     body: Body,
@@ -111,7 +112,7 @@ pub(crate) fn horizontal_geometry_at(
 /// Горизонтальные координаты видимого топоцентрического центра тела на момент
 /// `epoch` (геометрическая высота без рефракции).
 pub fn horizontal_position_at(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     epoch: Epoch,
     observer: &Observer,
     body: Body,
@@ -122,7 +123,7 @@ pub fn horizontal_position_at(
 /// Горизонтальные координаты видимого топоцентрического центра тела для
 /// разрешённого [`Moment`] (геометрическая высота без рефракции).
 pub fn horizontal_position(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     moment: &Moment,
     observer: &Observer,
     body: Body,

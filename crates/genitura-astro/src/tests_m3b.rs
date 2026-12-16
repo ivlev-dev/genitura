@@ -13,9 +13,9 @@
 use crate::tests::FixtureEphemeris;
 use crate::{
     ApparentPosition, DerivedPosition, Epoch, HorizonEvent, HorizonEventKind, HorizonOptions,
-    HorizontalPosition, SolarSystemEphemeris, WithWarnings, apparent_position,
-    apparent_position_at, armc, horizon_events, horizontal_position, horizontal_position_at,
-    local_sidereal_time, mean_lilith, node_position, sidereal_time, sidereal_time_at,
+    HorizontalPosition, WithWarnings, apparent_position, apparent_position_at, armc,
+    horizon_events, horizontal_position, horizontal_position_at, local_sidereal_time, mean_lilith,
+    node_position, sidereal_time, sidereal_time_at,
 };
 use genitura_core::{
     Body, EphemerisError, EphemerisInfo, Error, GeographicLatitude, GeographicLongitude,
@@ -439,6 +439,20 @@ impl Ephemeris for MoonFixtureEphemeris {
         self.body_infos.iter().find(|info| info.body() == body)
     }
 
+    fn earth_state(&self, _time: JulianDate<Tdb>) -> Result<BarycentricState, EphemerisError> {
+        Err(EphemerisError::UnsupportedBody {
+            body: Body::Moon,
+            engine: self.info.engine(),
+        })
+    }
+
+    fn moon_geocentric_state(
+        &self,
+        time: JulianDate<Tdb>,
+    ) -> Result<BarycentricState, EphemerisError> {
+        Ok(self.interpolate(time))
+    }
+
     fn state(&self, body: Body, time: JulianDate<Tdb>) -> Result<BarycentricState, EphemerisError> {
         if body == Body::Moon {
             Ok(self.interpolate(time))
@@ -494,22 +508,6 @@ impl Ephemeris for MoonFixtureEphemeris {
             }
         }
         Ok(())
-    }
-}
-
-impl SolarSystemEphemeris for MoonFixtureEphemeris {
-    fn earth_state(&self, _time: JulianDate<Tdb>) -> Result<BarycentricState, EphemerisError> {
-        Err(EphemerisError::UnsupportedBody {
-            body: Body::Moon,
-            engine: self.info.engine(),
-        })
-    }
-
-    fn moon_geocentric_state(
-        &self,
-        time: JulianDate<Tdb>,
-    ) -> Result<BarycentricState, EphemerisError> {
-        Ok(self.interpolate(time))
     }
 }
 
@@ -828,6 +826,18 @@ fn horizon_events_polar_day_and_night() {
         fn body_info(&self, body: Body) -> Option<&BodyInfo> {
             self.body_infos.iter().find(|info| info.body() == body)
         }
+        fn earth_state(&self, _time: JulianDate<Tdb>) -> Result<BarycentricState, EphemerisError> {
+            Ok(BarycentricState::new([0.0; 3], [0.0; 3]).unwrap())
+        }
+        fn moon_geocentric_state(
+            &self,
+            _time: JulianDate<Tdb>,
+        ) -> Result<BarycentricState, EphemerisError> {
+            Err(EphemerisError::UnsupportedBody {
+                body: Body::Moon,
+                engine: self.info.engine(),
+            })
+        }
         fn state(
             &self,
             body: Body,
@@ -896,21 +906,6 @@ fn horizon_events_polar_day_and_night() {
                 }
             }
             Ok(())
-        }
-    }
-
-    impl SolarSystemEphemeris for StaticSunEphemeris {
-        fn earth_state(&self, _time: JulianDate<Tdb>) -> Result<BarycentricState, EphemerisError> {
-            Ok(BarycentricState::new([0.0; 3], [0.0; 3]).unwrap())
-        }
-        fn moon_geocentric_state(
-            &self,
-            _time: JulianDate<Tdb>,
-        ) -> Result<BarycentricState, EphemerisError> {
-            Err(EphemerisError::UnsupportedBody {
-                body: Body::Moon,
-                engine: self.info.engine(),
-            })
         }
     }
 

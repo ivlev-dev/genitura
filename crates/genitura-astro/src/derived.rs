@@ -24,9 +24,9 @@ use genitura_core::{
     Body, EclipticLatitude, EclipticLongitude, EphemerisError, Error, InputError, JulianDate,
     Motion, Node, Tt,
 };
+use genitura_ephemeris::Ephemeris;
 use genitura_time::Moment;
 
-use crate::apparent::SolarSystemEphemeris;
 use crate::epoch::{Epoch, validate_tt_range};
 use crate::frames::ecliptic_j2000_to_ecliptic_of_date_matrix;
 use crate::math::{
@@ -250,10 +250,7 @@ fn mean_node_position(moment: &Moment, south: bool) -> Result<DerivedPosition, E
     )
 }
 
-fn true_node_longitude_deg(
-    ephemeris: &dyn SolarSystemEphemeris,
-    epoch: Epoch,
-) -> Result<f64, Error> {
+fn true_node_longitude_deg(ephemeris: &dyn Ephemeris, epoch: Epoch) -> Result<f64, Error> {
     let state = ephemeris
         .moon_geocentric_state(epoch.tdb())
         .map_err(Error::Ephemeris)?;
@@ -278,7 +275,7 @@ fn true_node_longitude_deg(
 }
 
 fn true_node_shifted_longitude(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     epoch: Epoch,
     shift_days: f64,
 ) -> Result<Option<f64>, Error> {
@@ -296,7 +293,7 @@ fn true_node_shifted_longitude(
 }
 
 fn true_node_position(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     moment: &Moment,
 ) -> Result<DerivedPosition, Error> {
     let epoch = Epoch::from_moment(moment)?;
@@ -331,7 +328,7 @@ fn true_node_position(
 ///
 /// Южный узел = северный + 180° по долготе; широта 0; скорость та же.
 pub fn node_position(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     moment: &Moment,
     node: Node,
 ) -> Result<DerivedPosition, Error> {

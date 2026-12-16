@@ -249,6 +249,11 @@ impl BodyInfo {
 
 /// Открытый трейт сырого эфемеридного движка.
 ///
+/// Контракт включает барицентрическое состояние центра Земли
+/// ([`Ephemeris::earth_state`]) и геоцентрическое состояние Луны
+/// ([`Ephemeris::moon_geocentric_state`]); [`Body`] не содержит `Earth`, поэтому
+/// Земля вынесена в отдельный обязательный метод, а не в `state`.
+///
 /// Реализация обязана быть `Send + Sync`, не иметь `&mut self`-кэшей в
 /// публичном интерфейсе и проверять длины буферов, поддержку тел и диапазон
 /// дат до первой записи в `out`. Батчевые методы используют дата-мажорный
@@ -272,8 +277,49 @@ pub trait Ephemeris: Send + Sync {
         self.body_info(body).map(|info| info.validity())
     }
 
+    /// Барицентрическое геометрическое состояние центра Земли на момент TDB.
+    ///
+    /// Единицы и система координат те же, что у [`Ephemeris::state`]:
+    /// эклиптика J2000, AU и AU/сутки, шкала TDB. Отдельный метод нужен
+    /// потому, что [`Body`] не содержит `Earth`; вне окна валидности движок
+    /// возвращает [`EphemerisError::OutOfValidity`].
+    fn earth_state(&self, time: JulianDate<Tdb>) -> Result<BarycentricState, EphemerisError>;
+
     /// Возвращает состояние тела на момент TDB.
     fn state(&self, body: Body, time: JulianDate<Tdb>) -> Result<BarycentricState, EphemerisError>;
+
+    /// Геоцентрическое геометрическое состояние Луны на момент TDB.
+    ///
+    /// По умолчанию вычисляется как `state(Body::Moon, time) − earth_state(time)`
+    /// (позиция и скорость, эклиптика J2000, AU/AU·сут⁻¹). Движки, хранящие
+    /// геоцентрическую Луну напрямую (например, ELP2000-82B), могут
+    /// переопределить метод. Для движка без Луны возвращается ошибка
+    /// [`EphemerisError::UnsupportedBody`] от [`Ephemeris::state`].
+    fn moon_geocentric_state(
+        &self,
+        time: JulianDate<Tdb>,
+    ) -> Result<BarycentricState, EphemerisError> {
+        let moon = self.state(Body::Moon, time)?;
+        let earth = self.earth_state(time)?;
+        let moon_position = moon.position_au();
+        let earth_position = earth.position_au();
+        let moon_velocity = moon.velocity_au_per_day();
+        let earth_velocity = earth.velocity_au_per_day();
+        let position = [
+            moon_position[0] - earth_position[0],
+            moon_position[1] - earth_position[1],
+            moon_position[2] - earth_position[2],
+        ];
+        let velocity = [
+            moon_velocity[0] - earth_velocity[0],
+            moon_velocity[1] - earth_velocity[1],
+            moon_velocity[2] - earth_velocity[2],
+        ];
+        BarycentricState::new(position, velocity).map_err(|_| EphemerisError::InvalidOutput {
+            body: Body::Moon,
+            engine: self.info().engine(),
+        })
+    }
 
     /// Записывает состояния одного тела для последовательности дат.
     ///

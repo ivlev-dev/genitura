@@ -27,9 +27,9 @@
 //! и лимит числа событий; бесконечных циклов и паник нет.
 
 use genitura_core::{Body, Error, InputError, JulianDate, Utc, Warning};
+use genitura_ephemeris::Ephemeris;
 use genitura_time::Moment;
 
-use crate::apparent::SolarSystemEphemeris;
 use crate::epoch::Epoch;
 use crate::horizontal::horizontal_geometry_at;
 use crate::math::{PI, wrap_radians_pi};
@@ -151,7 +151,7 @@ struct Sample {
 }
 
 fn sample_at(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     observer: &genitura_core::Observer,
     body: Body,
     jd_utc: f64,
@@ -162,7 +162,7 @@ fn sample_at(
 }
 
 fn sample_from_moment(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     observer: &genitura_core::Observer,
     body: Body,
     moment: &Moment,
@@ -275,7 +275,7 @@ fn kind_rank(kind: HorizonEventKind) -> u8 {
 /// границах интервала (например, `EstimatedDeltaT`/`Pre1972CivilTimeApproximation`),
 /// без дубликатов.
 pub fn horizon_events(
-    ephemeris: &dyn SolarSystemEphemeris,
+    ephemeris: &dyn Ephemeris,
     observer: &genitura_core::Observer,
     body: Body,
     start_utc: JulianDate<Utc>,
