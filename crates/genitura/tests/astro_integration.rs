@@ -88,16 +88,17 @@ fn full_astro_pipeline_with_octant_data() {
     assert!(moon_topo.longitude().degrees().is_finite());
     assert!((0.5..1.2).contains(&separation));
 
-    // Звёздное время Гринвича (Swiss ARMC 280°27′25.4608″).
+    // Звёздное время Гринвича на том же UT1 (Swiss sidtime при
+    // UT1 = UTC + DUT1, DUT1 = +0.355097651 с): 280.4585560625…°.
     let sidereal = sidereal_time(&moment).unwrap();
-    let armc_swiss = 280.0 + 27.0 / 60.0 + 25.4608 / 3600.0;
-    let sid_diff = longitude_difference_arcsec(sidereal.gast_degrees(), armc_swiss);
+    let gast_swiss = 280.458_556_062_519_5;
+    let sid_diff = longitude_difference_arcsec(sidereal.gast_degrees(), gast_swiss);
     eprintln!(
-        "GAST={:.9}° armc_diff={sid_diff:.3}\" lst_151={:.9}°",
+        "GAST={:.9}° gast_diff={sid_diff:.3}\" lst_151={:.9}°",
         sidereal.gast_degrees(),
         local_sidereal_time(&moment, 151.2093).unwrap()
     );
-    assert!(sid_diff < 10.0, "GAST diff={sid_diff}\"");
+    assert!(sid_diff < 0.1, "GAST diff={sid_diff}\"");
     assert!((0.0..360.0).contains(&sidereal.gast_degrees()));
     let sydney = Observer::new(
         GeographicLatitude::from_degrees(-33.8688).unwrap(),
@@ -156,15 +157,20 @@ fn full_astro_pipeline_with_octant_data() {
     assert!(lilith_diff < 2.0, "mean Lilith diff={lilith_diff}\"");
     assert_eq!(lilith.motion(), Some(Motion::Direct));
 
-    // Горизонтальные координаты Солнца (Swiss azalt: az=179.215712°, alt=15.461688°).
+    // Горизонтальные координаты Солнца при фактическом UT1 = UTC + DUT1
+    // (Swiss azalt: az=179.217124429°, alt=15.461701059°; при UT1=UTC было
+    // az=179.215712185°, alt=15.461688141°).
     let horizontal = horizontal_position(&ephemeris, &moment, &observer, Body::Sun).unwrap();
+    let horizontal_az_diff =
+        longitude_difference_arcsec(horizontal.azimuth_deg(), 179.217_124_428_559_37);
+    let horizontal_alt_diff = (horizontal.altitude_deg() - 15.461_701_058_729_1).abs() * 3600.0;
     eprintln!(
-        "Sun horizontal: az={:.9}° alt={:.9}°",
+        "Sun horizontal: az={:.9}° alt={:.9}° daz={horizontal_az_diff:.4}\" dalt={horizontal_alt_diff:.4}\"",
         horizontal.azimuth_deg(),
         horizontal.altitude_deg()
     );
-    assert!(longitude_difference_arcsec(horizontal.azimuth_deg(), 179.215_712_185_132_6) < 1.0);
-    assert!((horizontal.altitude_deg() - 15.461_688_141_337_804).abs() * 3600.0 < 1.0);
+    assert!(horizontal_az_diff < 1.0);
+    assert!(horizontal_alt_diff < 1.0);
 
     // События горизонта за сутки 2000-01-01 в Гринвиче.
     let start = moment_utc(2000, 1, 1, 0).utc();
@@ -198,14 +204,26 @@ fn full_astro_pipeline_with_octant_data() {
             .map(|event| event.utc().to_jd())
             .unwrap()
     };
-    // Swiss rise_trans: rise=2451544.83702967, set=2451545.16765930
-    // (отклонение ~24 с из-за конвенционального порога −0.8333°).
-    assert!((find_kind(HorizonEventKind::Rise) - 2_451_544.837_029_67).abs() * 86_400.0 < 60.0);
-    assert!((find_kind(HorizonEventKind::Set) - 2_451_545.167_659_30).abs() * 86_400.0 < 60.0);
+    // Swiss rise_trans (UT1) переведён в UTC вычитанием DUT1 = +0.3551 с:
+    // rise≈2451544.83702556, set≈2451545.16765519. Отклонение rise/set ~24 с
+    // из-за конвенционального порога −0.8333° против эффективного −0.883° Swiss.
+    const DUT1_DAYS: f64 = 0.355_097_651 / 86_400.0;
     assert!(
-        (find_kind(HorizonEventKind::UpperTransit) - 2_451_545.002_282_35).abs() * 86_400.0 < 5.0
+        (find_kind(HorizonEventKind::Rise) - (2_451_544.837_029_67 - DUT1_DAYS)).abs() * 86_400.0
+            < 60.0
     );
     assert!(
-        (find_kind(HorizonEventKind::LowerTransit) - 2_451_544.502_116_65).abs() * 86_400.0 < 5.0
+        (find_kind(HorizonEventKind::Set) - (2_451_545.167_659_30 - DUT1_DAYS)).abs() * 86_400.0
+            < 60.0
+    );
+    assert!(
+        (find_kind(HorizonEventKind::UpperTransit) - (2_451_545.002_282_35 - DUT1_DAYS)).abs()
+            * 86_400.0
+            < 2.0
+    );
+    assert!(
+        (find_kind(HorizonEventKind::LowerTransit) - (2_451_544.502_116_65 - DUT1_DAYS)).abs()
+            * 86_400.0
+            < 2.0
     );
 }

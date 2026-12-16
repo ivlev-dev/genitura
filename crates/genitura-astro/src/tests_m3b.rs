@@ -51,12 +51,14 @@ fn moment_wrappers_for_sidereal_apparent_and_horizontal() {
     assert_eq!(sid, sid_at);
     assert!(sid.gast_degrees().is_finite());
     assert!((0.0..360.0).contains(&sid.gast_degrees()));
-    // Swiss 2.10.04 ARMC 280°27′25.460_8″ = 280.457_072_444…°; возмущение
-    // UT1−UTC модели ΔT даёт отклонение до единиц секунд дуги.
-    let swiss_armc = 280.0 + 27.0 / 60.0 + 25.460_8 / 3600.0;
-    let sid_gast_diff = longitude_difference_arcsec(sid.gast_degrees(), swiss_armc);
-    eprintln!("sidereal_time(moment) vs Swiss ARMC diff={sid_gast_diff:.3}\"");
-    assert!(sid_gast_diff < 10.0);
+    // Swiss Ephemeris `swe.sidtime` на том же UT1 = UTC + DUT1
+    // (IERS EOP, DUT1 = +0.355097651 с на 2000-01-01 12:00 UTC):
+    // GAST = 280.458_556_062_5…° (старое значение 280.457_072_444…° было
+    // при UT1 = UTC и отличается на +5.34″).
+    let swiss_gast = 280.458_556_062_519_5;
+    let sid_gast_diff = longitude_difference_arcsec(sid.gast_degrees(), swiss_gast);
+    eprintln!("sidereal_time(moment) vs Swiss GAST(UT1) diff={sid_gast_diff:.3}\"");
+    assert!(sid_gast_diff < 0.1);
 
     let lst = local_sidereal_time(&moment, 151.209_3).unwrap();
     let expected_lst = sid.local_sidereal_degrees(151.209_3).unwrap();
@@ -85,10 +87,18 @@ fn moment_wrappers_for_sidereal_apparent_and_horizontal() {
     assert_eq!(horizontal, horizontal_at);
     assert!(horizontal.azimuth_deg().is_finite());
     assert!(horizontal.altitude_deg().is_finite());
-    // Swiss azalt для 2000-01-01 12:00 UT, Гринвич, 51.5° с.ш., 0 м:
-    // азимут от севера по часовой = 179.215_712…°, высота = 15.461_688…°.
-    assert!(longitude_difference_arcsec(horizontal.azimuth_deg(), 179.215_712_185_132_6) < 0.5);
-    assert!((horizontal.altitude_deg() - 15.461_688_141_337_804).abs() * 3600.0 < 0.5);
+    // Swiss azalt для 2000-01-01 12:00 UTC при фактическом UT1 = UTC + DUT1
+    // (DUT1 = +0.355097651 с), Гринвич, 51.5° с.ш., 0 м:
+    // азимут от севера по часовой = 179.217_124_428_6…°, высота =
+    // 15.461_701_058_7…° (с UT1 = UTC было 179.215_712…°, 15.461_688…°).
+    let horizontal_az_diff =
+        longitude_difference_arcsec(horizontal.azimuth_deg(), 179.217_124_428_559_37);
+    let horizontal_alt_diff = (horizontal.altitude_deg() - 15.461_701_058_729_1).abs() * 3600.0;
+    eprintln!(
+        "horizontal(moment) vs Swiss azalt(UT1): daz={horizontal_az_diff:.4}\" dalt={horizontal_alt_diff:.4}\""
+    );
+    assert!(horizontal_az_diff < 0.5);
+    assert!(horizontal_alt_diff < 0.5);
 
     // WithWarnings и публичные геттеры событий проверяются ниже; здесь
     // фиксируем, что обёртки возвращают типизированные значения.
@@ -693,17 +703,45 @@ fn horizon_events_sun_and_moon_match_swiss_2000() {
     let options = HorizonOptions::default();
 
     // Swiss rise_trans, 2000-01-01 00:00..2000-01-02 00:00 UT, Гринвич.
+    // Swiss `rise_trans` принимает и возвращает UT1; для перевода в UTC
+    // вычитаем DUT1 (IERS EOP, +0.3551 с на 2000-01-01). Изменение DUT1 за
+    // сутки <0.001 с, что пренебрежимо для допусков ниже.
+    const DUT1_2000_01_01_DAYS: f64 = 0.355_097_651 / 86_400.0;
     let expected_sun = [
-        (HorizonEventKind::LowerTransit, 2_451_544.502_116_65),
-        (HorizonEventKind::Rise, 2_451_544.837_029_67),
-        (HorizonEventKind::UpperTransit, 2_451_545.002_282_35),
-        (HorizonEventKind::Set, 2_451_545.167_659_30),
+        (
+            HorizonEventKind::LowerTransit,
+            2_451_544.502_116_65 - DUT1_2000_01_01_DAYS,
+        ),
+        (
+            HorizonEventKind::Rise,
+            2_451_544.837_029_67 - DUT1_2000_01_01_DAYS,
+        ),
+        (
+            HorizonEventKind::UpperTransit,
+            2_451_545.002_282_35 - DUT1_2000_01_01_DAYS,
+        ),
+        (
+            HorizonEventKind::Set,
+            2_451_545.167_659_30 - DUT1_2000_01_01_DAYS,
+        ),
     ];
     let expected_moon = [
-        (HorizonEventKind::Rise, 2_451_544.611_133_38),
-        (HorizonEventKind::UpperTransit, 2_451_544.833_987_38),
-        (HorizonEventKind::Set, 2_451_545.050_533_45),
-        (HorizonEventKind::LowerTransit, 2_451_545.349_194_87),
+        (
+            HorizonEventKind::Rise,
+            2_451_544.611_133_38 - DUT1_2000_01_01_DAYS,
+        ),
+        (
+            HorizonEventKind::UpperTransit,
+            2_451_544.833_987_38 - DUT1_2000_01_01_DAYS,
+        ),
+        (
+            HorizonEventKind::Set,
+            2_451_545.050_533_45 - DUT1_2000_01_01_DAYS,
+        ),
+        (
+            HorizonEventKind::LowerTransit,
+            2_451_545.349_194_87 - DUT1_2000_01_01_DAYS,
+        ),
     ];
 
     let sun = horizon_events(&engine, &greenwich, Body::Sun, start, end, &options).unwrap();
