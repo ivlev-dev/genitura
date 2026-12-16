@@ -10,7 +10,8 @@
 //! [`astro`]), адаптер Octant ([`octant`], [`OctantEphemeris`] под фичей
 //! `octant`), айанамши ([`ayanamsha_value`], [`mean_ayanamsha_value`]) и
 //! таблицы ([`decan_at`], [`term_at`]) M4, а также углы ([`angles`],
-//! [`Angles`]) и системы домов ([`houses()`]) M5.
+//! [`Angles`]), системы домов ([`houses()`]) и сборка карты ([`BirthData`],
+//! [`NatalChart`], [`NatalChartBuilder`]) M5.
 //!
 //! # Пример: ядро
 //!
@@ -99,6 +100,31 @@
 //! assert!((0.0..360.0).contains(&houses.value.boundaries()[0].degrees()));
 //! ```
 //!
+//! # Пример: данные рождения и натальная карта
+//!
+//! ```
+//! use genitura::prelude::*;
+//!
+//! let civil = CivilDateTime::parse_iso("2024-07-15T12:30:00").unwrap();
+//! let zone = TimeZone::Iana(TzId::new("Europe/Moscow").unwrap());
+//! let observer = Observer::new(
+//!     GeographicLatitude::from_degrees(55.7558).unwrap(),
+//!     GeographicLongitude::from_degrees(37.6173).unwrap(),
+//!     0.0,
+//! )
+//! .unwrap();
+//! let birth = BirthData::builder()
+//!     .local(civil, zone)
+//!     .observer(observer)
+//!     .build()
+//!     .unwrap();
+//! assert_eq!(birth.moment().resolution().kind(), ResolutionKind::Unambiguous);
+//! assert_eq!(birth.moment().resolution().utc_offset_seconds(), Some(3 * 3600));
+//! ```
+//!
+//! Полный расчёт [`NatalChart`] с `OctantEphemeris` (файлы данных передаются
+//! явно) показан в документации модуля [`octant`] (фича `octant`).
+//!
 //! # Пример: звёздное время и средняя Лилит
 //!
 //! ```
@@ -129,7 +155,8 @@ pub use genitura_astro::{
     sidereal_time,
 };
 pub use genitura_chart::{
-    Angles, angles, ayanamsha_value, decan_at, houses, mean_ayanamsha_value, term_at,
+    Angles, BirthData, BirthDataBuilder, NatalChart, NatalChartBuilder, angles, ayanamsha_value,
+    decan_at, houses, mean_ayanamsha_value, term_at,
 };
 pub use genitura_core::*;
 pub use genitura_ephemeris::{Accuracy, BarycentricState, BodyInfo, Ephemeris, ValidityWindow};
@@ -165,6 +192,11 @@ pub mod astro {
     pub use genitura_astro::*;
 }
 
+/// Входные данные рождения: момент и наблюдатель.
+pub mod birth {
+    pub use genitura_chart::{BirthData, BirthDataBuilder};
+}
+
 /// Сборка натальной карты и производных представлений.
 pub mod chart {
     pub use genitura_chart::*;
@@ -191,6 +223,21 @@ pub mod octant {
     //! assert!(sun.longitude().degrees().is_finite());
     //! assert!((0.0..360.0).contains(&sidereal.gast_degrees()));
     //! assert!(node.longitude().degrees().is_finite());
+    //!
+    //! let observer = Observer::new(
+    //!     GeographicLatitude::from_degrees(51.5).unwrap(),
+    //!     GeographicLongitude::from_degrees(0.0).unwrap(),
+    //!     0.0,
+    //! )
+    //! .unwrap();
+    //! let birth = BirthData::builder()
+    //!     .local(civil, TimeZone::Utc)
+    //!     .observer(observer)
+    //!     .build()
+    //!     .unwrap();
+    //! let chart = NatalChart::builder(&ephemeris, &birth).build().unwrap();
+    //! assert!(chart.position(ChartPoint::Body(Body::Sun)).is_some());
+    //! assert_eq!(chart.houses().system(), HouseSystem::Placidus);
     //! ```
     pub use genitura_octant::{OctantConfig, OctantEphemeris, PlanetTheory};
 }
@@ -199,17 +246,18 @@ pub mod octant {
 pub mod prelude {
     pub use crate::{
         Accuracy, AmbiguityPolicy, Angles, ApparentPosition, Aspect, AspectKind, AspectOptions,
-        Ayanamsha, AyanamshaValue, BarycentricState, Body, BodyInfo, ChartOptions, ChartPoint,
-        CivilDateTime, ClassicalPlanet, Decan, DeltaT, DeltaTSource, DerivedPosition,
-        EclipticLatitude, EclipticLongitude, Ephemeris, EphemerisPoint, Error, FixedOffset,
-        FoldChoice, GapChoice, GeographicLatitude, GeographicLongitude, HorizonEvent,
-        HorizonEventKind, HorizonOptions, HorizontalPosition, HouseFallback, HouseNumber,
-        HouseOptions, HouseSystem, Houses, JulianDate, LilithKind, LotKind, Moment, Motion, Node,
-        Observer, PointPosition, PointSet, PositionFrame, PositionOrigin, Positions, Provenance,
-        ResolutionKind, SiderealTime, Sign, Tdb, Term, TermsScheme, TimeError, TimeResolution,
-        TimeScale, TimeZone, Tt, TzId, Ut1, Utc, ValidityWindow, Warning, WithWarnings, Zodiac,
-        angles, apparent_position, ayanamsha_value, decan_at, horizon_events, horizontal_position,
-        houses, mean_ayanamsha_value, mean_lilith, node_position, sidereal_time, term_at,
+        Ayanamsha, AyanamshaValue, BarycentricState, BirthData, BirthDataBuilder, Body, BodyInfo,
+        ChartAngle, ChartOptions, ChartPoint, CivilDateTime, ClassicalPlanet, Decan, DeltaT,
+        DeltaTSource, DerivedPosition, EclipticLatitude, EclipticLongitude, Ephemeris,
+        EphemerisPoint, Error, FixedOffset, FoldChoice, GapChoice, GeographicLatitude,
+        GeographicLongitude, HorizonEvent, HorizonEventKind, HorizonOptions, HorizontalPosition,
+        HouseFallback, HouseNumber, HouseOptions, HouseSystem, Houses, JulianDate, LilithKind,
+        LotKind, Moment, Motion, NatalChart, NatalChartBuilder, Node, Observer, PointPosition,
+        PointSet, PositionFrame, PositionOrigin, Positions, Provenance, ResolutionKind,
+        SiderealTime, Sign, Tdb, Term, TermsScheme, TimeError, TimeResolution, TimeScale, TimeZone,
+        Tt, TzId, Ut1, Utc, ValidityWindow, Warning, WithWarnings, Zodiac, angles,
+        apparent_position, ayanamsha_value, decan_at, horizon_events, horizontal_position, houses,
+        mean_ayanamsha_value, mean_lilith, node_position, sidereal_time, term_at,
     };
     #[cfg(feature = "octant")]
     pub use crate::{OctantConfig, OctantEphemeris, PlanetTheory};
