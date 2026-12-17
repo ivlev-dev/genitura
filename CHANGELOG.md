@@ -9,6 +9,89 @@
 Разделы ниже фиксируют этапы v0.2 и v0.3, реализованные и подключённые к
 фасаду; после повышения версии они станут `[0.2.0]` и `[0.3.0]`.
 
+### Добавлено — панчанга, Сударшана-даша и 28-накшатровая схема с Абхиджит
+
+- **Панчанга (`genitura-vedic`, новый модуль `panchanga`):**
+  - типы `Paksha { Shukla, Krishna }`, `Tithi` (индекс `1..=30`, имя/пакша,
+    `full_name`, `is_purnima`/`is_amavasya`), `Yoga` (27 йог в классическом
+    порядке), `Karana` (7 подвижных `Bava…Vishti` + 4 фиксированных
+    `Kimstughna, Shakuni, Chatushpada, Naga`; `from_number(1..=60)`),
+    `PanchangaOptions` (`vara: Option<Vara>`, по умолчанию `None`) и
+    `Panchanga` с приватными полями/геттерами (`tithi`, `paksha`,
+    `nakshatra` 27-схемы, `yoga`, `karana`/`karana_number`, `vara`, доли
+    титхи/йоги/караны).
+  - функции `panchanga_from_longitudes(sun, moon)`,
+    `panchanga_from_longitudes_with_vara`, `panchanga_with_options`,
+    `panchanga`, `panchanga_with_vara`.
+  - формулы: титхи `floor(norm(moon − sun)/12°)+1` (1–15 Шукла, 16–30
+    Кришна), йога `floor(norm(sun + moon)/(13°20′))+1`, карана
+    `floor(norm(moon − sun)/6°)+1`; карана 1 — `Kimstughna`, 2..57 — семь
+    подвижных по кругу, 58 `Shakuni`, 59 `Chatushpada`, 60 `Naga`. Границы
+    полуоткрытые, `floor`, нормализация `0..360°`, допуск `1e-12`. На
+    точной границе Sun 0°/Moon 12° — титхи 2 `Dwitiya` и карана 3 `Balava`
+    (`Bava` занимает `[6°, 12°)`). Отсутствие Солнца/Луны в карте даёт
+    `Error::Input` с полем `sun`/`moon`. Вар-день по умолчанию не
+    подставляется по гражданской дате (классически он считается от
+    восхода, которого `VedicChart` не содержит).
+- **Сударшана-даша (`genitura-vedic`, новый модуль `sudarshana_dasha`):**
+  `SudarshanaAnchor::{AllThree, StrongestOfThree, Lagna}`,
+  `SudarshanaDashaOptions` (`year_length` по умолчанию `FixedDays(365.25)`,
+  `levels` 1..=3, `cycles` по умолчанию 1, `anchor` по умолчанию
+  `AllThree`), `SudarshanaPeriod` (`house`, `level`, `start < end`,
+  `fraction`, `signs() -> [Sign; 3]`/`sign()`/`sign_for_wheel`, `wheel`,
+  `children`, `contains`), `SudarshanaDashaChecks`, `SudarshanaDasha`
+  (`roots`, `periods`, `active_at`/`active_periods_at`, `checks`,
+  `anchor`/`anchor_instant`, `effective_wheel`), функции `sudarshana_dasha`,
+  `sudarshana_dasha_with_options`, `sudarshana_dasha_from_signs`.
+  Правила: 12 домов-дат по 1 году (цикл 12 лет), антардаши и
+  пратьянтардаши — 12 равных частей с отсчётом вперёд от знака/дома даши;
+  старт от `chart.moment().utc()`, интервалы `[start, end)`, переменные
+  `YearLength` отклоняются как в остальных дашах. `StrongestOfThree`
+  реализован упрощённо: выбирается опорный знак с максимумом грах
+  (tie-break `Lagna → Moon → Sun`), без полного движка силы; для
+  `from_signs` (занятость неизвестна) вырождается в Лагну. Отсутствие
+  Луны/Солнца в карте — `Error::Input` с полем `moon`/`sun`.
+- **28-накшатровая схема с Абхиджит (`genitura-vedic`, `nakshatra`):**
+  добавлены `Nakshatra::Abhijit` (индекс 27, номер 28; `ALL` остаётся из 27,
+  `ALL_28` — из 28), `NakshatraScheme::WithAbhijit`, константы
+  `ABHIJIT_START_DEGREES = 276°40′`, `ABHIJIT_END_DEGREES = 280°53′20″`,
+  `ABHIJIT_SPAN_DEGREES`, `abhijit_span()`, методы
+  `start/end_degrees_28`, `start/end_degrees_in_scheme`, `lord_opt`,
+  `is_abhijit`. В `WithAbhijit` 28 полуоткрытых интервалов покрывают
+  `0..360°` без разрывов/перекрытий: Уттара-Ашадха укорочена до `276°40′`,
+  Абхиджит — `[276°40′, 280°53′20″)`, Шравана начинается с `280°53′20″`;
+  27-схема по умолчанию не изменилась. У Абхиджит нет управителя
+  Вимшоттари (`lord_opt() == None`; `lord()` для совместимости возвращает
+  управителя 27-схемы в той же долготе); регулярных пад нет — дуга делится
+  на 4 равные части по `1°03′20″`, `pada_sign` — знак D9 фактической
+  долготы. Даши (`dasha.rs`) принудительно берут 27-позицию Луны/Лагны даже
+  для карты с `WithAbhijit`.
+- **Serde:** валидируемые `Serialize`/`Deserialize` для новых типов
+  панчанги (`Paksha`, `Tithi`, `Yoga`, `Karana`, `PanchangaOptions`,
+  `Panchanga`), Сударшана-даши (`SudarshanaAnchor`,
+  `SudarshanaDashaOptions`, `SudarshanaPeriod`, `SudarshanaDashaChecks`,
+  `SudarshanaDasha` со `schema_version: 1`) и обновлённая валидация
+  `NakshatraPosition`/`NakshatraScheme` с Абхиджит (запрет Абхиджит в
+  27-схеме, проверка совместимого управителя и интервала схемы). В
+  `genitura-vedic` добавлена dev-зависимость `serde_json` для тестов.
+- **Фасад и документация:** новые типы/функции реэкспортированы в корень
+  `genitura` и `prelude` (`Panchanga`, `PanchangaOptions`, `Paksha`,
+  `Tithi`, `Yoga`, `Karana`, `panchanga*`, `SudarshanaDasha*`,
+  `SudarshanaPeriod`, `SudarshanaAnchor`, `SudarshanaDashaChecks`,
+  `sudarshana_dasha*`, `ABHIJIT_START_DEGREES`/`ABHIJIT_END_DEGREES`;
+  `NakshatraScheme` уже был в корне/prelude) и доступны через
+  `genitura::vedic::*`. Обновлены док-комментарии модуля `vedic`/корня,
+  `README.md` (возможности, соглашения и ограничения) и этот журнал.
+- **Тесты:** новый синтетический интеграционный набор
+  `crates/genitura/tests/vedic_extras.rs` (не зависит от
+  `GENITURA_TEST_DATA_DIR`): экспорт через корень/prelude/`vedic`,
+  контрольные точки панчанги и карта, Сударшана-даша (периоды/цикл/
+  границы/`active_at`/опоры/ошибки), границы Абхиджит, `lord_opt`,
+  покрытие 28 интервалов `0..360°`, даши на 27-схеме и serde round-trip под
+  `#[cfg(feature = "serde")]`. Дополнительно тесты внутри
+  `genitura-vedic` (`tests/panchanga.rs`, `tests/sudarshana_dasha.rs`,
+  `tests/abhijit_nakshatra.rs`, `tests/serde_extras.rs`).
+
 ### Добавлено — драконический зодиак (этап 2: `0° Овна` = Северный лунный узел)
 
 - **Модель (`genitura-core`):** `DraconicNode::{MeanNorth, TrueNorth}`
