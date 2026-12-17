@@ -6,6 +6,7 @@ use crate::units::Sign;
 /// Классическая планета-управитель декана или термина.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ClassicalPlanet {
     /// Солнце.
     Sun,
@@ -27,6 +28,8 @@ pub enum ClassicalPlanet {
 ///
 /// Инвариант: `index ∈ 1..=3`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "DecanRaw", into = "DecanRaw"))]
 pub struct Decan {
     sign: Sign,
     index: u8,
@@ -63,6 +66,7 @@ impl Decan {
 /// Схема терминов (пределов).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum TermsScheme {
     /// Египетские термины.
     Egyptian,
@@ -75,6 +79,8 @@ pub enum TermsScheme {
 /// Инварианты: `0 <= start_degree < end_degree <= 30`; значения конечны;
 /// на точной границе действует следующая терма.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "TermRaw", into = "TermRaw"))]
 pub struct Term {
     sign: Sign,
     start_degree: f64,
@@ -140,5 +146,65 @@ impl Term {
     /// Управитель термы.
     pub fn ruler(self) -> ClassicalPlanet {
         self.ruler
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecanRaw {
+    sign: Sign,
+    index: u8,
+    ruler: ClassicalPlanet,
+}
+
+#[cfg(feature = "serde")]
+impl From<Decan> for DecanRaw {
+    fn from(decan: Decan) -> Self {
+        Self {
+            sign: decan.sign,
+            index: decan.index,
+            ruler: decan.ruler,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<DecanRaw> for Decan {
+    type Error = Error;
+
+    fn try_from(raw: DecanRaw) -> Result<Self, Self::Error> {
+        Decan::new(raw.sign, raw.index, raw.ruler)
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TermRaw {
+    sign: Sign,
+    start_degree: f64,
+    end_degree: f64,
+    ruler: ClassicalPlanet,
+}
+
+#[cfg(feature = "serde")]
+impl From<Term> for TermRaw {
+    fn from(term: Term) -> Self {
+        Self {
+            sign: term.sign,
+            start_degree: term.start_degree,
+            end_degree: term.end_degree,
+            ruler: term.ruler,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<TermRaw> for Term {
+    type Error = Error;
+
+    fn try_from(raw: TermRaw) -> Result<Self, Self::Error> {
+        Term::new(raw.sign, raw.start_degree, raw.end_degree, raw.ruler)
     }
 }

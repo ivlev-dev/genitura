@@ -1,12 +1,19 @@
 //! Опции расчёта карты.
 
 use crate::aspects::AspectOptions;
+#[cfg(feature = "serde")]
+use crate::error::Error;
 use crate::houses::{HouseFallback, HouseSystem};
 use crate::points::{PointSet, PositionFrame};
 use crate::units::Zodiac;
 
 /// Опции расчёта натальной карты.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "ChartOptionsRaw", into = "ChartOptionsRaw")
+)]
 pub struct ChartOptions {
     zodiac: Zodiac,
     house_system: HouseSystem,
@@ -99,5 +106,46 @@ impl Default for ChartOptions {
             frame: PositionFrame::ApparentGeocentric,
             aspects: AspectOptions::major(),
         }
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChartOptionsRaw {
+    zodiac: Zodiac,
+    house_system: HouseSystem,
+    house_fallback: HouseFallback,
+    points: PointSet,
+    frame: PositionFrame,
+    aspects: AspectOptions,
+}
+
+#[cfg(feature = "serde")]
+impl From<ChartOptions> for ChartOptionsRaw {
+    fn from(options: ChartOptions) -> Self {
+        Self {
+            zodiac: options.zodiac,
+            house_system: options.house_system,
+            house_fallback: options.house_fallback,
+            points: options.points,
+            frame: options.frame,
+            aspects: options.aspects,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<ChartOptionsRaw> for ChartOptions {
+    type Error = Error;
+
+    fn try_from(raw: ChartOptionsRaw) -> Result<Self, Self::Error> {
+        Ok(ChartOptions::new()
+            .zodiac(raw.zodiac)
+            .house_system(raw.house_system)
+            .house_fallback(raw.house_fallback)
+            .points(raw.points)
+            .frame(raw.frame)
+            .aspects(raw.aspects))
     }
 }

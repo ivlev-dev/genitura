@@ -22,6 +22,12 @@ octant = ["dep:genitura-octant", "genitura-octant/std"]
 simd = ["genitura-astro/simd"]
 force-scalar = ["genitura-astro/force-scalar"]
 parallel = ["genitura-chart/parallel"]
+serde = [
+    "genitura-core/serde",
+    "genitura-time/serde",
+    "genitura-chart/serde",
+    "genitura-astro/serde",
+]
 
 [dependencies]
 genitura-core = { workspace = true }
@@ -35,3 +41,7 @@ genitura-octant = { workspace = true, optional = true }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

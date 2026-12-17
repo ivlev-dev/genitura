@@ -37,6 +37,11 @@ use genitura_time::{AmbiguityPolicy, CivilDateTime, Moment, TimeZone};
 /// Создаётся через [`BirthData::builder`]. Содержит персональные данные;
 /// ручной [`Debug`] их редактирует.
 #[derive(Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "BirthDataRaw", into = "BirthDataRaw")
+)]
 pub struct BirthData {
     moment: Moment,
     observer: Observer,
@@ -437,5 +442,46 @@ mod tests {
 
         assert_send_sync::<BirthData>();
         assert_send_sync::<BirthDataBuilder>();
+    }
+}
+
+#[cfg(feature = "serde")]
+const BIRTH_DATA_SCHEMA_VERSION: u32 = 1;
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BirthDataRaw {
+    schema_version: u32,
+    moment: Moment,
+    observer: Observer,
+}
+
+#[cfg(feature = "serde")]
+impl From<BirthData> for BirthDataRaw {
+    fn from(birth: BirthData) -> Self {
+        Self {
+            schema_version: BIRTH_DATA_SCHEMA_VERSION,
+            moment: birth.moment,
+            observer: birth.observer,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<BirthDataRaw> for BirthData {
+    type Error = Error;
+
+    fn try_from(raw: BirthDataRaw) -> Result<Self, Self::Error> {
+        if raw.schema_version != BIRTH_DATA_SCHEMA_VERSION {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "birth_data",
+                message: "unsupported schema_version",
+            }));
+        }
+        Ok(BirthData {
+            moment: raw.moment,
+            observer: raw.observer,
+        })
     }
 }

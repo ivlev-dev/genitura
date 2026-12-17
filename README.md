@@ -56,6 +56,8 @@ v0.2/v0.3 — этапы разработки; API доступен под мо�
   (`Asc`, `MC`, `DSC`, `IC`, `Vertex`, `AntiVertex`), жребии Счастья и Духа,
   пять мажорных аспектов, `NatalChart` builder/compute/batch, происхождение
   и предупреждения. Ручной `Debug` редактирует персональные данные.
+  Опциональная фича `serde` добавляет валидирующую сериализацию/десериализацию
+  основных типов (см. «Cargo-фичи»).
 - **Ядра:** переносимый скалярный эталон и runtime-dispatch SIMD x86_64
   (AVX2+FMA → SSE4.1 → SSE2 → scalar); `unsafe` изолирован в
   `genitura-kernels/src/x86_64.rs`.
@@ -470,17 +472,54 @@ let ephemeris = OctantEphemeris::open_with_config("local-data/octant", &config)?
 | `simd` | да | Компилирует x86_64 SIMD-ядра и runtime-dispatch (AVX2+FMA → SSE4.1 → SSE2 → scalar). |
 | `force-scalar` | нет | Заставляет наши ядра выбирать scalar; SIMD-код остаётся скомпилированным. Внутренний SIMD Octant при этом не отключается. |
 | `parallel` | нет | Опциональный `rayon` для `NatalChart::batch`: батчи из 64 и более рождений считаются параллельно (`par_iter`), с сохранением порядка результатов и детерминизма; ошибка любого элемента возвращает `Err` без частичного результата. Батчи меньшего размера и сборка без фичи — последовательный путь. Глобальный пул `rayon` не настраивается; `parallel` в Octant не включается. |
+| `serde` | нет | Опциональная `serde` (derive) с валидирующей десериализацией для типов `genitura-core`, `genitura-time`, `genitura-chart` и `genitura-astro`; пробрасывается из фасада в эти крейты. Ошибки, `Ephemeris`/`OctantEphemeris` и типы `genitura-vedic`/`genitura-predictive` не сериализуются (см. ниже). |
 
-`serde` (упомянутый в плане ADR) **в текущем состоянии (v0.1–v0.3) не
-реализован**: соответствующих Cargo-фичи и реализаций
-`Serialize`/`Deserialize` нет. `parallel` реализован как опциональная фича,
-**не включённая по умолчанию**; при первой инициализации глобального пула
-`rayon` может читать переменные окружения `RAYON_NUM_THREADS`/
-`RAYON_RS_NUM_CPUS` (см. security S-05 в
+`serde` — опциональная фича, **не включённая по умолчанию**. Она добавляет
+`Serialize`/`Deserialize` для:
+
+- **core:** `Sign`, `Body`, `Node`, `LilithKind`, `ChartAngle`, `LotKind`,
+  `ChartPoint`, `EphemerisPoint`, `Ayanamsha`, `Zodiac`, `PositionFrame`,
+  `Motion`, `HouseSystem`, `HouseFallback`, `HouseOptions`, `HouseNumber`,
+  `AspectKind`, `Aspect`, `AspectOptions`, `ClassicalPlanet`, `TermsScheme`,
+  `Decan`, `Term`, `PointSet` (канонический список точек),
+  `PointPosition`, `Positions` (канонический порядок, без дубликатов),
+  `ChartOptions`, `Observer`, `EclipticLongitude`, `EclipticLatitude`,
+  `GeographicLatitude`, `GeographicLongitude`, `AyanamshaValue`, `Houses`,
+  `Warning`, `HouseUndefinedReason`, `DeltaTSource`, `EphemerisInfo`,
+  `ModelVersions`, `Provenance`, `JulianDate<S>`, `ResolutionKind`;
+- **time:** `CivilDateTime` (компоненты + наносекунды), `TzId`,
+  `FixedOffset`, `TimeZone`, `FoldChoice`, `GapChoice`, `AmbiguityPolicy`,
+  `DeltaT`, `TimeResolution` и `Moment`;
+- **chart:** `Angles`, `BirthData`, `NatalChart`;
+- **astro:** `ApparentPosition`, `DerivedPosition`, `SiderealTime`,
+  `HorizontalPosition`, `HorizonOptions`, `HorizonEvent`,
+  `HorizonEventKind`, `WithWarnings<T>`, `Epoch`.
+
+Десериализация всегда идёт через валидирующие конструкторы/инварианты:
+конечность и диапазоны углов/координат/ΔT, нормализация `-0.0` и долгот,
+`HouseNumber` в `1..=12`, строгие границы/мадхья `Houses`, `orb >= 0` и
+`separation ∈ [0, 180]` у `Aspect`, канонический порядок и отсутствие
+дубликатов в `Positions`/`PointSet`, непустые строки `Provenance`, запрет
+неизвестных вариантов enum, лишних и недостающих полей. Формат помечен
+`schema_version: 1` у `Moment`, `BirthData` и `NatalChart`; `Moment`
+сериализуется как `{schema_version, utc_jd, resolution}` (для LMT
+дополнительно сохраняется `ut1_jd` для точного round-trip), а `NatalChart`
+как `{schema_version, options, birth, ayanamsha, angles, positions, houses,
+aspects, warnings, provenance}`. При десериализации `NatalChart`
+проверяются согласованность зодиака и айанамши (включая пересчёт значения),
+системы домов/fallback и предупреждений, набор и дома позиций, аспекты
+пересчитываются из позиций и опций; подменённый JSON отклоняется.
+`NatalChart`/`BirthData`/`Moment`/`Observer` в JSON — открытые персональные
+данные, не логируйте их; ручной `Debug` по-прежнему редактирует данные.
+
+`parallel` реализован как опциональная фича, **не включённая по умолчанию**;
+при первой инициализации глобального пула `rayon` может читать переменные
+окружения `RAYON_NUM_THREADS`/`RAYON_RS_NUM_CPUS` (см. security S-05 в
 [docs/security/review-0001.md](docs/security/review-0001.md)), но на
 численный результат и порядок слотов это не влияет, а без фичи `parallel`
 эти переменные не читаются. `genitura-vedic` и `genitura-predictive` не
-добавляют новых Cargo-фич и внешних зависимостей (только внутренние крейты
+покрыты `serde` в этой части (их типы не сериализуются) и не добавляют
+новых Cargo-фич и внешних зависимостей (только внутренние крейты
 workspace).
 
 ## Точность, диапазон и ограничения
@@ -602,9 +641,12 @@ workspace).
 - **Данные IMCCE fetch-only:** VSOP2010/VSOP2013/TOP2013 не входят в
   репозиторий/архив; их загрузка и соблюдение условий — ответственность
   пользователя.
-- **`serde`:** не реализован (см. выше); **`parallel`:** опционален и не
-  включён по умолчанию (см. «Cargo-фичи»); крейты не публикуются в
-  crates.io.
+- **`serde`:** опционален и не включён по умолчанию; реализован для
+  `genitura-core`, `genitura-time`, `genitura-chart` и `genitura-astro`
+  (часть A), но не для `genitura-vedic`/`genitura-predictive`, ошибок и
+  `Ephemeris`; JSON может содержать персональные данные (см. «Cargo-фичи»);
+  **`parallel`:** опционален и не включён по умолчанию (см. «Cargo-фичи»);
+  крейты не публикуются в crates.io.
 - **Внешний оракул:** Swiss Ephemeris используется только в тестах как
   внешний численный оракул; код и таблицы Swiss в поставку не входят.
   Юридическая оценка хранения эталонных значений (ADR Q3) остаётся
@@ -612,8 +654,10 @@ workspace).
 
 ## Дорожная карта
 
-- **`serde`:** опциональная фича с валидирующей десериализацией
-  (`schema_version`, проверка инвариантов); сейчас отсутствует.
+- **`serde` (расширение):** покрыть типы `genitura-vedic` и
+  `genitura-predictive` (карты, даши, прогнозные результаты и т. п.)
+  валидирующей десериализацией; базовые типы core/time/chart/astro и
+  `schema_version` уже реализованы.
 - **Fuzz/property-тесты и бенчмарки:** расширить property/fuzz-корпус на
   новые типы-опции и валидаторы (даши, варги, Аштакаварга, возвраты),
   добавить бенчмарки транзитов/прогрессий/возвратов и CI-матрицу фич.
@@ -644,6 +688,9 @@ cargo test --doc -p genitura
 
 # Тесты фасада с опциональной фичей parallel (rayon).
 cargo test -p genitura --features parallel
+
+# Тесты фасада с опциональной фичей serde (JSON round-trip и негативные кейсы).
+cargo test -p genitura --features serde
 
 # Тесты адаптера с планетарными контейнерами (если они есть локально).
 GENITURA_OCTANT_TEST_PLANETARY_DIR="$PWD/local-data/octant" \

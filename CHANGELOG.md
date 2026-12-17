@@ -9,6 +9,57 @@
 Разделы ниже фиксируют этапы v0.2 и v0.3, реализованные и подключённые к
 фасаду; после повышения версии они станут `[0.2.0]` и `[0.3.0]`.
 
+### Добавлено — опциональная фича `serde` (часть A: core/time/chart/astro)
+
+- **Cargo-фичи и зависимости:** `serde = { version = "1", features = ["derive"],
+  optional = true }` в workspace; фича `serde` (с пробросом `dep:serde` и
+  зависимостей) в `genitura-core`, `genitura-time`, `genitura-chart`,
+  `genitura-astro`; в фасаде `genitura` —
+  `serde = ["genitura-core/serde", "genitura-time/serde",
+  "genitura-chart/serde", "genitura-astro/serde"]`, не по умолчанию.
+  `#![forbid(unsafe_code)]` сохранён; `serde_json` подключён только как
+  dev-dependency тестов.
+- **`genitura-core`:** `Serialize`/`Deserialize` для простых перечислений
+  (`Sign`, `Body`, `Node`, `LilithKind`, `ChartAngle`, `LotKind`,
+  `ChartPoint`, `EphemerisPoint`, `Ayanamsha`, `Zodiac`, `PositionFrame`,
+  `Motion`, `HouseSystem`, `HouseFallback`, `AspectKind`, `ClassicalPlanet`,
+  `TermsScheme`, `PositionOrigin`, `DeltaTSource`, `HouseUndefinedReason`) и
+  валидируемая десериализация типов с инвариантами: `EclipticLongitude`,
+  `EclipticLatitude`, `GeographicLatitude`, `GeographicLongitude`,
+  `AyanamshaValue`, `HouseNumber`, `Houses`, `Aspect`, `AspectOptions`,
+  `Decan`, `Term`, `PointSet` (канонический список `EphemerisPoint`),
+  `PointPosition`, `Positions` (канонический порядок без дубликатов, лимит),
+  `ChartOptions`, `Observer`, `EphemerisInfo`, `ModelVersions`, `Provenance`
+  (непустые строки), `Warning` (конечность/неотрицательность ΔT,
+  согласованность fallback), `JulianDate<S>` (без `S: Serialize`, finite JD).
+  Ошибки не сериализуются.
+- **`genitura-time`:** `CivilDateTime` (компоненты + наносекунды, проверка
+  календаря/диапазонов), `TzId` (строка через `TzId::new`), `FixedOffset`,
+  `TimeZone`, `FoldChoice`, `GapChoice`, `AmbiguityPolicy`, `DeltaT`,
+  `ResolutionKind`, `TimeResolution` (проверка kind/zone/offset) и `Moment`
+  в формате `{schema_version: 1, utc_jd, resolution}` (+ `ut1_jd` для LMT
+  для точного round-trip); десериализация проверяет версию, диапазон,
+  согласованность UTC/civil/зоны/смещения и ΔT, заново выводит
+  предупреждения (`EstimatedDeltaT`, `Pre1972CivilTimeApproximation`) и
+  отклоняет подменённые/согласованные неверно поля.
+- **`genitura-chart`:** `Angles` (проверка противоположных пар `+180°`),
+  `BirthData` (`{schema_version: 1, moment, observer}`, ручной `Debug`
+  остаётся редактированным) и `NatalChart`
+  (`{schema_version: 1, options, birth, ayanamsha, angles, positions, houses,
+  aspects, warnings, provenance}`) с проверкой версии, зодиака/айанамши,
+  fallback домов и предупреждений, набора точек/домов/углов/жребиев и
+  пересчётом аспектов при десериализации.
+- **`genitura-astro`:** `ApparentPosition`, `DerivedPosition`,
+  `SiderealTime`, `HorizontalPosition`, `HorizonOptions`, `HorizonEvent`,
+  `HorizonEventKind`, `WithWarnings<T>` (generic bounds), `Epoch` — через
+  конструкторы/валидацию конечности, диапазонов и согласованности motion.
+- **Тесты:** интеграционный набор `crates/genitura/tests/serde.rs` с
+  round-trip основных типов, `NatalChart` на вендорных данных Octant и
+  негативными JSON-кейсами (NaN/Inf/огромные значения, границы, битые
+  enum/строки/версии, дубликаты/порядок, подменённые поля и аспекты).
+  Обновлён `README.md`; `genitura-vedic`/`genitura-predictive` и ошибки в
+  эту часть не входят.
+
 ### Добавлено в v0.2 — статический Джйотиш (`genitura-vedic`)
 
 - **Накшатры и пады:** 27-накшатровая схема (`13°20′`, пада `3°20′`),

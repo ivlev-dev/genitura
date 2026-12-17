@@ -5,6 +5,7 @@ use std::fmt;
 /// Сырое тело, для которого эфемеридный движок даёт состояние.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Body {
     /// Солнце.
     Sun,
@@ -79,6 +80,7 @@ impl fmt::Display for Body {
 /// Лунный узел (средний или истинный, северный или южный).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Node {
     /// Средний северный узел (Раху).
     MeanNorth,
@@ -112,6 +114,7 @@ impl Node {
 /// Вид Лилит.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum LilithKind {
     /// Средняя Лилит (средний апогей лунной орбиты).
     Mean,
@@ -120,6 +123,7 @@ pub enum LilithKind {
 /// Угол карты.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ChartAngle {
     /// Асцендент.
     Ascendant,
@@ -138,6 +142,7 @@ pub enum ChartAngle {
 /// Жребий.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum LotKind {
     /// Жребий Счастья.
     Fortune,
@@ -148,6 +153,7 @@ pub enum LotKind {
 /// Точка карты, доступная в `Positions` и для аспектов.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ChartPoint {
     /// Сырое тело.
     Body(Body),
@@ -164,6 +170,7 @@ pub enum ChartPoint {
 /// Подмножество расчётных точек: только тела, узлы и Лилит.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum EphemerisPoint {
     /// Сырое тело.
     Body(Body),
@@ -256,6 +263,7 @@ impl PointSet {
 /// Система позиций (геоцентрическая или топоцентрическая, видимая).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PositionFrame {
     /// Видимое геоцентрическое положение.
     ApparentGeocentric,
@@ -266,9 +274,85 @@ pub enum PositionFrame {
 /// Направление движения по долготе.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Motion {
     /// Прямое движение.
     Direct,
     /// Ретроградное движение.
     Retrograde,
+}
+
+#[cfg(feature = "serde")]
+const ALL_EPHEMERIS_POINTS: [EphemerisPoint; 15] = [
+    EphemerisPoint::Body(Body::Sun),
+    EphemerisPoint::Body(Body::Moon),
+    EphemerisPoint::Body(Body::Mercury),
+    EphemerisPoint::Body(Body::Venus),
+    EphemerisPoint::Body(Body::Mars),
+    EphemerisPoint::Body(Body::Jupiter),
+    EphemerisPoint::Body(Body::Saturn),
+    EphemerisPoint::Body(Body::Uranus),
+    EphemerisPoint::Body(Body::Neptune),
+    EphemerisPoint::Body(Body::Pluto),
+    EphemerisPoint::Node(Node::MeanNorth),
+    EphemerisPoint::Node(Node::MeanSouth),
+    EphemerisPoint::Node(Node::TrueNorth),
+    EphemerisPoint::Node(Node::TrueSouth),
+    EphemerisPoint::Lilith(LilithKind::Mean),
+];
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for PointSet {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut seq = serializer.serialize_seq(None)?;
+        for point in ALL_EPHEMERIS_POINTS {
+            if self.contains(point) {
+                seq.serialize_element(&point)?;
+            }
+        }
+        seq.end()
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for PointSet {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PointSetVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for PointSetVisitor {
+            type Value = PointSet;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a sequence of ephemeris points")
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut set = PointSet(0);
+                let mut previous: Option<EphemerisPoint> = None;
+                let mut count = 0usize;
+                while let Some(point) = seq.next_element::<EphemerisPoint>()? {
+                    count += 1;
+                    if count > ALL_EPHEMERIS_POINTS.len() {
+                        return Err(serde::de::Error::custom("point set has too many elements"));
+                    }
+                    if let Some(previous) = previous {
+                        if point <= previous {
+                            return Err(serde::de::Error::custom(
+                                "point set must be canonically ordered without duplicates",
+                            ));
+                        }
+                    }
+                    previous = Some(point);
+                    set = set.with(point);
+                }
+                Ok(set)
+            }
+        }
+
+        deserializer.deserialize_seq(PointSetVisitor)
+    }
 }

@@ -18,6 +18,7 @@ std = [
 ]
 simd = ["genitura-kernels/simd"]
 force-scalar = ["genitura-kernels/force-scalar"]
+serde = ["dep:serde", "genitura-core/serde"]
 
 [dependencies]
 genitura-core = { workspace = true }
@@ -25,6 +26,7 @@ genitura-data = { workspace = true }
 genitura-time = { workspace = true }
 genitura-kernels = { workspace = true }
 genitura-ephemeris = { workspace = true }
+serde = { workspace = true, optional = true }
 
 [lints]
 workspace = true

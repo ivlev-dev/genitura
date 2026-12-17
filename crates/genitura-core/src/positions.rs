@@ -1,5 +1,8 @@
 //! Позиции точек карты и их канонически упорядоченный набор.
 
+#[cfg(feature = "serde")]
+use std::fmt;
+
 use crate::error::{Error, InputError};
 use crate::houses::HouseNumber;
 use crate::points::{ChartPoint, Motion};
@@ -8,6 +11,7 @@ use crate::units::{EclipticLatitude, EclipticLongitude};
 /// Происхождение позиции точки.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PositionOrigin {
     /// Видимая геоцентрическая позиция.
     ApparentGeocentric,
@@ -22,6 +26,11 @@ pub enum PositionOrigin {
 /// Содержит результат карты и может рассматриваться как персональные данные
 /// при логировании/сериализации.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "PointPositionRaw", into = "PointPositionRaw")
+)]
 pub struct PointPosition {
     point: ChartPoint,
     longitude: EclipticLongitude,
@@ -141,6 +150,7 @@ impl PointPosition {
 /// Содержит результат карты и может рассматриваться как персональные данные
 /// при логировании/сериализации.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Positions(Vec<PointPosition>);
 
 impl Positions {
@@ -183,5 +193,101 @@ impl Positions {
     /// Пуст ли набор позиций.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointPositionRaw {
+    point: ChartPoint,
+    longitude: EclipticLongitude,
+    latitude: EclipticLatitude,
+    distance_au: crate::serde_helpers::RequiredOption<f64>,
+    longitude_speed_deg_per_day: crate::serde_helpers::RequiredOption<f64>,
+    motion: crate::serde_helpers::RequiredOption<Motion>,
+    house: HouseNumber,
+    origin: PositionOrigin,
+}
+
+#[cfg(feature = "serde")]
+impl From<PointPosition> for PointPositionRaw {
+    fn from(position: PointPosition) -> Self {
+        Self {
+            point: position.point,
+            longitude: position.longitude,
+            latitude: position.latitude,
+            distance_au: crate::serde_helpers::RequiredOption(position.distance_au),
+            longitude_speed_deg_per_day: crate::serde_helpers::RequiredOption(
+                position.longitude_speed_deg_per_day,
+            ),
+            motion: crate::serde_helpers::RequiredOption(position.motion),
+            house: position.house,
+            origin: position.origin,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<PointPositionRaw> for PointPosition {
+    type Error = Error;
+
+    fn try_from(raw: PointPositionRaw) -> Result<Self, Self::Error> {
+        let position = PointPosition::new(
+            raw.point,
+            raw.longitude,
+            raw.latitude,
+            raw.house,
+            raw.origin,
+        )
+        .with_distance_au(raw.distance_au.0)?
+        .with_longitude_speed_deg_per_day(raw.longitude_speed_deg_per_day.0)?
+        .with_motion(raw.motion.0);
+        Ok(position)
+    }
+}
+
+#[cfg(feature = "serde")]
+const MAX_POSITIONS: usize = 23;
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for Positions {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PositionsVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for PositionsVisitor {
+            type Value = Positions;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a canonically ordered sequence of unique point positions")
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let capacity = seq.size_hint().unwrap_or(0).min(MAX_POSITIONS);
+                let mut positions = Vec::with_capacity(capacity);
+                let mut previous: Option<ChartPoint> = None;
+                while let Some(position) = seq.next_element::<PointPosition>()? {
+                    if positions.len() >= MAX_POSITIONS {
+                        return Err(serde::de::Error::custom("too many positions"));
+                    }
+                    let point = position.point();
+                    if let Some(previous) = previous {
+                        if point <= previous {
+                            return Err(serde::de::Error::custom(
+                                "positions must be canonically ordered without duplicates",
+                            ));
+                        }
+                    }
+                    previous = Some(point);
+                    positions.push(position);
+                }
+                Positions::new(positions).map_err(serde::de::Error::custom)
+            }
+        }
+
+        deserializer.deserialize_seq(PositionsVisitor)
     }
 }

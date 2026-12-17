@@ -75,6 +75,11 @@ pub fn gast_iau2006(ut1: JulianDate<Ut1>, tt: JulianDate<Tt>) -> Result<f64, Err
 
 /// Звёздное время Гринвича (GAST) в градусах, `[0, 360)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "SiderealTimeRaw", into = "SiderealTimeRaw")
+)]
 pub struct SiderealTime {
     gast_deg: f64,
 }
@@ -212,5 +217,42 @@ mod tests {
         let sid = sidereal_time_at(ut1(JD_J2000), tt(JD_J2000)).unwrap();
         assert!(sid.local_sidereal_degrees(f64::NAN).is_err());
         assert!((sid.gast_radians() / ARCSEC_TO_RAD - sid.gast_degrees() * 3600.0).abs() < 1e-6);
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SiderealTimeRaw {
+    gast_degrees: f64,
+}
+
+#[cfg(feature = "serde")]
+impl From<SiderealTime> for SiderealTimeRaw {
+    fn from(value: SiderealTime) -> Self {
+        Self {
+            gast_degrees: value.gast_deg,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<SiderealTimeRaw> for SiderealTime {
+    type Error = Error;
+
+    fn try_from(raw: SiderealTimeRaw) -> Result<Self, Self::Error> {
+        let value = raw.gast_degrees;
+        require_finite_value(value, "sidereal_time.gast_degrees")?;
+        let gast_deg = if (0.0..360.0).contains(&value) {
+            if value == 0.0 { 0.0 } else { value }
+        } else {
+            let normalized = value.rem_euclid(360.0);
+            if normalized.is_finite() && normalized > 0.0 && normalized < 360.0 {
+                normalized
+            } else {
+                0.0
+            }
+        };
+        Ok(SiderealTime { gast_deg })
     }
 }

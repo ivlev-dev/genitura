@@ -115,6 +115,11 @@ const ASPECT_KINDS_IN_ORDER: [AspectKind; 5] = [
 /// реализует `Clone`, `Send + Sync` и `PartialEq`. Ручной [`Debug`] не
 /// печатает данные рождения и численные результаты карты.
 #[derive(Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "NatalChartRaw", into = "NatalChartRaw")
+)]
 pub struct NatalChart {
     options: ChartOptions,
     birth: BirthData,
@@ -742,5 +747,340 @@ mod tests {
         assert!(aspect_kind_order(AspectKind::Sextile) < aspect_kind_order(AspectKind::Square));
         assert!(aspect_kind_order(AspectKind::Square) < aspect_kind_order(AspectKind::Trine));
         assert!(aspect_kind_order(AspectKind::Trine) < aspect_kind_order(AspectKind::Opposition));
+    }
+}
+
+#[cfg(feature = "serde")]
+const CHART_SCHEMA_VERSION: u32 = 1;
+#[cfg(feature = "serde")]
+const MAX_CHART_ASPECTS: usize = 23 * 22 / 2 * 5;
+#[cfg(feature = "serde")]
+const MAX_CHART_WARNINGS: usize = 16;
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NatalChartRaw {
+    schema_version: u32,
+    options: ChartOptions,
+    birth: BirthData,
+    ayanamsha: genitura_core::serde_helpers::RequiredOption<AyanamshaValue>,
+    angles: Angles,
+    positions: Positions,
+    houses: Houses,
+    aspects: Vec<Aspect>,
+    warnings: Vec<Warning>,
+    provenance: Provenance,
+}
+
+#[cfg(feature = "serde")]
+fn invalid_chart(field: &'static str, message: &'static str) -> Error {
+    Error::Input(InputError::InvalidValue { field, message })
+}
+
+#[cfg(feature = "serde")]
+impl From<NatalChart> for NatalChartRaw {
+    fn from(chart: NatalChart) -> Self {
+        Self {
+            schema_version: CHART_SCHEMA_VERSION,
+            options: chart.options,
+            birth: chart.birth,
+            ayanamsha: genitura_core::serde_helpers::RequiredOption(chart.ayanamsha),
+            angles: chart.angles,
+            positions: chart.positions,
+            houses: chart.houses,
+            aspects: chart.aspects,
+            warnings: chart.warnings,
+            provenance: chart.provenance,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+fn validate_chart_positions(
+    positions: &Positions,
+    options: &ChartOptions,
+    angles: &Angles,
+    houses: &Houses,
+) -> Result<(), Error> {
+    if positions.len() > 23 {
+        return Err(invalid_chart("positions", "too many positions"));
+    }
+    for position in positions.iter() {
+        if position.house() != houses.house_of(position.longitude()) {
+            return Err(invalid_chart(
+                "positions",
+                "position house does not match houses",
+            ));
+        }
+    }
+    let expected_origin = match options.get_frame() {
+        PositionFrame::ApparentGeocentric => PositionOrigin::ApparentGeocentric,
+        PositionFrame::ApparentTopocentric => PositionOrigin::ApparentTopocentric,
+        _ => {
+            return Err(invalid_chart(
+                "position_frame",
+                "unsupported position frame",
+            ));
+        }
+    };
+    for body in BODIES_IN_ORDER {
+        let point = ChartPoint::Body(body);
+        let expected = options.get_points().contains(EphemerisPoint::Body(body));
+        let Some(position) = positions.get(point) else {
+            if expected {
+                return Err(invalid_chart(
+                    "positions",
+                    "requested body is missing from positions",
+                ));
+            }
+            continue;
+        };
+        if !expected {
+            return Err(invalid_chart(
+                "positions",
+                "body not requested in point set",
+            ));
+        }
+        if position.origin() != expected_origin
+            || position.distance_au().is_none()
+            || position.longitude_speed_deg_per_day().is_none()
+            || position.motion().is_none()
+        {
+            return Err(invalid_chart(
+                "positions",
+                "body position does not match frame or is incomplete",
+            ));
+        }
+    }
+    for node in NODES_IN_ORDER {
+        let point = ChartPoint::Node(node);
+        let expected = options.get_points().contains(EphemerisPoint::Node(node));
+        match (positions.get(point), expected) {
+            (None, false) => {}
+            (Some(position), true) => {
+                if position.origin() != PositionOrigin::Derived || position.distance_au().is_some()
+                {
+                    return Err(invalid_chart(
+                        "positions",
+                        "node position has invalid origin or distance",
+                    ));
+                }
+            }
+            _ => {
+                return Err(invalid_chart(
+                    "positions",
+                    "node positions do not match point set",
+                ));
+            }
+        }
+    }
+    let lilith_point = ChartPoint::Lilith(LilithKind::Mean);
+    let lilith_expected = options
+        .get_points()
+        .contains(EphemerisPoint::Lilith(LilithKind::Mean));
+    match (positions.get(lilith_point), lilith_expected) {
+        (None, false) => {}
+        (Some(position), true) => {
+            if position.origin() != PositionOrigin::Derived || position.distance_au().is_some() {
+                return Err(invalid_chart(
+                    "positions",
+                    "Lilith position has invalid origin or distance",
+                ));
+            }
+        }
+        _ => {
+            return Err(invalid_chart(
+                "positions",
+                "Lilith position does not match point set",
+            ));
+        }
+    }
+    let angle_points = [
+        (ChartAngle::Ascendant, angles.ascendant()),
+        (ChartAngle::Midheaven, angles.midheaven()),
+        (ChartAngle::Descendant, angles.descendant()),
+        (ChartAngle::ImumCoeli, angles.imum_coeli()),
+        (ChartAngle::Vertex, angles.vertex()),
+        (ChartAngle::AntiVertex, angles.anti_vertex()),
+    ];
+    for (angle, longitude) in angle_points {
+        let point = ChartPoint::Angle(angle);
+        let position = positions
+            .get(point)
+            .ok_or_else(|| invalid_chart("positions", "angle position is missing"))?;
+        if position.longitude() != longitude
+            || position.latitude().degrees() != 0.0
+            || position.origin() != PositionOrigin::Derived
+            || position.distance_au().is_some()
+            || position.longitude_speed_deg_per_day().is_some()
+            || position.motion().is_some()
+        {
+            return Err(invalid_chart(
+                "positions",
+                "angle position does not match angles or invariants",
+            ));
+        }
+    }
+    for lot in [LotKind::Fortune, LotKind::Spirit] {
+        let point = ChartPoint::Lot(lot);
+        let position = positions
+            .get(point)
+            .ok_or_else(|| invalid_chart("positions", "lot position is missing"))?;
+        if position.latitude().degrees() != 0.0
+            || position.origin() != PositionOrigin::Derived
+            || position.distance_au().is_some()
+            || position.longitude_speed_deg_per_day().is_some()
+            || position.motion().is_some()
+        {
+            return Err(invalid_chart(
+                "positions",
+                "lot position violates invariants",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<NatalChartRaw> for NatalChart {
+    type Error = Error;
+
+    fn try_from(raw: NatalChartRaw) -> Result<Self, Self::Error> {
+        if raw.schema_version != CHART_SCHEMA_VERSION {
+            return Err(invalid_chart("natal_chart", "unsupported schema_version"));
+        }
+        if raw.aspects.len() > MAX_CHART_ASPECTS {
+            return Err(invalid_chart("aspects", "too many aspects"));
+        }
+        if raw.warnings.len() > MAX_CHART_WARNINGS {
+            return Err(invalid_chart("warnings", "too many warnings"));
+        }
+        let NatalChartRaw {
+            schema_version: _,
+            options,
+            birth,
+            ayanamsha,
+            angles,
+            positions,
+            houses,
+            aspects,
+            warnings,
+            provenance,
+        } = raw;
+        let ayanamsha = ayanamsha.0;
+        match options.get_zodiac() {
+            Zodiac::Tropical => {
+                if ayanamsha.is_some() {
+                    return Err(invalid_chart(
+                        "ayanamsha",
+                        "tropical chart must not have ayanamsha",
+                    ));
+                }
+            }
+            Zodiac::Sidereal(model) => {
+                let Some(value) = ayanamsha else {
+                    return Err(invalid_chart(
+                        "ayanamsha",
+                        "sidereal chart requires ayanamsha",
+                    ));
+                };
+                if value.model() != model {
+                    return Err(invalid_chart(
+                        "ayanamsha",
+                        "ayanamsha model does not match zodiac",
+                    ));
+                }
+                let expected = ayanamsha_value(model, birth.moment().tt())?;
+                if value.model() != expected.model()
+                    || (value.degrees() - expected.degrees()).abs() > 1e-9
+                {
+                    return Err(invalid_chart(
+                        "ayanamsha",
+                        "ayanamsha value does not match model and moment",
+                    ));
+                }
+            }
+            _ => return Err(invalid_chart("zodiac", "unsupported zodiac")),
+        }
+        let requested = options.get_house_system();
+        let actual = houses.system();
+        let fallback_used = actual != requested;
+        if fallback_used {
+            let allowed = matches!(
+                (options.get_house_fallback(), actual),
+                (HouseFallback::Porphyry, HouseSystem::Porphyry)
+                    | (HouseFallback::WholeSign, HouseSystem::WholeSign)
+            );
+            if !allowed {
+                return Err(invalid_chart(
+                    "houses",
+                    "house system does not match options or allowed fallback",
+                ));
+            }
+        }
+        validate_chart_positions(&positions, &options, &angles, &houses)?;
+        let expected_aspects = compute_aspects(&positions, options.aspects_options())?;
+        let aspects_match = expected_aspects.len() == aspects.len()
+            && expected_aspects
+                .iter()
+                .zip(aspects.iter())
+                .all(|(expected, actual)| {
+                    expected.first() == actual.first()
+                        && expected.second() == actual.second()
+                        && expected.kind() == actual.kind()
+                        && (expected.exact_degrees() - actual.exact_degrees()).abs() <= 1e-9
+                        && (expected.separation_degrees() - actual.separation_degrees()).abs()
+                            <= 1e-9
+                        && (expected.orb_degrees() - actual.orb_degrees()).abs() <= 1e-9
+                });
+        if !aspects_match {
+            return Err(invalid_chart(
+                "aspects",
+                "aspects do not match positions and options",
+            ));
+        }
+        let moment_warnings = birth.moment().warnings();
+        if !warnings.starts_with(moment_warnings) {
+            return Err(invalid_chart(
+                "warnings",
+                "chart warnings must start with moment warnings",
+            ));
+        }
+        let remaining = &warnings[moment_warnings.len()..];
+        if fallback_used {
+            if remaining.len() != 1 {
+                return Err(invalid_chart(
+                    "warnings",
+                    "house fallback warning is required",
+                ));
+            }
+            match &remaining[0] {
+                Warning::HouseFallback {
+                    requested: warning_requested,
+                    used: warning_used,
+                    ..
+                } if *warning_requested == requested && *warning_used == actual => {}
+                _ => {
+                    return Err(invalid_chart(
+                        "warnings",
+                        "house fallback warning does not match houses",
+                    ));
+                }
+            }
+        } else if !remaining.is_empty() {
+            return Err(invalid_chart("warnings", "unexpected warnings in chart"));
+        }
+        Ok(NatalChart {
+            options,
+            birth,
+            ayanamsha,
+            angles,
+            positions,
+            houses,
+            aspects,
+            warnings,
+            provenance,
+        })
     }
 }

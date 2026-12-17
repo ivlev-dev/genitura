@@ -19,6 +19,11 @@ use crate::topocentric::validate_observer;
 /// Горизонтальные координаты: азимут от севера по часовой стрелке и
 /// геометрическая (без рефракции) высота.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "HorizontalPositionRaw", into = "HorizontalPositionRaw")
+)]
 pub struct HorizontalPosition {
     azimuth_deg: f64,
     altitude_deg: f64,
@@ -148,5 +153,32 @@ mod tests {
         assert!(HorizontalPosition::new(0.0, -91.0).is_err());
         assert!(HorizontalPosition::new(f64::NAN, 0.0).is_err());
         assert!(HorizontalPosition::new(0.0, f64::INFINITY).is_err());
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HorizontalPositionRaw {
+    azimuth_deg: f64,
+    altitude_deg: f64,
+}
+
+#[cfg(feature = "serde")]
+impl From<HorizontalPosition> for HorizontalPositionRaw {
+    fn from(position: HorizontalPosition) -> Self {
+        Self {
+            azimuth_deg: position.azimuth_deg,
+            altitude_deg: position.altitude_deg,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<HorizontalPositionRaw> for HorizontalPosition {
+    type Error = Error;
+
+    fn try_from(raw: HorizontalPositionRaw) -> Result<Self, Self::Error> {
+        HorizontalPosition::new(raw.azimuth_deg, raw.altitude_deg)
     }
 }

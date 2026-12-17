@@ -94,3 +94,18 @@ impl<S: TimeScale> PartialOrd for JulianDate<S> {
         self.jd.partial_cmp(&other.jd)
     }
 }
+
+#[cfg(feature = "serde")]
+impl<S: TimeScale> serde::Serialize for JulianDate<S> {
+    fn serialize<Ser: serde::Serializer>(&self, serializer: Ser) -> Result<Ser::Ok, Ser::Error> {
+        serializer.serialize_f64(self.jd)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, S: TimeScale> serde::Deserialize<'de> for JulianDate<S> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let jd = f64::deserialize(deserializer)?;
+        JulianDate::from_jd(jd).map_err(serde::de::Error::custom)
+    }
+}

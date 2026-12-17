@@ -29,6 +29,8 @@ pub(crate) fn normalize_degrees_180(degrees: f64) -> f64 {
 
 /// Эклиптическая долгота в градусах, нормализованная в `[0, 360)`.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
 pub struct EclipticLongitude(f64);
 
 impl EclipticLongitude {
@@ -65,6 +67,7 @@ impl EclipticLongitude {
 /// Знак зодиака.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Sign {
     /// Овен.
     Aries,
@@ -132,6 +135,8 @@ impl From<Sign> for u8 {
 
 /// Эклиптическая широта в градусах в `[-90, 90]`.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
 pub struct EclipticLatitude(f64);
 
 impl EclipticLatitude {
@@ -158,6 +163,8 @@ impl EclipticLatitude {
 
 /// Геодезическая широта WGS84 в градусах, строго в `(-90, 90)`.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
 pub struct GeographicLatitude(f64);
 
 impl GeographicLatitude {
@@ -177,6 +184,8 @@ impl GeographicLatitude {
 
 /// Географическая долгота в градусах, восток положительный, в `[-180, 180)`.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
 pub struct GeographicLongitude(f64);
 
 impl GeographicLongitude {
@@ -199,6 +208,7 @@ impl GeographicLongitude {
 /// Модель айанамши.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Ayanamsha {
     /// Лахири.
     Lahiri,
@@ -216,6 +226,11 @@ pub enum Ayanamsha {
 ///
 /// Инвариант: `degrees` конечно и лежит в `[0, 360)`; `-0.0` устранён.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "AyanamshaValueRaw", into = "AyanamshaValueRaw")
+)]
 pub struct AyanamshaValue {
     model: Ayanamsha,
     degrees: f64,
@@ -249,9 +264,101 @@ impl AyanamshaValue {
 /// Зодиак расчёта.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Zodiac {
     /// Тропический зодиак.
     Tropical,
     /// Сидерический зодиак с выбранной айанамшой.
     Sidereal(Ayanamsha),
+}
+
+#[cfg(feature = "serde")]
+impl From<EclipticLongitude> for f64 {
+    fn from(value: EclipticLongitude) -> Self {
+        value.0
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<f64> for EclipticLongitude {
+    type Error = Error;
+
+    fn try_from(value: f64) -> Result<Self, Self::Error> {
+        Self::from_degrees(value)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<EclipticLatitude> for f64 {
+    fn from(value: EclipticLatitude) -> Self {
+        value.0
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<f64> for EclipticLatitude {
+    type Error = Error;
+
+    fn try_from(value: f64) -> Result<Self, Self::Error> {
+        Self::from_degrees(value)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<GeographicLatitude> for f64 {
+    fn from(value: GeographicLatitude) -> Self {
+        value.0
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<f64> for GeographicLatitude {
+    type Error = Error;
+
+    fn try_from(value: f64) -> Result<Self, Self::Error> {
+        Self::from_degrees(value)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<GeographicLongitude> for f64 {
+    fn from(value: GeographicLongitude) -> Self {
+        value.0
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<f64> for GeographicLongitude {
+    type Error = Error;
+
+    fn try_from(value: f64) -> Result<Self, Self::Error> {
+        Self::from_degrees(value)
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AyanamshaValueRaw {
+    model: Ayanamsha,
+    degrees: f64,
+}
+
+#[cfg(feature = "serde")]
+impl From<AyanamshaValue> for AyanamshaValueRaw {
+    fn from(value: AyanamshaValue) -> Self {
+        Self {
+            model: value.model,
+            degrees: value.degrees,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<AyanamshaValueRaw> for AyanamshaValue {
+    type Error = Error;
+
+    fn try_from(raw: AyanamshaValueRaw) -> Result<Self, Self::Error> {
+        AyanamshaValue::new(raw.model, raw.degrees)
+    }
 }

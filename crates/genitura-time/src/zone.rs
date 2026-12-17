@@ -79,6 +79,8 @@ fn is_syntactically_valid(name: &str) -> bool {
 ///
 /// Инвариант: смещение строго в `(-86400, 86400)` секунд.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "i32", into = "i32"))]
 pub struct FixedOffset(i32);
 
 impl FixedOffset {
@@ -115,6 +117,7 @@ impl fmt::Display for FixedOffset {
 /// Часовой пояс для разрешения локального гражданского времени.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum TimeZone {
     /// UTC (после 1972-01-01; до — UT1 с предупреждением).
     Utc,
@@ -148,5 +151,49 @@ impl fmt::Display for TimeZone {
             Self::Iana(id) => id.fmt(f),
             Self::Lmt => f.write_str("LMT"),
         }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<FixedOffset> for i32 {
+    fn from(offset: FixedOffset) -> Self {
+        offset.0
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<i32> for FixedOffset {
+    type Error = Error;
+
+    fn try_from(seconds: i32) -> Result<Self, Self::Error> {
+        FixedOffset::from_seconds(seconds)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for TzId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for TzId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TzIdVisitor;
+
+        impl serde::de::Visitor<'_> for TzIdVisitor {
+            type Value = TzId;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("an IANA time zone identifier")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                TzId::new(value).map_err(serde::de::Error::custom)
+            }
+        }
+
+        deserializer.deserialize_str(TzIdVisitor)
     }
 }

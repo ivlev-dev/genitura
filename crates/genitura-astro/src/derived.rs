@@ -46,6 +46,11 @@ const MEAN_LUNAR_INCLINATION_DEG: f64 = 5.145_396;
 /// отсутствие `-0.0`. `motion` согласован со знаком скорости, если обе
 /// величины заданы.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "DerivedPositionRaw", into = "DerivedPositionRaw")
+)]
 pub struct DerivedPosition {
     longitude: EclipticLongitude,
     latitude: EclipticLatitude,
@@ -399,5 +404,43 @@ mod tests {
     #[test]
     fn run_constructor_test() {
         derived_position_constructor_validates();
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DerivedPositionRaw {
+    longitude: EclipticLongitude,
+    latitude: EclipticLatitude,
+    longitude_speed_deg_per_day: genitura_core::serde_helpers::RequiredOption<f64>,
+    motion: genitura_core::serde_helpers::RequiredOption<Motion>,
+}
+
+#[cfg(feature = "serde")]
+impl From<DerivedPosition> for DerivedPositionRaw {
+    fn from(position: DerivedPosition) -> Self {
+        Self {
+            longitude: position.longitude,
+            latitude: position.latitude,
+            longitude_speed_deg_per_day: genitura_core::serde_helpers::RequiredOption(
+                position.longitude_speed_deg_per_day,
+            ),
+            motion: genitura_core::serde_helpers::RequiredOption(position.motion),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<DerivedPositionRaw> for DerivedPosition {
+    type Error = Error;
+
+    fn try_from(raw: DerivedPositionRaw) -> Result<Self, Self::Error> {
+        DerivedPosition::new(
+            raw.longitude,
+            raw.latitude,
+            raw.longitude_speed_deg_per_day.0,
+            raw.motion.0,
+        )
     }
 }

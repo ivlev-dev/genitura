@@ -7,6 +7,8 @@ use genitura_core::Warning;
 /// Порядок предупреждений детерминирован; библиотека не логирует их
 /// самостоятельно.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct WithWarnings<T> {
     /// Основной результат расчёта.
     pub value: T,

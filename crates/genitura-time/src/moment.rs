@@ -17,6 +17,7 @@ use crate::zone::{TimeZone, TzId};
 /// Как локальное гражданское время было разрешено в момент.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ResolutionKind {
     /// IANA-зона, однозначное локальное время.
     Unambiguous,
@@ -39,6 +40,11 @@ pub enum ResolutionKind {
 /// Поля приватны; доступны геттеры. `Debug` редактирует гражданское время и
 /// зону (потенциально персональные данные).
 #[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "TimeResolutionRaw", into = "TimeResolutionRaw")
+)]
 pub struct TimeResolution {
     civil: CivilDateTime,
     zone: TimeZone,
@@ -110,6 +116,8 @@ impl TimeResolution {
 /// `Debug` намеренно редактирует численные моменты времени и локальные
 /// данные, чтобы случайное логирование не раскрывало данные рождения.
 #[derive(Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "MomentRaw", into = "MomentRaw"))]
 pub struct Moment {
     utc: JulianDate<Utc>,
     tt: JulianDate<Tt>,
@@ -525,4 +533,309 @@ fn assemble(
         resolution,
         warnings,
     })
+}
+
+#[cfg(feature = "serde")]
+const MOMENT_SCHEMA_VERSION: u32 = 1;
+#[cfg(feature = "serde")]
+const RESOLUTION_JD_TOLERANCE_DAYS: f64 = 1e-8;
+
+#[cfg(feature = "serde")]
+type CanonicalScales = (
+    JulianDate<Utc>,
+    JulianDate<Tt>,
+    JulianDate<Tdb>,
+    JulianDate<Ut1>,
+    DeltaT,
+);
+
+#[cfg(feature = "serde")]
+fn invalid_resolution(message: &'static str) -> Error {
+    Error::Input(genitura_core::InputError::InvalidValue {
+        field: "time_resolution",
+        message,
+    })
+}
+
+#[cfg(feature = "serde")]
+fn validate_resolution_parts(
+    zone: &TimeZone,
+    kind: ResolutionKind,
+    offset: Option<i32>,
+) -> Result<(), Error> {
+    match kind {
+        ResolutionKind::Utc => {
+            if !matches!(zone, TimeZone::Utc) || offset != Some(0) {
+                return Err(invalid_resolution(
+                    "Utc resolution requires UTC zone and zero offset",
+                ));
+            }
+        }
+        ResolutionKind::FixedOffset => match zone {
+            TimeZone::FixedOffset(fixed) if offset == Some(fixed.seconds()) => {}
+            _ => {
+                return Err(invalid_resolution(
+                    "FixedOffset resolution requires matching fixed offset",
+                ));
+            }
+        },
+        ResolutionKind::Lmt => {
+            if !matches!(zone, TimeZone::Lmt) || offset.is_some() {
+                return Err(invalid_resolution(
+                    "Lmt resolution requires LMT zone and no offset",
+                ));
+            }
+        }
+        ResolutionKind::Unambiguous
+        | ResolutionKind::FoldEarlier
+        | ResolutionKind::FoldLater
+        | ResolutionKind::GapShiftedForward => match (zone, offset) {
+            (TimeZone::Iana(_), Some(offset)) if (-86_399..=86_399).contains(&offset) => {}
+            _ => {
+                return Err(invalid_resolution(
+                    "IANA resolution requires IANA zone and a valid offset",
+                ));
+            }
+        },
+    }
+    Ok(())
+}
+
+#[cfg(feature = "serde")]
+fn close_jd(left: f64, right: f64) -> bool {
+    (left - right).abs() <= RESOLUTION_JD_TOLERANCE_DAYS
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimeResolutionRaw {
+    civil: CivilDateTime,
+    zone: TimeZone,
+    kind: ResolutionKind,
+    utc_offset_seconds: genitura_core::serde_helpers::RequiredOption<i32>,
+}
+
+#[cfg(feature = "serde")]
+impl From<TimeResolution> for TimeResolutionRaw {
+    fn from(resolution: TimeResolution) -> Self {
+        Self {
+            civil: resolution.civil,
+            zone: resolution.zone,
+            kind: resolution.kind,
+            utc_offset_seconds: genitura_core::serde_helpers::RequiredOption(
+                resolution.utc_offset_seconds,
+            ),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<TimeResolutionRaw> for TimeResolution {
+    type Error = Error;
+
+    fn try_from(raw: TimeResolutionRaw) -> Result<Self, Self::Error> {
+        validate_resolution_parts(&raw.zone, raw.kind, raw.utc_offset_seconds.0)?;
+        let resolution =
+            TimeResolution::new(raw.civil, raw.zone, raw.kind, raw.utc_offset_seconds.0);
+        match resolution.kind {
+            ResolutionKind::Unambiguous
+            | ResolutionKind::FoldEarlier
+            | ResolutionKind::FoldLater
+            | ResolutionKind::GapShiftedForward => {
+                let policy = match resolution.kind {
+                    ResolutionKind::FoldEarlier => {
+                        AmbiguityPolicy::default().on_fold(crate::policy::FoldChoice::Earlier)
+                    }
+                    ResolutionKind::FoldLater => {
+                        AmbiguityPolicy::default().on_fold(crate::policy::FoldChoice::Later)
+                    }
+                    ResolutionKind::GapShiftedForward => {
+                        AmbiguityPolicy::default().on_gap(crate::policy::GapChoice::ShiftForward)
+                    }
+                    _ => AmbiguityPolicy::default(),
+                };
+                let expected =
+                    Moment::from_local(resolution.civil, resolution.zone.clone(), None, policy)?;
+                if expected.resolution.kind != resolution.kind
+                    || expected.resolution.zone != resolution.zone
+                    || expected.resolution.utc_offset_seconds != resolution.utc_offset_seconds
+                    || expected.resolution.civil != resolution.civil
+                {
+                    return Err(invalid_resolution(
+                        "IANA resolution does not match resolved local time",
+                    ));
+                }
+            }
+            _ => {}
+        }
+        Ok(resolution)
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MomentRaw {
+    schema_version: u32,
+    utc_jd: f64,
+    resolution: TimeResolution,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ut1_jd: Option<f64>,
+}
+
+#[cfg(feature = "serde")]
+impl From<Moment> for MomentRaw {
+    fn from(moment: Moment) -> Self {
+        let ut1_jd = if moment.resolution.kind == ResolutionKind::Lmt {
+            Some(moment.ut1.to_jd())
+        } else {
+            None
+        };
+        Self {
+            schema_version: MOMENT_SCHEMA_VERSION,
+            utc_jd: moment.utc.to_jd(),
+            resolution: moment.resolution,
+            ut1_jd,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<MomentRaw> for Moment {
+    type Error = Error;
+
+    fn try_from(raw: MomentRaw) -> Result<Self, Self::Error> {
+        if raw.schema_version != MOMENT_SCHEMA_VERSION {
+            return Err(Error::Input(genitura_core::InputError::InvalidValue {
+                field: "moment",
+                message: "unsupported schema_version",
+            }));
+        }
+        let raw_utc_jd = raw.utc_jd;
+        let utc_jd = raw_utc_jd;
+        let utc = JulianDate::<Utc>::from_jd(utc_jd)?;
+        let base = Moment::from_utc(utc)?;
+        let resolution = raw.resolution;
+        let kind = resolution.kind;
+        let civil = resolution.civil;
+        let zone = resolution.zone.clone();
+        let offset = resolution.utc_offset_seconds;
+        validate_resolution_parts(&zone, kind, offset)?;
+        if kind != ResolutionKind::Lmt && raw.ut1_jd.is_some() {
+            return Err(invalid_resolution("ut1_jd is only allowed for LMT"));
+        }
+
+        let mut final_scales: Option<CanonicalScales> = None;
+        match kind {
+            ResolutionKind::Utc => {
+                let local_jd = julian_date_from_civil(&civil);
+                if !close_jd(local_jd, utc_jd) {
+                    return Err(invalid_resolution("UTC civil time does not match utc_jd"));
+                }
+            }
+            ResolutionKind::FixedOffset => {
+                let fixed_seconds = match zone {
+                    TimeZone::FixedOffset(fixed) => fixed.seconds(),
+                    _ => return Err(invalid_resolution("fixed offset zone is required")),
+                };
+                let base_jd =
+                    julian_date_from_civil(&civil) - f64::from(fixed_seconds) / SECONDS_PER_DAY;
+                if !close_jd(base_jd, utc_jd) {
+                    return Err(invalid_resolution(
+                        "fixed-offset civil time does not match utc_jd",
+                    ));
+                }
+            }
+            ResolutionKind::Lmt => {
+                let lmt_ut1_jd = match raw.ut1_jd {
+                    Some(value) => {
+                        let stored_ut1 = JulianDate::<Ut1>::from_jd(value)?;
+                        if !close_jd(stored_ut1.to_jd(), base.ut1.to_jd()) {
+                            return Err(invalid_resolution(
+                                "stored LMT UT1 does not match utc_jd model",
+                            ));
+                        }
+                        stored_ut1.to_jd()
+                    }
+                    None => base.ut1.to_jd(),
+                };
+                let (utc_jd, tt_jd, ut1_jd, delta_t) = if lmt_ut1_jd < JD_1972_01_01_UTC {
+                    let delta_t = delta_t_for_utc_like(lmt_ut1_jd)?;
+                    let tt_jd = lmt_ut1_jd + delta_t.seconds() / SECONDS_PER_DAY;
+                    (lmt_ut1_jd, tt_jd, lmt_ut1_jd, delta_t)
+                } else {
+                    let scales = resolve_lmt_after_1972(lmt_ut1_jd)?;
+                    (scales.utc_jd, scales.tt_jd, scales.ut1_jd, scales.delta_t)
+                };
+                if !close_jd(utc_jd, raw_utc_jd) {
+                    return Err(invalid_resolution("LMT UTC does not match stored utc_jd"));
+                }
+                check_tt_range(tt_jd)?;
+                let utc = JulianDate::<Utc>::from_jd(utc_jd)?;
+                let tt = JulianDate::<Tt>::from_jd(tt_jd)?;
+                let tdb = crate::scales::jd_tdb(tt_jd_to_tdb_jd(tt_jd))?;
+                let ut1 = JulianDate::<Ut1>::from_jd(ut1_jd)?;
+                let local_jd = julian_date_from_civil(&civil);
+                let longitude_deg = (local_jd - ut1.to_jd()) * 360.0;
+                if !longitude_deg.is_finite()
+                    || longitude_deg < -180.0 - 1e-6
+                    || longitude_deg >= 180.0 + 1e-6
+                {
+                    return Err(invalid_resolution(
+                        "LMT civil time does not correspond to a valid longitude",
+                    ));
+                }
+                final_scales = Some((utc, tt, tdb, ut1, delta_t));
+            }
+            ResolutionKind::Unambiguous
+            | ResolutionKind::FoldEarlier
+            | ResolutionKind::FoldLater
+            | ResolutionKind::GapShiftedForward => {
+                let policy = match kind {
+                    ResolutionKind::FoldEarlier => {
+                        AmbiguityPolicy::default().on_fold(crate::policy::FoldChoice::Earlier)
+                    }
+                    ResolutionKind::FoldLater => {
+                        AmbiguityPolicy::default().on_fold(crate::policy::FoldChoice::Later)
+                    }
+                    ResolutionKind::GapShiftedForward => {
+                        AmbiguityPolicy::default().on_gap(crate::policy::GapChoice::ShiftForward)
+                    }
+                    _ => AmbiguityPolicy::default(),
+                };
+                let expected = Moment::from_local(civil, zone.clone(), None, policy)?;
+                if !close_jd(expected.utc.to_jd(), utc_jd) {
+                    return Err(invalid_resolution("IANA civil time does not match utc_jd"));
+                }
+                let expected_resolution = &expected.resolution;
+                if expected_resolution.kind != kind
+                    || expected_resolution.zone != zone
+                    || expected_resolution.utc_offset_seconds != offset
+                    || expected_resolution.civil != civil
+                {
+                    return Err(invalid_resolution(
+                        "IANA resolution does not match resolved local time",
+                    ));
+                }
+            }
+        }
+
+        let (utc, tt, tdb, ut1, delta_t) =
+            final_scales.unwrap_or((base.utc, base.tt, base.tdb, base.ut1, base.delta_t));
+        let mut warnings = delta_t.warnings();
+        if kind != ResolutionKind::Lmt && utc_jd < JD_1972_01_01_UTC {
+            warnings.push(Warning::Pre1972CivilTimeApproximation { year: civil.year() });
+        }
+
+        Ok(Moment {
+            utc,
+            tt,
+            tdb,
+            ut1,
+            delta_t,
+            resolution,
+            warnings,
+        })
+    }
 }

@@ -17,6 +17,11 @@ const MAX_ELEVATION_M: f64 = 1_000_000.0;
 /// `Debug` намеренно редактирует координаты и высоту, чтобы случайное
 /// логирование не раскрывало данные рождения.
 #[derive(Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "ObserverRaw", into = "ObserverRaw")
+)]
 pub struct Observer {
     latitude: GeographicLatitude,
     longitude: GeographicLongitude,
@@ -65,5 +70,34 @@ impl Observer {
     /// Высота над эллипсоидом в метрах.
     pub fn elevation_m(&self) -> f64 {
         self.elevation_m
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ObserverRaw {
+    latitude: GeographicLatitude,
+    longitude: GeographicLongitude,
+    elevation_m: f64,
+}
+
+#[cfg(feature = "serde")]
+impl From<Observer> for ObserverRaw {
+    fn from(observer: Observer) -> Self {
+        Self {
+            latitude: observer.latitude,
+            longitude: observer.longitude,
+            elevation_m: observer.elevation_m,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<ObserverRaw> for Observer {
+    type Error = Error;
+
+    fn try_from(raw: ObserverRaw) -> Result<Self, Self::Error> {
+        Observer::new(raw.latitude, raw.longitude, raw.elevation_m)
     }
 }

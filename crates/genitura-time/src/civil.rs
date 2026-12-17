@@ -26,6 +26,11 @@ const MAX_YEAR: i32 = 9999;
 /// Допустимый год — `-9999..=9999` (диапазон `jiff`), однако гарантированный
 /// диапазон моментов `Moment` — `[1600-01-01T00:00:00 TT, 2401-01-01T00:00:00 TT)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "CivilDateTimeRaw", into = "CivilDateTimeRaw")
+)]
 pub struct CivilDateTime {
     year: i32,
     month: u8,
@@ -258,4 +263,44 @@ pub(crate) fn day_of_year(year: i32, month: u8, day: u8) -> Option<u32> {
         total += u32::from(days_in_month(year, m)?);
     }
     Some(total + u32::from(day))
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CivilDateTimeRaw {
+    year: i32,
+    month: u8,
+    day: u8,
+    hour: u8,
+    minute: u8,
+    second: u8,
+    nanosecond: u32,
+}
+
+#[cfg(feature = "serde")]
+impl From<CivilDateTime> for CivilDateTimeRaw {
+    fn from(civil: CivilDateTime) -> Self {
+        Self {
+            year: civil.year,
+            month: civil.month,
+            day: civil.day,
+            hour: civil.hour,
+            minute: civil.minute,
+            second: civil.second,
+            nanosecond: civil.nanosecond,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<CivilDateTimeRaw> for CivilDateTime {
+    type Error = Error;
+
+    fn try_from(raw: CivilDateTimeRaw) -> Result<Self, Self::Error> {
+        CivilDateTime::new(
+            raw.year, raw.month, raw.day, raw.hour, raw.minute, raw.second,
+        )?
+        .with_nanosecond(raw.nanosecond)
+    }
 }

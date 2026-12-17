@@ -20,6 +20,7 @@ pub const DEFAULT_ORB_OPPOSITION_DEG: f64 = 8.0;
 /// Вид мажорного аспекта.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AspectKind {
     /// Соединение, 0°.
     Conjunction,
@@ -62,6 +63,8 @@ impl AspectKind {
 /// `separation_degrees ∈ [0, 180]`; `orb_degrees = |separation − exact| >= 0`;
 /// все числовые поля конечны.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "AspectRaw", into = "AspectRaw"))]
 pub struct Aspect {
     first: ChartPoint,
     second: ChartPoint,
@@ -154,6 +157,11 @@ impl Aspect {
 
 /// Опции расчёта аспектов.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "AspectOptionsRaw", into = "AspectOptionsRaw")
+)]
 pub struct AspectOptions {
     orbs: [Option<f64>; 5],
     include_angles: bool,
@@ -249,5 +257,107 @@ impl AspectOptions {
 impl Default for AspectOptions {
     fn default() -> Self {
         Self::major()
+    }
+}
+
+#[cfg(feature = "serde")]
+const ASPECT_KINDS_IN_ORDER: [AspectKind; 5] = [
+    AspectKind::Conjunction,
+    AspectKind::Sextile,
+    AspectKind::Square,
+    AspectKind::Trine,
+    AspectKind::Opposition,
+];
+
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AspectRaw {
+    first: ChartPoint,
+    second: ChartPoint,
+    kind: AspectKind,
+    exact_degrees: f64,
+    separation_degrees: f64,
+    orb_degrees: f64,
+}
+
+#[cfg(feature = "serde")]
+impl From<Aspect> for AspectRaw {
+    fn from(aspect: Aspect) -> Self {
+        Self {
+            first: aspect.first,
+            second: aspect.second,
+            kind: aspect.kind,
+            exact_degrees: aspect.exact_degrees,
+            separation_degrees: aspect.separation_degrees,
+            orb_degrees: aspect.orb_degrees,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<AspectRaw> for Aspect {
+    type Error = Error;
+
+    fn try_from(raw: AspectRaw) -> Result<Self, Self::Error> {
+        if raw.first > raw.second {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "aspect",
+                message: "points must be in canonical order",
+            }));
+        }
+        let aspect = Aspect::new(raw.first, raw.second, raw.kind, raw.separation_degrees)?;
+        const TOLERANCE_DEG: f64 = 1e-9;
+        if !raw.exact_degrees.is_finite()
+            || !raw.orb_degrees.is_finite()
+            || (raw.exact_degrees - aspect.exact_degrees).abs() > TOLERANCE_DEG
+            || (raw.orb_degrees - aspect.orb_degrees).abs() > TOLERANCE_DEG
+        {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "aspect",
+                message: "exact/orb must match separation and kind",
+            }));
+        }
+        Ok(aspect)
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AspectOptionsRaw {
+    orbs: [Option<f64>; 5],
+    include_angles: bool,
+    include_nodes: bool,
+    include_lots: bool,
+}
+
+#[cfg(feature = "serde")]
+impl From<AspectOptions> for AspectOptionsRaw {
+    fn from(options: AspectOptions) -> Self {
+        Self {
+            orbs: options.orbs,
+            include_angles: options.include_angles,
+            include_nodes: options.include_nodes,
+            include_lots: options.include_lots,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<AspectOptionsRaw> for AspectOptions {
+    type Error = Error;
+
+    fn try_from(raw: AspectOptionsRaw) -> Result<Self, Self::Error> {
+        let mut options = AspectOptions::none()
+            .include_angles(raw.include_angles)
+            .include_nodes(raw.include_nodes)
+            .include_lots(raw.include_lots);
+        for (kind, orb) in ASPECT_KINDS_IN_ORDER.into_iter().zip(raw.orbs) {
+            if let Some(orb_degrees) = orb {
+                options = options.with_aspect(kind, orb_degrees)?;
+            }
+        }
+        Ok(options)
     }
 }

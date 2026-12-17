@@ -4,6 +4,7 @@
 /// часов назад).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FoldChoice {
     /// Ошибка [`genitura_core::TimeError::AmbiguousLocalTime`] (по умолчанию).
     Reject,
@@ -17,6 +18,7 @@ pub enum FoldChoice {
 /// часов вперёд).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum GapChoice {
     /// Ошибка [`genitura_core::TimeError::NonExistentLocalTime`] (по умолчанию).
     Reject,
@@ -30,6 +32,11 @@ pub enum GapChoice {
 /// По умолчанию обе оси — `Reject`. Политики независимы: выбор для fold не
 /// меняет политику gap и наоборот.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "AmbiguityPolicyRaw", into = "AmbiguityPolicyRaw")
+)]
 pub struct AmbiguityPolicy {
     fold: FoldChoice,
     gap: GapChoice,
@@ -73,5 +80,32 @@ impl AmbiguityPolicy {
     /// Текущая политика для gap.
     pub const fn gap_choice(self) -> GapChoice {
         self.gap
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AmbiguityPolicyRaw {
+    fold: FoldChoice,
+    gap: GapChoice,
+}
+
+#[cfg(feature = "serde")]
+impl From<AmbiguityPolicy> for AmbiguityPolicyRaw {
+    fn from(policy: AmbiguityPolicy) -> Self {
+        Self {
+            fold: policy.fold,
+            gap: policy.gap,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<AmbiguityPolicyRaw> for AmbiguityPolicy {
+    type Error = genitura_core::Error;
+
+    fn try_from(raw: AmbiguityPolicyRaw) -> Result<Self, Self::Error> {
+        Ok(AmbiguityPolicy::new().on_fold(raw.fold).on_gap(raw.gap))
     }
 }

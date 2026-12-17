@@ -47,5 +47,43 @@ pub use units::{
 };
 pub use warning::{DeltaTSource, Warning};
 
+#[cfg(feature = "serde")]
+#[doc(hidden)]
+pub mod serde_helpers {
+    //! Внутренние помощники serde для обязательных nullable-полей.
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    /// Поле, которое обязано присутствовать в JSON (как значение или `null`).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct RequiredOption<T>(pub Option<T>);
+
+    impl<T: Serialize> Serialize for RequiredOption<T> {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            match &self.0 {
+                Some(value) => serializer.serialize_some(value),
+                None => serializer.serialize_none(),
+            }
+        }
+    }
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum RequiredOptionProxy<T> {
+        Null(()),
+        Some(T),
+    }
+
+    impl<'de, T: Deserialize<'de>> Deserialize<'de> for RequiredOption<T> {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            let proxy = RequiredOptionProxy::<T>::deserialize(deserializer)?;
+            Ok(match proxy {
+                RequiredOptionProxy::Null(()) => Self(None),
+                RequiredOptionProxy::Some(value) => Self(Some(value)),
+            })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

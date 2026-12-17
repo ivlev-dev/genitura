@@ -57,6 +57,11 @@ pub const LIGHT_TIME_TOLERANCE_DAYS: f64 = 1.0e-9;
 
 /// Видимое положение тела в истинной эклиптике даты (тропическое).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "ApparentPositionRaw", into = "ApparentPositionRaw")
+)]
 pub struct ApparentPosition {
     longitude: EclipticLongitude,
     latitude: EclipticLatitude,
@@ -555,5 +560,50 @@ mod tests {
         assert!(ApparentPosition::new(lon, lat, f64::NAN, 0.0).is_err());
         assert!(ApparentPosition::new(lon, lat, 1.0, f64::INFINITY).is_err());
         assert!(ApparentPosition::new(lon, lat, -1.0, 0.0).is_err());
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApparentPositionRaw {
+    longitude: EclipticLongitude,
+    latitude: EclipticLatitude,
+    distance_au: f64,
+    longitude_speed_deg_per_day: f64,
+    motion: Motion,
+}
+
+#[cfg(feature = "serde")]
+impl From<ApparentPosition> for ApparentPositionRaw {
+    fn from(position: ApparentPosition) -> Self {
+        Self {
+            longitude: position.longitude,
+            latitude: position.latitude,
+            distance_au: position.distance_au,
+            longitude_speed_deg_per_day: position.longitude_speed_deg_per_day,
+            motion: position.motion,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<ApparentPositionRaw> for ApparentPosition {
+    type Error = Error;
+
+    fn try_from(raw: ApparentPositionRaw) -> Result<Self, Self::Error> {
+        let position = ApparentPosition::new(
+            raw.longitude,
+            raw.latitude,
+            raw.distance_au,
+            raw.longitude_speed_deg_per_day,
+        )?;
+        if position.motion != raw.motion {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "apparent_position.motion",
+                message: "motion must match the sign of longitude speed",
+            }));
+        }
+        Ok(position)
     }
 }

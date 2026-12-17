@@ -10,6 +10,7 @@ const BOUNDARY_SUM_TOLERANCE_DEG: f64 = 1e-9;
 /// Система домов.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum HouseSystem {
     /// Знаковые дома (Whole Sign).
     WholeSign,
@@ -53,6 +54,7 @@ impl fmt::Display for HouseSystem {
 /// Политика при неопределённости запрошенной системы домов.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum HouseFallback {
     /// Вернуть ошибку (по умолчанию).
     Error,
@@ -64,6 +66,8 @@ pub enum HouseFallback {
 
 /// Опции расчёта домов.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct HouseOptions {
     /// Запрошенная система домов.
     pub system: HouseSystem,
@@ -89,6 +93,8 @@ impl Default for HouseOptions {
 
 /// Номер дома в `1..=12`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
 pub struct HouseNumber(u8);
 
 impl HouseNumber {
@@ -114,6 +120,8 @@ impl HouseNumber {
 /// `[boundaries[i], boundaries[i + 1])` по направлению знаков. `madhyas[i]` —
 /// середина дома `i + 1`, строго внутри его дуги.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "HousesRaw", into = "HousesRaw"))]
 pub struct Houses {
     system: HouseSystem,
     boundaries: [EclipticLongitude; 12],
@@ -205,5 +213,56 @@ impl Houses {
             }
         }
         HouseNumber((best_index + 1) as u8)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<HouseNumber> for u8 {
+    fn from(number: HouseNumber) -> Self {
+        number.0
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<u8> for HouseNumber {
+    type Error = Error;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HousesRaw {
+    system: HouseSystem,
+    boundaries: [f64; 12],
+    madhyas: [f64; 12],
+}
+
+#[cfg(feature = "serde")]
+impl From<Houses> for HousesRaw {
+    fn from(houses: Houses) -> Self {
+        Self {
+            system: houses.system,
+            boundaries: houses.boundaries.map(EclipticLongitude::degrees),
+            madhyas: houses.madhyas.map(EclipticLongitude::degrees),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<HousesRaw> for Houses {
+    type Error = Error;
+
+    fn try_from(raw: HousesRaw) -> Result<Self, Self::Error> {
+        let mut boundaries = [EclipticLongitude::from_degrees(0.0)?; 12];
+        let mut madhyas = [EclipticLongitude::from_degrees(0.0)?; 12];
+        for index in 0..12 {
+            boundaries[index] = EclipticLongitude::from_degrees(raw.boundaries[index])?;
+            madhyas[index] = EclipticLongitude::from_degrees(raw.madhyas[index])?;
+        }
+        Houses::new(raw.system, boundaries, madhyas)
     }
 }

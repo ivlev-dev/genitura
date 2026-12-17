@@ -62,6 +62,8 @@ struct TropicalAngles {
 /// Противоположные углы вычисляются как `+180°`: `DSC = ASC + 180°`,
 /// `IC = MC + 180°`, `AntiVertex = Vertex + 180°`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "AnglesRaw", into = "AnglesRaw"))]
 pub struct Angles {
     ascendant: EclipticLongitude,
     midheaven: EclipticLongitude,
@@ -88,6 +90,40 @@ impl Angles {
             imum_coeli: offset_longitude(midheaven, HALF_TURN_DEG)?,
             vertex,
             anti_vertex: offset_longitude(vertex, HALF_TURN_DEG)?,
+        })
+    }
+
+    /// Восстанавливает углы из шести сохранённых долгот, проверяя
+    /// противоположные пары (`+180°`).
+    #[cfg(feature = "serde")]
+    pub(crate) fn from_longitudes(
+        ascendant: EclipticLongitude,
+        midheaven: EclipticLongitude,
+        descendant: EclipticLongitude,
+        imum_coeli: EclipticLongitude,
+        vertex: EclipticLongitude,
+        anti_vertex: EclipticLongitude,
+    ) -> Result<Self, Error> {
+        fn opposite(first: EclipticLongitude, second: EclipticLongitude) -> bool {
+            let difference = (second.degrees() - first.degrees()).rem_euclid(FULL_TURN_DEG);
+            (difference - HALF_TURN_DEG).abs() <= 1e-9
+        }
+        if !opposite(ascendant, descendant)
+            || !opposite(midheaven, imum_coeli)
+            || !opposite(vertex, anti_vertex)
+        {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "angles",
+                message: "opposite angles must differ by 180 degrees",
+            }));
+        }
+        Ok(Self {
+            ascendant,
+            midheaven,
+            descendant,
+            imum_coeli,
+            vertex,
+            anti_vertex,
         })
     }
 
@@ -1289,5 +1325,47 @@ mod tests {
             checked_lines += 1;
         }
         assert_eq!(checked_lines, 4 * 3 * 6 * 10);
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnglesRaw {
+    ascendant: EclipticLongitude,
+    midheaven: EclipticLongitude,
+    descendant: EclipticLongitude,
+    imum_coeli: EclipticLongitude,
+    vertex: EclipticLongitude,
+    anti_vertex: EclipticLongitude,
+}
+
+#[cfg(feature = "serde")]
+impl From<Angles> for AnglesRaw {
+    fn from(angles: Angles) -> Self {
+        Self {
+            ascendant: angles.ascendant,
+            midheaven: angles.midheaven,
+            descendant: angles.descendant,
+            imum_coeli: angles.imum_coeli,
+            vertex: angles.vertex,
+            anti_vertex: angles.anti_vertex,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<AnglesRaw> for Angles {
+    type Error = Error;
+
+    fn try_from(raw: AnglesRaw) -> Result<Self, Self::Error> {
+        Angles::from_longitudes(
+            raw.ascendant,
+            raw.midheaven,
+            raw.descendant,
+            raw.imum_coeli,
+            raw.vertex,
+            raw.anti_vertex,
+        )
     }
 }

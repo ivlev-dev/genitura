@@ -58,6 +58,11 @@ const MAX_INTERVAL_DAYS: f64 = 366.0;
 /// Поля приватны; `HorizonOptions::new()`/`Default` используют стандартные
 /// пороги для Sun/Moon/остальных тел. Явный порог применяется без рефракции.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "HorizonOptionsRaw", into = "HorizonOptionsRaw")
+)]
 pub struct HorizonOptions {
     horizon_altitude_degrees: Option<f64>,
 }
@@ -104,6 +109,7 @@ impl Default for HorizonOptions {
 /// Вид горизонтного события.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum HorizonEventKind {
     /// Восход: пересечение порога снизу вверх.
     Rise,
@@ -120,6 +126,11 @@ pub enum HorizonEventKind {
 /// Поля приватны; доступны геттеры. Момент события лежит в полуинтервале
 /// `(start_utc, end_utc]` запроса.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "HorizonEventRaw", into = "HorizonEventRaw")
+)]
 pub struct HorizonEvent {
     kind: HorizonEventKind,
     utc: JulianDate<Utc>,
@@ -391,4 +402,63 @@ pub fn horizon_events(
     });
 
     Ok(WithWarnings::new(events, warnings))
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HorizonOptionsRaw {
+    horizon_altitude_degrees: genitura_core::serde_helpers::RequiredOption<f64>,
+}
+
+#[cfg(feature = "serde")]
+impl From<HorizonOptions> for HorizonOptionsRaw {
+    fn from(options: HorizonOptions) -> Self {
+        Self {
+            horizon_altitude_degrees: genitura_core::serde_helpers::RequiredOption(
+                options.horizon_altitude_degrees,
+            ),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<HorizonOptionsRaw> for HorizonOptions {
+    type Error = Error;
+
+    fn try_from(raw: HorizonOptionsRaw) -> Result<Self, Self::Error> {
+        let options = HorizonOptions::new();
+        match raw.horizon_altitude_degrees.0 {
+            Some(degrees) => options.horizon_altitude_degrees(degrees),
+            None => Ok(options),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HorizonEventRaw {
+    kind: HorizonEventKind,
+    utc_jd: f64,
+}
+
+#[cfg(feature = "serde")]
+impl From<HorizonEvent> for HorizonEventRaw {
+    fn from(event: HorizonEvent) -> Self {
+        Self {
+            kind: event.kind,
+            utc_jd: event.utc.to_jd(),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<HorizonEventRaw> for HorizonEvent {
+    type Error = Error;
+
+    fn try_from(raw: HorizonEventRaw) -> Result<Self, Self::Error> {
+        let utc = JulianDate::<Utc>::from_jd(raw.utc_jd)?;
+        Ok(HorizonEvent::new(raw.kind, utc))
+    }
 }

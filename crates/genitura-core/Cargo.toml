@@ -10,6 +10,10 @@ publish = false
 [features]
 default = ["std"]
 std = []
+serde = ["dep:serde"]
+
+[dependencies]
+serde = { workspace = true, optional = true }
 
 [lints]
 workspace = true

@@ -25,6 +25,8 @@ pub(crate) fn validate_tt_range(tt: JulianDate<Tt>) -> Result<(), Error> {
 /// TT (прецессия/нутация/наклонность), TDB (вход `Ephemeris`) и UT1
 /// (звёздное время и вращение Земли).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "EpochRaw", into = "EpochRaw"))]
 pub struct Epoch {
     tt: JulianDate<Tt>,
     tdb: JulianDate<Tdb>,
@@ -114,5 +116,34 @@ mod tests {
         assert!(validate_tt_range(tt(2_598_007.5)).is_err());
         assert!(start.shifted(0.5).unwrap().tt().to_jd() == 2_305_448.0);
         assert!(start.shifted(f64::NAN).is_err());
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EpochRaw {
+    tt_jd: f64,
+    tdb_jd: f64,
+    ut1_jd: f64,
+}
+
+#[cfg(feature = "serde")]
+impl From<Epoch> for EpochRaw {
+    fn from(epoch: Epoch) -> Self {
+        Self {
+            tt_jd: epoch.tt.to_jd(),
+            tdb_jd: epoch.tdb.to_jd(),
+            ut1_jd: epoch.ut1.to_jd(),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<EpochRaw> for Epoch {
+    type Error = Error;
+
+    fn try_from(raw: EpochRaw) -> Result<Self, Self::Error> {
+        Epoch::from_jds(raw.tt_jd, raw.tdb_jd, raw.ut1_jd)
     }
 }
