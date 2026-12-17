@@ -13,6 +13,7 @@ members = [
     "crates/genitura-vedic",
     "crates/genitura-testkit",
     "crates/genitura",
+    "crates/genitura-ffi",
 ]
 exclude = ["vendor"]
 

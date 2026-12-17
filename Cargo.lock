@@ -349,6 +349,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "genitura-ffi"
+version = "0.1.0"
+dependencies = [
+ "genitura",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "genitura-kernels"
 version = "0.1.0"
 

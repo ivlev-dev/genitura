@@ -1,0 +1,358 @@
+//! Интеграционные тесты C ABI `genitura-ffi`.
+//!
+//! Тесты вызывают экспортированные `extern "C"` функции напрямую из Rust.
+//! Успешный расчёт на vendor-данных Octant не требует `GENITURA_TEST_DATA_DIR`:
+//! `vsop87e.octant` и `elp82b.octant` копируются во временный каталог.
+
+// Тестовый крейт вызывает C ABI и проверяет сырые указатели, как это делает C.
+#![allow(unsafe_code)]
+
+use std::ffi::{CStr, CString, c_char};
+#[cfg(feature = "octant")]
+use std::fs;
+use std::path::Path;
+#[cfg(feature = "octant")]
+use std::path::PathBuf;
+#[cfg(feature = "octant")]
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+
+use genitura::prelude::*;
+use genitura_ffi::{genitura_natal_chart_json, genitura_string_free, genitura_version};
+use serde_json::{Value, json};
+
+#[cfg(feature = "octant")]
+struct TempDataDir {
+    path: PathBuf,
+}
+
+#[cfg(feature = "octant")]
+impl TempDataDir {
+    fn vendor_octant() -> Self {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("genitura-ffi-test-{}-{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("create temporary data directory");
+        let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let files = [
+            (
+                "vendor/octant/data/vsop87/octant/vsop87e.octant",
+                "vsop87e.octant",
+            ),
+            (
+                "vendor/octant/data/elp82b/octant/elp82b.octant",
+                "elp82b.octant",
+            ),
+        ];
+        for (source, target) in files {
+            fs::copy(workspace_root.join(source), path.join(target))
+                .expect("copy vendor Octant data file");
+        }
+        Self { path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+#[cfg(feature = "octant")]
+impl Drop for TempDataDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn sample_birth_value() -> Value {
+    let civil = CivilDateTime::parse_iso("2000-01-01T12:00:00").expect("civil datetime");
+    let observer = Observer::new(
+        GeographicLatitude::from_degrees(51.5).expect("latitude"),
+        GeographicLongitude::from_degrees(0.0).expect("longitude"),
+        0.0,
+    )
+    .expect("observer");
+    let birth = BirthData::builder()
+        .local(civil, TimeZone::Utc)
+        .observer(observer)
+        .build()
+        .expect("birth data");
+    serde_json::to_value(&birth).expect("birth data JSON")
+}
+
+fn base_request(data_dir: Option<&Path>) -> Value {
+    let mut request = serde_json::Map::new();
+    request.insert("schema_version".to_owned(), json!(1));
+    request.insert("birth".to_owned(), sample_birth_value());
+    if let Some(path) = data_dir {
+        request.insert(
+            "data_dir".to_owned(),
+            json!(path.to_string_lossy().into_owned()),
+        );
+    }
+    Value::Object(request)
+}
+
+fn call_raw(pointer: *const c_char) -> Value {
+    // SAFETY: pointer either NULL or points to a valid NUL-terminated string
+    // created by the test helpers below.
+    let response_pointer = unsafe { genitura_natal_chart_json(pointer) };
+    assert!(
+        !response_pointer.is_null(),
+        "FFI must return a non-null response pointer"
+    );
+    // SAFETY: response_pointer возвращён genitura_natal_chart_json и
+    // действителен до вызова genitura_string_free.
+    let text = unsafe { CStr::from_ptr(response_pointer) }
+        .to_str()
+        .expect("response must be valid UTF-8")
+        .to_owned();
+    // SAFETY: response_pointer was returned by the FFI and is freed once.
+    unsafe { genitura_string_free(response_pointer) };
+    serde_json::from_str(&text)
+        .unwrap_or_else(|error| panic!("response is not valid JSON ({error}): {text}"))
+}
+
+fn call(request: &Value) -> Value {
+    let text = serde_json::to_string(request).expect("serialize request");
+    let c_text = CString::new(text).expect("request has no NUL bytes");
+    call_raw(c_text.as_ptr())
+}
+
+fn assert_error(response: &Value, expected_kind: &str) {
+    assert_eq!(response["schema_version"], json!(1));
+    assert_eq!(response["ok"], json!(false), "{response}");
+    assert_eq!(
+        response["error"]["kind"],
+        json!(expected_kind),
+        "{response}"
+    );
+    assert!(
+        response["error"]["message"]
+            .as_str()
+            .is_some_and(|message| !message.is_empty()),
+        "{response}"
+    );
+    assert!(response.get("chart").is_none());
+}
+
+#[test]
+fn version_roundtrip_and_null_free() {
+    let pointer = genitura_version();
+    assert!(!pointer.is_null());
+    // SAFETY: pointer возвращён genitura_version и действителен до free.
+    let version = unsafe { CStr::from_ptr(pointer) }
+        .to_str()
+        .expect("version is UTF-8")
+        .to_owned();
+    // SAFETY: pointer was returned by genitura_version and is freed once.
+    unsafe { genitura_string_free(pointer) };
+    assert_eq!(version, env!("CARGO_PKG_VERSION"));
+
+    // SAFETY: NULL is explicitly accepted and ignored by the contract.
+    unsafe { genitura_string_free(std::ptr::null_mut()) };
+}
+
+#[test]
+fn null_pointer_returns_json_error() {
+    let response = call_raw(std::ptr::null());
+    assert_error(&response, "null_pointer");
+}
+
+#[test]
+fn invalid_utf8_returns_json_error() {
+    let bytes = b"{\"schema_version\":1,\"birth\":\"\xff\"}\0";
+    let response = call_raw(bytes.as_ptr().cast::<c_char>());
+    assert_error(&response, "invalid_utf8");
+}
+
+#[test]
+fn invalid_json_returns_json_error() {
+    let response = call_raw(c"not json".as_ptr());
+    assert_error(&response, "invalid_json");
+}
+
+#[test]
+fn schema_version_is_validated() {
+    let mut request = base_request(None);
+    request["schema_version"] = json!(2);
+    assert_error(&call(&request), "unsupported_schema_version");
+
+    let mut request = base_request(None);
+    request["schema_version"] = json!("1");
+    assert_error(&call(&request), "invalid_request");
+
+    let mut request = base_request(None);
+    request.as_object_mut().unwrap().remove("schema_version");
+    assert_error(&call(&request), "invalid_request");
+}
+
+#[test]
+fn request_shape_and_fields_are_validated() {
+    assert_error(&call(&json!([1, 2, 3])), "invalid_request");
+
+    let mut request = base_request(None);
+    request["unknown_field"] = json!(true);
+    assert_error(&call(&request), "invalid_request");
+
+    let mut request = base_request(None);
+    request["birth"] = json!({"schema_version": 1});
+    assert_error(&call(&request), "invalid_request");
+
+    let mut request = base_request(None);
+    request["options"] = json!({"unknown": true});
+    assert_error(&call(&request), "invalid_request");
+}
+
+#[test]
+fn missing_data_dir_returns_error() {
+    assert_error(&call(&base_request(None)), "missing_data_dir");
+
+    let mut request = base_request(None);
+    request["data_dir"] = json!("");
+    assert_error(&call(&request), "missing_data_dir");
+}
+
+#[test]
+fn nonexistent_data_dir_returns_sanitized_error() {
+    let missing = Path::new("/genitura-ffi/does/not/exist");
+    let response = call(&base_request(Some(missing)));
+    #[cfg(feature = "octant")]
+    {
+        assert_error(&response, "data_error");
+        let message = response["error"]["message"].as_str().unwrap();
+        assert!(
+            !message.contains("genitura-ffi/does/not/exist"),
+            "error must not echo data_dir: {message}"
+        );
+    }
+    #[cfg(not(feature = "octant"))]
+    assert_error(&response, "octant_unavailable");
+}
+
+#[test]
+fn invalid_octant_config_is_rejected_before_opening_data() {
+    let missing = Path::new("/genitura-ffi/does/not/exist");
+    let mut request = base_request(Some(missing));
+    request["planet_theories"] = json!({"Pluto": "vsop87"});
+    #[cfg(feature = "octant")]
+    {
+        let response = call(&request);
+        assert_error(&response, "invalid_request");
+        let message = response["error"]["message"].as_str().unwrap();
+        assert!(!message.contains("genitura-ffi/does/not/exist"));
+    }
+    #[cfg(not(feature = "octant"))]
+    assert_error(&call(&request), "octant_unavailable");
+}
+
+#[test]
+fn unknown_body_or_theory_is_rejected() {
+    let mut request = base_request(None);
+    request["planet_theories"] = json!({"Mercury": "vsop87"});
+    assert_error(&call(&request), "missing_data_dir");
+
+    let mut request = base_request(Some(Path::new("/genitura-ffi/does/not/exist")));
+    request["exclude_bodies"] = json!(["NotABody"]);
+    assert_error(&call(&request), "invalid_request");
+
+    let mut request = base_request(Some(Path::new("/genitura-ffi/does/not/exist")));
+    request["planet_theories"] = json!({"Mercury": "not-a-theory"});
+    assert_error(&call(&request), "invalid_request");
+}
+
+#[test]
+fn concurrent_calls_have_no_shared_state() {
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            thread::spawn(|| {
+                let pointer = genitura_version();
+                assert!(!pointer.is_null());
+                // SAFETY: pointer returned by genitura_version.
+                let version = unsafe { CStr::from_ptr(pointer) }
+                    .to_str()
+                    .expect("version is UTF-8")
+                    .to_owned();
+                // SAFETY: pointer was returned by genitura_version and is freed once.
+                unsafe { genitura_string_free(pointer) };
+                assert_eq!(version, env!("CARGO_PKG_VERSION"));
+
+                let response = call_raw(std::ptr::null());
+                assert_error(&response, "null_pointer");
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().expect("worker thread must not panic");
+    }
+}
+
+#[cfg(feature = "octant")]
+#[test]
+fn natal_chart_json_with_vendor_vsop87_data() {
+    let data = TempDataDir::vendor_octant();
+
+    let mut request = base_request(Some(data.path()));
+    request["use_vsop87_for_all_planets"] = json!(true);
+    request["exclude_bodies"] = json!(["Pluto"]);
+    let response = call(&request);
+    assert_eq!(response["schema_version"], json!(1));
+    assert_eq!(response["ok"], json!(true), "{response}");
+    assert!(response.get("error").is_none());
+    assert!(response["warnings"].is_array());
+    let chart_value = response["chart"].clone();
+    assert_eq!(chart_value["schema_version"], json!(1));
+    assert_eq!(chart_value["warnings"], response["warnings"]);
+    let chart: NatalChart = serde_json::from_value(chart_value).expect("chart JSON deserializes");
+    assert!(chart.position(ChartPoint::Body(Body::Sun)).is_some());
+    assert!(chart.position(ChartPoint::Body(Body::Moon)).is_some());
+    assert_eq!(chart.provenance().engine().engine(), "octant");
+
+    let mut explicit = base_request(Some(data.path()));
+    explicit["exclude_bodies"] = json!(["Pluto"]);
+    explicit["planet_theories"] = json!({
+        "Mercury": "vsop87",
+        "Venus": "vsop87",
+        "Mars": "vsop87",
+        "Jupiter": "vsop87",
+        "Saturn": "vsop87",
+        "Uranus": "vsop87",
+        "Neptune": "vsop87"
+    });
+    let explicit_response = call(&explicit);
+    assert_eq!(explicit_response["ok"], json!(true), "{explicit_response}");
+    assert_eq!(
+        explicit_response["chart"]["positions"],
+        response["chart"]["positions"]
+    );
+}
+
+#[cfg(feature = "octant")]
+#[test]
+fn natal_chart_json_with_default_config_from_env() {
+    let Some(data_dir) = std::env::var_os("GENITURA_TEST_DATA_DIR") else {
+        eprintln!("skipping: GENITURA_TEST_DATA_DIR is not set");
+        return;
+    };
+    let path = PathBuf::from(data_dir);
+    if !path.is_dir() {
+        eprintln!("skipping: GENITURA_TEST_DATA_DIR does not point to a directory");
+        return;
+    }
+    let response = call(&base_request(Some(&path)));
+    assert_eq!(response["ok"], json!(true), "{response}");
+    let chart: NatalChart =
+        serde_json::from_value(response["chart"].clone()).expect("chart JSON deserializes");
+    assert!(
+        chart.position(ChartPoint::Body(Body::Pluto)).is_none(),
+        "Pluto is not part of default chart points"
+    );
+}
+
+#[cfg(not(feature = "octant"))]
+#[test]
+fn chart_request_without_octant_feature_returns_error() {
+    let response = call(&base_request(Some(Path::new("/tmp"))));
+    assert_error(&response, "octant_unavailable");
+}

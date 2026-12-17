@@ -1,0 +1,346 @@
+//! Реализация C ABI и JSON-контракта `genitura-ffi`.
+//!
+//! Все `unsafe`-операции находятся в этом модуле и сопровождаются
+//! комментариями `// SAFETY:`.
+
+use std::collections::BTreeMap;
+use std::ffi::{CStr, CString, c_char};
+use std::panic::{self, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+
+use genitura::{BirthData, Body, ChartOptions, NatalChart, Warning};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[cfg(feature = "octant")]
+use genitura::{Error, OctantConfig, OctantEphemeris, PlanetTheory};
+
+const SCHEMA_VERSION: u32 = 1;
+
+/// Предельное представление ответа при невозможности сериализовать JSON
+/// (на практике недостижимо, но гарантирует отсутствие паники через FFI).
+const FALLBACK_ERROR_TEXT: &str = r#"{"schema_version":1,"ok":false,"error":{"kind":"internal_error","message":"failed to encode response"}}"#;
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum TheoryName {
+    Vsop87,
+    Vsop2010,
+    Vsop2013,
+    Top2013,
+}
+
+#[cfg(feature = "octant")]
+impl TheoryName {
+    const fn to_planet_theory(self) -> PlanetTheory {
+        match self {
+            Self::Vsop87 => PlanetTheory::Vsop87,
+            Self::Vsop2010 => PlanetTheory::Vsop2010,
+            Self::Vsop2013 => PlanetTheory::Vsop2013,
+            Self::Top2013 => PlanetTheory::Top2013,
+        }
+    }
+}
+
+/// Разобранный запрос к `genitura_natal_chart_json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "octant"), allow(dead_code))]
+struct Request {
+    schema_version: u32,
+    birth: BirthData,
+    #[serde(default)]
+    data_dir: Option<PathBuf>,
+    #[serde(default)]
+    options: Option<ChartOptions>,
+    #[serde(default)]
+    use_vsop87_for_all_planets: bool,
+    #[serde(default)]
+    exclude_bodies: Vec<Body>,
+    #[serde(default)]
+    planet_theories: BTreeMap<Body, TheoryName>,
+}
+
+/// Внутренняя ошибка, превращаемая в JSON-ответ `ok: false`.
+struct ResponseError {
+    kind: &'static str,
+    message: String,
+}
+
+impl ResponseError {
+    fn new(kind: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct SuccessResponse<'a> {
+    schema_version: u32,
+    ok: bool,
+    chart: &'a NatalChart,
+    warnings: &'a [Warning],
+}
+
+#[derive(Serialize)]
+struct ErrorResponse<'a> {
+    schema_version: u32,
+    ok: bool,
+    error: ErrorDetail<'a>,
+}
+
+#[derive(Serialize)]
+struct ErrorDetail<'a> {
+    kind: &'a str,
+    message: &'a str,
+}
+
+fn invalid_request(message: impl Into<String>) -> ResponseError {
+    ResponseError::new("invalid_request", message)
+}
+
+// SAFETY-комментарии к указателям:
+// * `request_json` должен быть либо null, либо валидным указателем на
+//   NUL-терминированную строку байтов, действительную на время вызова.
+// * Возвращаемые указатели получены через `CString::into_raw` и должны быть
+//   освобождены ровно один раз через `genitura_string_free`.
+fn json_to_c_string(json: String) -> *mut c_char {
+    match CString::new(json) {
+        Ok(text) => text.into_raw(),
+        Err(_) => fallback_response(),
+    }
+}
+
+fn fallback_response() -> *mut c_char {
+    CString::new(FALLBACK_ERROR_TEXT).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+fn error_to_c_string(kind: &'static str, message: &str) -> *mut c_char {
+    let response = ErrorResponse {
+        schema_version: SCHEMA_VERSION,
+        ok: false,
+        error: ErrorDetail { kind, message },
+    };
+    match serde_json::to_string(&response) {
+        Ok(json) => json_to_c_string(json),
+        Err(_) => fallback_response(),
+    }
+}
+
+fn catch_ffi<F>(action: F) -> *mut c_char
+where
+    F: FnOnce() -> *mut c_char,
+{
+    match panic::catch_unwind(AssertUnwindSafe(action)) {
+        Ok(pointer) => pointer,
+        Err(_) => error_to_c_string("panic", "panic during request processing"),
+    }
+}
+
+/// Возвращает версию `genitura-ffi` в виде NUL-терминированной строки.
+///
+/// Вызывающий владеет указателем и обязан освободить его через
+/// [`genitura_string_free`]. Функция возвращает `NULL` только при
+/// невозможности сформировать строку (для статической версии недостижимо).
+#[unsafe(no_mangle)]
+pub extern "C" fn genitura_version() -> *mut c_char {
+    CString::new(env!("CARGO_PKG_VERSION")).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// Рассчитывает натальную карту по JSON-запросу и возвращает JSON-ответ.
+///
+/// Возвращаемая строка NUL-терминирована, принадлежит вызывающему и должна
+/// быть освобождена через [`genitura_string_free`]. Функция не возвращает
+/// `NULL` для валидного вызова: даже при `NULL`-указателе, ошибке UTF-8,
+/// невалидном JSON, ошибке расчёта или панике возвращается JSON-ответ с
+/// `"ok": false` (кроме `panic=abort`, который завершает процесс).
+///
+/// # Safety
+///
+/// `request_json` должен быть либо `NULL`, либо валидным указателем на
+/// NUL-терминированную строку, действительную на всё время вызова.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn genitura_natal_chart_json(request_json: *const c_char) -> *mut c_char {
+    catch_ffi(|| match build_response(request_json) {
+        Ok(json) => json_to_c_string(json),
+        Err(error) => error_to_c_string(error.kind, &error.message),
+    })
+}
+
+/// Освобождает строку, полученную из [`genitura_version`] или
+/// [`genitura_natal_chart_json`].
+///
+/// `NULL` допускается и игнорируется. Повторный вызов с уже освобождённым
+/// указателем или указателем из другого источника — неопределённое поведение.
+///
+/// # Safety
+///
+/// `ptr` должен быть либо `NULL`, либо указателем, ранее возвращённым
+/// функциями этого крейта и ещё не освобождённым.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn genitura_string_free(ptr: *mut c_char) {
+    if ptr.is_null() {
+        return;
+    }
+    // SAFETY: контракт функции гарантирует, что ptr получен из
+    // CString::into_raw в этом крейте и не был освобождён ранее.
+    unsafe {
+        drop(CString::from_raw(ptr));
+    }
+}
+
+fn build_response(request_json: *const c_char) -> Result<String, ResponseError> {
+    if request_json.is_null() {
+        return Err(ResponseError::new(
+            "null_pointer",
+            "request_json must not be null",
+        ));
+    }
+    // SAFETY: вызывающий передал ненулевой указатель на NUL-терминированную
+    // строку, действительную на время вызова (см. контракт функции).
+    let bytes = unsafe { CStr::from_ptr(request_json) }.to_bytes();
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| ResponseError::new("invalid_utf8", "request_json is not valid UTF-8"))?;
+    build_response_from_str(text)
+}
+
+fn build_response_from_str(text: &str) -> Result<String, ResponseError> {
+    let value: Value = serde_json::from_str(text)
+        .map_err(|error| ResponseError::new("invalid_json", format!("invalid JSON: {error}")))?;
+    let Some(object) = value.as_object() else {
+        return Err(invalid_request("request must be a JSON object"));
+    };
+    match object.get("schema_version") {
+        None => return Err(invalid_request("missing field `schema_version`")),
+        Some(version) => match version.as_u64() {
+            Some(1) => {}
+            Some(other) => {
+                return Err(ResponseError::new(
+                    "unsupported_schema_version",
+                    format!("unsupported schema_version {other}; expected 1"),
+                ));
+            }
+            None => {
+                return Err(invalid_request(
+                    "schema_version must be an unsigned integer",
+                ));
+            }
+        },
+    }
+    let request: Request = serde_json::from_value(value)
+        .map_err(|error| invalid_request(format!("invalid request: {error}")))?;
+    if request.schema_version != SCHEMA_VERSION {
+        return Err(ResponseError::new(
+            "unsupported_schema_version",
+            format!(
+                "unsupported schema_version {}; expected 1",
+                request.schema_version
+            ),
+        ));
+    }
+    let data_dir = request
+        .data_dir
+        .as_deref()
+        .filter(|path| !path.as_os_str().is_empty())
+        .ok_or_else(|| {
+            ResponseError::new(
+                "missing_data_dir",
+                "data_dir is required to compute a chart",
+            )
+        })?;
+    let chart = compute_chart(&request, data_dir)?;
+    let response = SuccessResponse {
+        schema_version: SCHEMA_VERSION,
+        ok: true,
+        chart: &chart,
+        warnings: chart.warnings(),
+    };
+    serde_json::to_string(&response).map_err(|error| {
+        ResponseError::new(
+            "serialization_error",
+            format!("failed to serialize response: {error}"),
+        )
+    })
+}
+
+#[cfg(feature = "octant")]
+fn compute_chart(request: &Request, data_dir: &Path) -> Result<NatalChart, ResponseError> {
+    const VSOP87_PLANETS: [Body; 7] = [
+        Body::Mercury,
+        Body::Venus,
+        Body::Mars,
+        Body::Jupiter,
+        Body::Saturn,
+        Body::Uranus,
+        Body::Neptune,
+    ];
+
+    let mut config = OctantConfig::default();
+    if request.use_vsop87_for_all_planets {
+        for body in VSOP87_PLANETS {
+            config
+                .set_theory(body, PlanetTheory::Vsop87)
+                .map_err(map_config_error)?;
+        }
+    }
+    for (&body, theory) in &request.planet_theories {
+        config
+            .set_theory(body, theory.to_planet_theory())
+            .map_err(map_config_error)?;
+    }
+    for &body in &request.exclude_bodies {
+        config.set_without_body(body).map_err(map_config_error)?;
+    }
+
+    let ephemeris = OctantEphemeris::open_with_config(data_dir, &config).map_err(|error| {
+        // Display у Error не содержит путь data_dir (адаптер Octant
+        // санитизирует ошибки загрузки данных).
+        ResponseError::new("data_error", error.to_string())
+    })?;
+    let options = request.options.clone().unwrap_or_default();
+    NatalChart::compute(&ephemeris, &request.birth, &options)
+        .map_err(|error| ResponseError::new("calculation_error", error.to_string()))
+}
+
+#[cfg(not(feature = "octant"))]
+fn compute_chart(_request: &Request, _data_dir: &Path) -> Result<NatalChart, ResponseError> {
+    Err(ResponseError::new(
+        "octant_unavailable",
+        "chart calculation requires the `octant` feature of genitura-ffi",
+    ))
+}
+
+#[cfg(feature = "octant")]
+fn map_config_error(error: Error) -> ResponseError {
+    invalid_request(format!("invalid Octant configuration: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panic_is_caught_and_returned_as_json_error() {
+        let pointer = catch_ffi(|| panic!("simulated panic"));
+        assert!(!pointer.is_null());
+        // SAFETY: pointer returned by catch_ffi is a valid allocated C string.
+        let text = unsafe { CStr::from_ptr(pointer) }
+            .to_str()
+            .expect("error response is UTF-8")
+            .to_owned();
+        // SAFETY: pointer was returned by catch_ffi and is freed once.
+        unsafe { genitura_string_free(pointer) };
+        let value: Value = serde_json::from_str(&text).expect("error response is JSON");
+        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["kind"], "panic");
+    }
+
+    #[test]
+    fn null_free_is_noop() {
+        // SAFETY: NULL is explicitly accepted and ignored by the contract.
+        unsafe { genitura_string_free(std::ptr::null_mut()) };
+    }
+}

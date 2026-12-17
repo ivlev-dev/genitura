@@ -87,6 +87,41 @@ jobs:
       - name: Cargo checks (${{ matrix.name }})
         run: ${{ matrix.command }}
 
+  ffi:
+    name: FFI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+          build-warnings: ""
+          cache-key: ffi
+      - name: Test FFI (default features)
+        run: cargo test -p genitura-ffi --locked
+      - name: Test FFI (without octant)
+        run: cargo test -p genitura-ffi --no-default-features --locked
+      - name: Build FFI libraries
+        run: cargo build -p genitura-ffi --locked
+
+  wasm:
+    name: WASM check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: 1.100.1
+          build-warnings: ""
+          cache-key: wasm
+      - name: Add wasm32-unknown-unknown target
+        run: rustup target add wasm32-unknown-unknown
+      - name: Check genitura on wasm32-unknown-unknown (without Octant)
+        run: |
+          cargo check -p genitura --target wasm32-unknown-unknown --no-default-features --features std --locked
+          cargo check -p genitura --target wasm32-unknown-unknown --no-default-features --features std,serde --locked
+
   msrv:
     name: MSRV (1.85.0)
     runs-on: ubuntu-latest
