@@ -9,6 +9,24 @@
 Разделы ниже фиксируют этапы v0.2 и v0.3, реализованные и подключённые к
 фасаду; после повышения версии они станут `[0.2.0]` и `[0.3.0]`.
 
+### Исправлено — утечка памяти при десериализации `Provenance`
+
+- **`genitura-core`:** `EphemerisInfo` и `ModelVersions` хранят поля как
+  owned-строки (`String`; `revision: Option<String>`) вместо `&'static str`.
+  Serde-десериализация больше не использует `leak_static_str`/`Box::leak` и
+  не оставляет строки из входного JSON в памяти навсегда (утечка, найденная
+  fuzz-целью `serde_types`; репро
+  `fuzz/regressions/serde_types_provenance_leak` оставлен регрессионным
+  тестом). Валидация непустых строк и лимита 256 байт, а также JSON-формат
+  `Provenance` сохранены.
+- **Изменения API (`genitura-core`):** конструкторы `EphemerisInfo::new` и
+  `ModelVersions::new` принимают строки через `impl Into<String>`
+  (`revision` — `Option<&str>`); геттеры `engine()`, `model()`,
+  `raw_frame()`, `raw_time_scale()` и геттеры `ModelVersions` возвращают
+  `&str`, `revision()` — `Option<&str>` (вместо `&'static str`). Поле
+  `engine` ошибок `EphemerisError::{UnsupportedBody, InvalidOutput, Backend}`
+  стало `String`, чтобы сохранять произвольный идентификатор движка.
+
 ### Добавлено — истинная (оскулирующая) Лилит
 
 - **Модель (`genitura-core`):** `LilithKind` расширен вариантом `True`

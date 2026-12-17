@@ -156,7 +156,7 @@ fn map_ephemeris(error: EphemerisError) -> Error {
 fn invalid_output(ephemeris: &dyn Ephemeris, body: Body) -> Error {
     Error::Ephemeris(EphemerisError::InvalidOutput {
         body,
-        engine: ephemeris.info().engine(),
+        engine: ephemeris.info().engine().to_owned(),
     })
 }
 
@@ -228,7 +228,7 @@ fn solve_light_time(
     // Если заданное число итераций не сошлось, возвращаем ошибку бэкенда
     // (не выдаём частичный результат за валидный).
     Err(Error::Ephemeris(EphemerisError::Backend {
-        engine: ephemeris.info().engine(),
+        engine: ephemeris.info().engine().to_owned(),
         message: "light-time iteration did not converge".to_string(),
     }))
 }

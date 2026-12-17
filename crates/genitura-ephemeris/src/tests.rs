@@ -52,7 +52,7 @@ impl Ephemeris for TestEphemeris {
         BarycentricState::new([time.to_jd(), 10.0, 0.0], [0.5, 0.0, 0.0]).map_err(|_| {
             EphemerisError::InvalidOutput {
                 body: Body::Moon,
-                engine: self.info.engine(),
+                engine: self.info.engine().to_owned(),
             }
         })
     }
@@ -61,7 +61,7 @@ impl Ephemeris for TestEphemeris {
         let Some(info) = self.body_info(body) else {
             return Err(EphemerisError::UnsupportedBody {
                 body,
-                engine: self.info.engine(),
+                engine: self.info.engine().to_owned(),
             });
         };
         let validity = info.validity();
@@ -91,7 +91,7 @@ impl Ephemeris for TestEphemeris {
         if self.body_info(body).is_none() {
             return Err(EphemerisError::UnsupportedBody {
                 body,
-                engine: self.info.engine(),
+                engine: self.info.engine().to_owned(),
             });
         }
         for (slot, time) in out.iter_mut().zip(times) {
@@ -127,7 +127,7 @@ impl Ephemeris for TestEphemeris {
             if self.body_info(*body).is_none() {
                 return Err(EphemerisError::UnsupportedBody {
                     body: *body,
-                    engine: self.info.engine(),
+                    engine: self.info.engine().to_owned(),
                 });
             }
         }
@@ -364,7 +364,7 @@ fn errors_are_typed_and_messages_do_not_echo_unbounded_backend_text() {
         error,
         EphemerisError::UnsupportedBody {
             body: Body::Pluto,
-            engine: "test",
+            engine: "test".to_owned(),
         }
     );
 
@@ -376,7 +376,7 @@ fn errors_are_typed_and_messages_do_not_echo_unbounded_backend_text() {
 
     let long_message = "x".repeat(1_000);
     let backend = EphemerisError::Backend {
-        engine: "test",
+        engine: "test".to_owned(),
         message: long_message,
     };
     let rendered = backend.to_string();

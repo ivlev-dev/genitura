@@ -599,6 +599,99 @@ fn core_serde_rejects_tampered_json() {
 }
 
 #[test]
+fn provenance_long_strings_roundtrip_and_limits() {
+    let long = "x".repeat(256);
+    let engine = EphemerisInfo::new(
+        long.clone(),
+        long.clone(),
+        Some(&long),
+        long.clone(),
+        long.clone(),
+    )
+    .expect("256-byte provenance fields are valid");
+    assert_eq!(engine.revision(), Some(long.as_str()));
+    let models = ModelVersions::new(
+        long.clone(),
+        long.clone(),
+        long.clone(),
+        long.clone(),
+        long.clone(),
+        long.clone(),
+        long.clone(),
+    )
+    .expect("256-byte model versions are valid");
+    let provenance = Provenance::new(engine.clone(), models.clone());
+
+    assert_roundtrip(&engine);
+    assert_roundtrip(&models);
+    assert_roundtrip(&provenance);
+    let restored: Provenance = roundtrip(&provenance);
+    assert_eq!(restored.engine().model(), long);
+    assert_eq!(restored.engine().revision(), Some(long.as_str()));
+    assert_eq!(restored.models().tzdb(), long);
+
+    let engine_without_revision = EphemerisInfo::new(
+        "octant",
+        "VSOP87E+ELP2000-82B",
+        None,
+        "BarycentricEclipticJ2000",
+        "TDB",
+    )
+    .expect("revision is optional");
+    assert_roundtrip(&engine_without_revision);
+    assert_eq!(roundtrip(&engine_without_revision).revision(), None);
+
+    let too_long = "x".repeat(257);
+    let engine_json = serde_json::to_value(&engine).unwrap();
+    for key in ["engine", "model", "revision", "raw_frame", "raw_time_scale"] {
+        let mut value = engine_json.clone();
+        value[key] = json!("");
+        assert_value_err::<EphemerisInfo>(&value);
+        let mut value = engine_json.clone();
+        value[key] = json!(too_long);
+        assert_value_err::<EphemerisInfo>(&value);
+    }
+    let mut value = engine_json.clone();
+    value["extra"] = json!("field");
+    assert_value_err::<EphemerisInfo>(&value);
+    let mut value = engine_json;
+    value.as_object_mut().unwrap().remove("model");
+    assert_value_err::<EphemerisInfo>(&value);
+
+    let models_json = serde_json::to_value(&models).unwrap();
+    for key in [
+        "precession",
+        "nutation",
+        "earth_rotation",
+        "aberration",
+        "frame_bias",
+        "delta_t",
+        "tzdb",
+    ] {
+        let mut value = models_json.clone();
+        value[key] = json!("");
+        assert_value_err::<ModelVersions>(&value);
+        let mut value = models_json.clone();
+        value[key] = json!(too_long);
+        assert_value_err::<ModelVersions>(&value);
+    }
+    let mut value = models_json.clone();
+    value["extra"] = json!("field");
+    assert_value_err::<ModelVersions>(&value);
+    let mut value = models_json;
+    value.as_object_mut().unwrap().remove("tzdb");
+    assert_value_err::<ModelVersions>(&value);
+
+    let provenance_json = serde_json::to_value(&provenance).unwrap();
+    let mut value = provenance_json.clone();
+    value["extra"] = json!(1);
+    assert_value_err::<Provenance>(&value);
+    let mut value = provenance_json;
+    value.as_object_mut().unwrap().remove("engine");
+    assert_value_err::<Provenance>(&value);
+}
+
+#[test]
 fn time_types_roundtrip_and_validate() {
     let civil_time = CivilDateTime::new(2024, 2, 29, 23, 59, 59)
         .unwrap()

@@ -404,7 +404,7 @@ impl OctantEphemeris {
         self.body_info_for(body)
             .ok_or(EphemerisError::UnsupportedBody {
                 body,
-                engine: ENGINE,
+                engine: ENGINE.to_owned(),
             })
     }
 
@@ -509,7 +509,7 @@ impl Ephemeris for OctantEphemeris {
         let Some(moon_dataset) = datasets.moon.as_ref() else {
             return Err(EphemerisError::UnsupportedBody {
                 body: Body::Moon,
-                engine: ENGINE,
+                engine: ENGINE.to_owned(),
             });
         };
         let oct_time = to_octant_time(time)?;
@@ -742,7 +742,7 @@ fn eval_single(
             let Some(moon_dataset) = datasets.moon.as_ref() else {
                 return Err(EphemerisError::UnsupportedBody {
                     body,
-                    engine: ENGINE,
+                    engine: ENGINE.to_owned(),
                 });
             };
             let earth = datasets
@@ -761,13 +761,13 @@ fn eval_single(
         _ => {
             let theory = config.theory(body).ok_or(EphemerisError::UnsupportedBody {
                 body,
-                engine: ENGINE,
+                engine: ENGINE.to_owned(),
             })?;
             match theory {
                 PlanetTheory::Vsop87 => {
                     let octant_body = vsop_body(body).ok_or(EphemerisError::UnsupportedBody {
                         body,
-                        engine: ENGINE,
+                        engine: ENGINE.to_owned(),
                     })?;
                     let state = datasets
                         .vsop
@@ -779,7 +779,7 @@ fn eval_single(
                     let octant_body =
                         planetary_body(body).ok_or(EphemerisError::UnsupportedBody {
                             body,
-                            engine: ENGINE,
+                            engine: ENGINE.to_owned(),
                         })?;
                     let planetary_dataset = datasets
                         .planetary(theory)
@@ -830,7 +830,7 @@ fn eval_states_into(
             let Some(moon_dataset) = datasets.moon.as_ref() else {
                 return Err(EphemerisError::UnsupportedBody {
                     body,
-                    engine: ENGINE,
+                    engine: ENGINE.to_owned(),
                 });
             };
             let mut earth_raw = vec![zero_cartesian_state(); oct_times.len()];
@@ -851,13 +851,13 @@ fn eval_states_into(
         _ => {
             let theory = config.theory(body).ok_or(EphemerisError::UnsupportedBody {
                 body,
-                engine: ENGINE,
+                engine: ENGINE.to_owned(),
             })?;
             match theory {
                 PlanetTheory::Vsop87 => {
                     let octant_body = vsop_body(body).ok_or(EphemerisError::UnsupportedBody {
                         body,
-                        engine: ENGINE,
+                        engine: ENGINE.to_owned(),
                     })?;
                     eval_vsop_batch(
                         datasets,
@@ -873,7 +873,7 @@ fn eval_states_into(
                     let octant_body =
                         planetary_body(body).ok_or(EphemerisError::UnsupportedBody {
                             body,
-                            engine: ENGINE,
+                            engine: ENGINE.to_owned(),
                         })?;
                     let planetary_dataset = datasets
                         .planetary(theory)
@@ -1142,7 +1142,7 @@ fn out_of_validity(
 
 fn backend(message: &'static str) -> EphemerisError {
     EphemerisError::Backend {
-        engine: ENGINE,
+        engine: ENGINE.to_owned(),
         message: message.to_owned(),
     }
 }
@@ -1212,7 +1212,7 @@ fn map_planetary_eval_error(
     match error {
         octant::planetary::EvalError::UnsupportedBody { .. } => EphemerisError::UnsupportedBody {
             body,
-            engine: ENGINE,
+            engine: ENGINE.to_owned(),
         },
         octant::planetary::EvalError::OutOfRange { jd, .. } => {
             let requested = JulianDate::<Tdb>::from_jd(jd).unwrap_or(requested);
@@ -1237,7 +1237,7 @@ fn to_barycentric(
 ) -> Result<BarycentricState, EphemerisError> {
     BarycentricState::new(position, velocity).map_err(|_| EphemerisError::InvalidOutput {
         body,
-        engine: ENGINE,
+        engine: ENGINE.to_owned(),
     })
 }
 
@@ -1297,15 +1297,15 @@ mod tests {
                 to_barycentric(Body::Sun, [bad, 0.0, 0.0], [0.0; 3]),
                 Err(EphemerisError::InvalidOutput {
                     body: Body::Sun,
-                    engine: "octant"
-                })
+                    engine
+                }) if engine == "octant"
             ));
             assert!(matches!(
                 to_barycentric(Body::Moon, [0.0; 3], [0.0, bad, 0.0]),
                 Err(EphemerisError::InvalidOutput {
                     body: Body::Moon,
-                    engine: "octant"
-                })
+                    engine
+                }) if engine == "octant"
             ));
         }
 
@@ -1322,8 +1322,8 @@ mod tests {
             to_barycentric(Body::Moon, position, velocity),
             Err(EphemerisError::InvalidOutput {
                 body: Body::Moon,
-                engine: "octant"
-            })
+                engine
+            }) if engine == "octant"
         ));
     }
 
@@ -1401,8 +1401,8 @@ mod tests {
             unsupported,
             EphemerisError::UnsupportedBody {
                 body: Body::Pluto,
-                engine: "octant"
-            }
+                engine
+            } if engine == "octant"
         ));
 
         let degenerate = map_planetary_eval_error(
@@ -1416,8 +1416,8 @@ mod tests {
         );
         assert!(matches!(
             degenerate,
-            EphemerisError::Backend { engine: "octant", message }
-                if message == "degenerate orbital elements"
+            EphemerisError::Backend { engine, message }
+                if engine == "octant" && message == "degenerate orbital elements"
         ));
     }
 }

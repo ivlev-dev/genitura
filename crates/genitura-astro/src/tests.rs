@@ -827,7 +827,7 @@ impl FixtureEphemeris {
         } else {
             Err(EphemerisError::UnsupportedBody {
                 body,
-                engine: self.info.engine(),
+                engine: self.info.engine().to_owned(),
             })
         }
     }
@@ -837,7 +837,7 @@ impl FixtureEphemeris {
             .body_info(body)
             .ok_or(EphemerisError::UnsupportedBody {
                 body,
-                engine: self.info.engine(),
+                engine: self.info.engine().to_owned(),
             })?;
         let validity = info.validity();
         if validity.contains(time) {
@@ -874,7 +874,7 @@ impl Ephemeris for FixtureEphemeris {
         let (position, velocity) = self.earth_parts(time);
         BarycentricState::new(position, velocity).map_err(|_| EphemerisError::InvalidOutput {
             body: Body::Sun,
-            engine: self.info.engine(),
+            engine: self.info.engine().to_owned(),
         })
     }
 
@@ -894,7 +894,7 @@ impl Ephemeris for FixtureEphemeris {
         BarycentricState::new(position, entry.geo_velocity_au_per_day).map_err(|_| {
             EphemerisError::InvalidOutput {
                 body: Body::Moon,
-                engine: self.info.engine(),
+                engine: self.info.engine().to_owned(),
             }
         })
     }
@@ -922,7 +922,7 @@ impl Ephemeris for FixtureEphemeris {
         ];
         BarycentricState::new(position, velocity).map_err(|_| EphemerisError::InvalidOutput {
             body,
-            engine: self.info.engine(),
+            engine: self.info.engine().to_owned(),
         })
     }
 
@@ -1211,13 +1211,13 @@ impl Ephemeris for StaticEphemeris {
                 crate::topocentric::moon_barycentric(self.earth, self.moon_geo).map_err(|_| {
                     EphemerisError::InvalidOutput {
                         body,
-                        engine: self.info.engine(),
+                        engine: self.info.engine().to_owned(),
                     }
                 })
             }
             _ => Err(EphemerisError::UnsupportedBody {
                 body,
-                engine: self.info.engine(),
+                engine: self.info.engine().to_owned(),
             }),
         }
     }

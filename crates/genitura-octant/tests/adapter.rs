@@ -685,8 +685,8 @@ fn batches_match_single_and_leave_output_untouched_on_errors() {
         ephemeris.states_into(Body::Pluto, &times[..2], &mut guarded),
         Err(EphemerisError::UnsupportedBody {
             body: Body::Pluto,
-            engine: "octant"
-        })
+            engine
+        }) if engine == "octant"
     ));
     assert_eq!(guarded, [sentinel; 2]);
 
@@ -720,8 +720,8 @@ fn batches_match_single_and_leave_output_untouched_on_errors() {
         ephemeris.states_for_bodies_into(&pluto_only, &times, &mut guarded),
         Err(EphemerisError::UnsupportedBody {
             body: Body::Pluto,
-            engine: "octant"
-        })
+            engine
+        }) if engine == "octant"
     ));
     assert_eq!(guarded, vec![sentinel; times.len()]);
 

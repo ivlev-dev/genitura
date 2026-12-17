@@ -299,7 +299,7 @@ fn true_node_longitude_deg(ephemeris: &dyn Ephemeris, epoch: Epoch) -> Result<f6
     {
         return Err(Error::Ephemeris(EphemerisError::InvalidOutput {
             body: Body::Moon,
-            engine: ephemeris.info().engine(),
+            engine: ephemeris.info().engine().to_owned(),
         }));
     }
     let matrix = ecliptic_j2000_to_ecliptic_of_date_matrix(epoch.tt())?;
@@ -356,7 +356,7 @@ fn true_node_position(
 fn invalid_moon_output(ephemeris: &dyn Ephemeris) -> Error {
     Error::Ephemeris(EphemerisError::InvalidOutput {
         body: Body::Moon,
-        engine: ephemeris.info().engine(),
+        engine: ephemeris.info().engine().to_owned(),
     })
 }
 

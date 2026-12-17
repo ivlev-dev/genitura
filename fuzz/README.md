@@ -73,35 +73,34 @@ Seed-корпус `fuzz/corpus/` сгенерирован из публично�
 использовалась фича `octant` с `vendor/octant/data`; сами цели фаззинга
 `octant` не требуют.
 
-## Известная находка: утечка памяти при десериализации `Provenance`
+## Исправленная находка: утечка памяти при десериализации `Provenance`
 
 При первом же прогоне `serde_types`, `serde_natal_chart` и `serde_vedic`
-LeakSanitizer обнаруживает утечку: `genitura-core::provenance`
+LeakSanitizer обнаруживал утечку: `genitura-core::provenance`
 (`crates/genitura-core/src/provenance.rs`) в `TryFrom<EphemerisInfoRaw>` и
-`TryFrom<ModelVersionsRaw>` использует `leak_static_str` → `Box::leak` для
+`TryFrom<ModelVersionsRaw>` использовал `leak_static_str` → `Box::leak` для
 каждой строки. Каждая успешная десериализация `Provenance` / `EphemerisInfo`
 / `ModelVersions` (в том числе через `NatalChart`, `BirthData`-производные и
-прогнозные/ведические типы, содержащие `Provenance`) навсегда оставляет в
-памяти строки из входного JSON. На недоверенном JSON это неограниченный рост
-памяти (DoS); runtime-код в рамках задачи фаззинга не менялся.
+прогнозные/ведические типы, содержащие `Provenance`) навсегда оставляла в
+памяти строки из входного JSON; на недоверенном JSON это был неограниченный
+рост памяти (DoS).
 
-Минимальный репро лежит в `fuzz/regressions/serde_types_provenance_leak`
-(селектор `11` + валидный JSON `Provenance`):
+**Исправлено:** `EphemerisInfo` и `ModelVersions` хранят owned-строки
+(`String`), serde-десериализация валидирует их без `Box::leak`, `leak_static_str`
+удалён. Минимальный репро
+`fuzz/regressions/serde_types_provenance_leak` (селектор `11` + валидный
+JSON `Provenance`) оставлен как регрессионный тест и теперь должен
+прогоняться с включённым LeakSanitizer:
 
 ```bash
-# Ожидаемо падает с exit 77 и отчётом LeakSanitizer:
+# Ожидаемо: без ошибок LeakSanitizer (exit 0; обычный -runs=1 / остановка вручную).
 cargo +nightly fuzz run serde_types fuzz/regressions/serde_types_provenance_leak
+# Явное включение детектора утечек (значение по умолчанию для ASan-сборок):
+ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run serde_types fuzz/regressions/serde_types_provenance_leak
 ```
 
-Чтобы фаззить паники/инварианты, не натыкаясь на известную утечку,
-отключайте детектор утечек на время прогона (это не исправляет баг):
-
-```bash
-ASAN_OPTIONS=detect_leaks=0 cargo +nightly fuzz run serde_types -- -detect_leaks=0 -runs=1000
-```
-
-После исправления утечки регрессионный вход должен прогоняться с обычными
-настройками (без `detect_leaks=0`).
+`detect_leaks=0` больше не требуется; его можно использовать лишь как
+временный обход при отладке сторонних проблем, а не для этой цели.
 
 ## Прочее
 

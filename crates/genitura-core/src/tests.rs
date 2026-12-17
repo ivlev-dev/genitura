@@ -731,6 +731,56 @@ fn provenance_exposes_metadata_through_getters() {
 }
 
 #[test]
+fn provenance_constructors_store_owned_strings_and_enforce_limits() {
+    let long = "x".repeat(256);
+    let engine = EphemerisInfo::new(
+        long.clone(),
+        long.clone(),
+        Some(&long),
+        long.clone(),
+        long.clone(),
+    )
+    .expect("256-byte fields are accepted");
+    assert_eq!(engine.engine(), long);
+    assert_eq!(engine.model(), long);
+    assert_eq!(engine.revision(), Some(long.as_str()));
+    assert_eq!(engine.raw_frame(), long);
+    assert_eq!(engine.raw_time_scale(), long);
+
+    let models = ModelVersions::new(
+        long.clone(),
+        long.clone(),
+        long.clone(),
+        long.clone(),
+        long.clone(),
+        long.clone(),
+        long.clone(),
+    )
+    .expect("256-byte fields are accepted");
+    assert_eq!(models.precession(), long);
+    assert_eq!(models.nutation(), long);
+    assert_eq!(models.earth_rotation(), long);
+    assert_eq!(models.aberration(), long);
+    assert_eq!(models.frame_bias(), long);
+    assert_eq!(models.delta_t(), long);
+    assert_eq!(models.tzdb(), long);
+
+    let too_long = "x".repeat(257);
+    assert!(matches!(
+        EphemerisInfo::new(too_long.clone(), "model", None, "frame", "TDB"),
+        Err(Error::Input(InputError::InvalidValue { .. }))
+    ));
+    assert!(matches!(
+        EphemerisInfo::new("engine", "model", Some(&too_long), "frame", "TDB"),
+        Err(Error::Input(InputError::InvalidValue { .. }))
+    ));
+    assert!(matches!(
+        ModelVersions::new(too_long.clone(), "b", "c", "d", "e", "f", "g"),
+        Err(Error::Input(InputError::InvalidValue { .. }))
+    ));
+}
+
+#[test]
 fn julian_date_requires_finite_value() {
     let jd = JulianDate::<Tdb>::from_jd(2_451_545.0).expect("finite JD");
     assert_eq!(jd.to_jd(), 2_451_545.0);
@@ -756,7 +806,7 @@ fn warnings_and_errors_display_without_panicking() {
     assert!(warning.to_string().contains("Placidus"));
     let error = Error::Ephemeris(EphemerisError::UnsupportedBody {
         body: Body::Pluto,
-        engine: "octant",
+        engine: "octant".to_owned(),
     });
     assert!(error.to_string().contains("Pluto"));
     assert!(std::error::Error::source(&error).is_some());

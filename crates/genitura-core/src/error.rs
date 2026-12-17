@@ -194,7 +194,7 @@ pub enum EphemerisError {
         /// Запрошенное тело.
         body: Body,
         /// Идентификатор движка.
-        engine: &'static str,
+        engine: String,
     },
     /// Запрошенный момент вне включительного окна валидности тела.
     OutOfValidity {
@@ -219,12 +219,12 @@ pub enum EphemerisError {
         /// Тело, для которого получен некорректный вывод.
         body: Body,
         /// Идентификатор движка.
-        engine: &'static str,
+        engine: String,
     },
     /// Внутренняя ошибка бэкенда.
     Backend {
         /// Идентификатор движка.
-        engine: &'static str,
+        engine: String,
         /// Текст ошибки бэкенда.
         message: String,
     },

@@ -1876,7 +1876,7 @@ impl SyntheticEphemeris {
     fn synthetic_error(&self, body: Body) -> EphemerisError {
         EphemerisError::InvalidOutput {
             body,
-            engine: self.info.engine(),
+            engine: self.info.engine().to_owned(),
         }
     }
 }
@@ -1913,7 +1913,7 @@ impl Ephemeris for SyntheticEphemeris {
         let Some(info) = self.body_info(body) else {
             return Err(EphemerisError::UnsupportedBody {
                 body,
-                engine: self.info.engine(),
+                engine: self.info.engine().to_owned(),
             });
         };
         let validity = info.validity();
@@ -1943,7 +1943,7 @@ impl Ephemeris for SyntheticEphemeris {
         if self.body_info(body).is_none() {
             return Err(EphemerisError::UnsupportedBody {
                 body,
-                engine: self.info.engine(),
+                engine: self.info.engine().to_owned(),
             });
         }
         for (slot, &time) in out.iter_mut().zip(times) {
@@ -1976,7 +1976,7 @@ impl Ephemeris for SyntheticEphemeris {
             if self.body_info(body).is_none() {
                 return Err(EphemerisError::UnsupportedBody {
                     body,
-                    engine: self.info.engine(),
+                    engine: self.info.engine().to_owned(),
                 });
             }
         }

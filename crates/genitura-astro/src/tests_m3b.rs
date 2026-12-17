@@ -470,7 +470,7 @@ impl Ephemeris for MoonFixtureEphemeris {
     fn earth_state(&self, _time: JulianDate<Tdb>) -> Result<BarycentricState, EphemerisError> {
         Err(EphemerisError::UnsupportedBody {
             body: Body::Moon,
-            engine: self.info.engine(),
+            engine: self.info.engine().to_owned(),
         })
     }
 
@@ -487,7 +487,7 @@ impl Ephemeris for MoonFixtureEphemeris {
         } else {
             Err(EphemerisError::UnsupportedBody {
                 body,
-                engine: self.info.engine(),
+                engine: self.info.engine().to_owned(),
             })
         }
     }
@@ -998,7 +998,7 @@ fn horizon_events_polar_day_and_night() {
         ) -> Result<BarycentricState, EphemerisError> {
             Err(EphemerisError::UnsupportedBody {
                 body: Body::Moon,
-                engine: self.info.engine(),
+                engine: self.info.engine().to_owned(),
             })
         }
         fn state(
@@ -1011,7 +1011,7 @@ fn horizon_events_polar_day_and_night() {
             } else {
                 Err(EphemerisError::UnsupportedBody {
                     body,
-                    engine: self.info.engine(),
+                    engine: self.info.engine().to_owned(),
                 })
             }
         }

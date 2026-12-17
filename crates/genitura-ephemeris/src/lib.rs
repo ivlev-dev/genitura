@@ -317,7 +317,7 @@ pub trait Ephemeris: Send + Sync {
         ];
         BarycentricState::new(position, velocity).map_err(|_| EphemerisError::InvalidOutput {
             body: Body::Moon,
-            engine: self.info().engine(),
+            engine: self.info().engine().to_owned(),
         })
     }
 
