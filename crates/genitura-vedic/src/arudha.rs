@@ -9,13 +9,19 @@
 //!
 //! Скорпион и Водолей имеют соуправителей (Марс/Кету и Сатурн/Раху); выбор
 //! задаётся [`CoLordPolicy`]. По умолчанию используются основные управители
-//! (`PrimaryOnly`: Марс и Сатурн), потому что полноценный движок силы планет
-//! в слой v0.2 не входит.
+//! (`PrimaryOnly`: Марс и Сатурн). Политика [`CoLordPolicy::Stronger`]
+//! сравнивает соуправителей упрощённым движком силы
+//! ([`crate::strength::co_lord_strength`]) и требует [`VedicChart`]: чистая
+//! функция [`arudha_padas_from_graha_signs`] без домов/аспектов возвращает
+//! [`Error::Input`] с полем `arudha.co_lord_policy`, а [`arudha_padas`]
+//! применяет движок. При равенстве баллов детерминированно выбирается
+//! основной управитель (Марс/Сатурн).
 
 use genitura_core::{Error, HouseNumber, InputError, Sign};
 
 use crate::chart::VedicChart;
 use crate::drishti::Graha;
+use crate::strength::co_lord_strength;
 use crate::{sign_from_index, sign_index};
 
 /// Режим расчёта арудха-пад (`vedic.md` §4.4).
@@ -50,9 +56,11 @@ pub enum CoLordPolicy {
         /// Управитель Водолея.
         aquarius: Graha,
     },
-    /// Выбор сильнейшего соуправителя. Для него нужен движок силы планет
-    /// (Шадбала/упрощённые школьные правила), которого в v0.2 нет; вызов
-    /// возвращает [`Error::Input`] с полем `arudha.co_lord_policy`.
+    /// Выбор сильнейшего соуправителя по упрощённому движку силы
+    /// ([`crate::strength::co_lord_strength`]; при равенстве — основной
+    /// управитель). Работает в [`arudha_padas`] по [`VedicChart`]; в
+    /// [`arudha_padas_from_graha_signs`] без домов/аспектов возвращает
+    /// [`Error::Input`] с полем `arudha.co_lord_policy`.
     Stronger,
 }
 
@@ -288,25 +296,33 @@ fn primary_lord(sign: Sign) -> Result<Graha, Error> {
     Ok(lord)
 }
 
-fn resolve_lord(sign: Sign, options: ArudhaOptions) -> Result<(Graha, bool), Error> {
+fn stronger_lord(sign: Sign, chart: Option<&VedicChart>) -> Result<Graha, Error> {
+    let Some(chart) = chart else {
+        return Err(Error::Input(InputError::InvalidValue {
+            field: "arudha.co_lord_policy",
+            message: "CoLordPolicy::Stronger requires VedicChart; use arudha_padas",
+        }));
+    };
+    Ok(co_lord_strength(chart, sign)?.selected())
+}
+
+fn resolve_lord(
+    sign: Sign,
+    options: ArudhaOptions,
+    chart: Option<&VedicChart>,
+) -> Result<(Graha, bool), Error> {
     match sign {
         Sign::Scorpio => match options.co_lord_policy {
             CoLordPolicy::PrimaryOnly => Ok((Graha::Mars, true)),
             CoLordPolicy::KetuRahu => Ok((Graha::Ketu, true)),
             CoLordPolicy::Explicit { scorpio, .. } => Ok((scorpio, true)),
-            CoLordPolicy::Stronger => Err(Error::Input(InputError::InvalidValue {
-                field: "arudha.co_lord_policy",
-                message: "CoLordPolicy::Stronger requires a planetary strength engine",
-            })),
+            CoLordPolicy::Stronger => Ok((stronger_lord(sign, chart)?, true)),
         },
         Sign::Aquarius => match options.co_lord_policy {
             CoLordPolicy::PrimaryOnly => Ok((Graha::Saturn, true)),
             CoLordPolicy::KetuRahu => Ok((Graha::Rahu, true)),
             CoLordPolicy::Explicit { aquarius, .. } => Ok((aquarius, true)),
-            CoLordPolicy::Stronger => Err(Error::Input(InputError::InvalidValue {
-                field: "arudha.co_lord_policy",
-                message: "CoLordPolicy::Stronger requires a planetary strength engine",
-            })),
+            CoLordPolicy::Stronger => Ok((stronger_lord(sign, chart)?, true)),
         },
         _ => Ok((primary_lord(sign)?, false)),
     }
@@ -336,18 +352,46 @@ fn validate_mode(options: ArudhaOptions) -> Result<(), Error> {
     }
 }
 
+fn compute_padas(
+    lagna_sign: Sign,
+    lookup: &[Option<Sign>; 9],
+    options: ArudhaOptions,
+    chart: Option<&VedicChart>,
+) -> Result<ArudhaPadas, Error> {
+    validate_mode(options)?;
+    let mut signs = [Sign::Aries; 12];
+    let mut co_lord_used = [None; 12];
+    let lagna = sign_index(lagna_sign);
+    for house_index in 0..12_usize {
+        let house_sign = sign_from_index((lagna + house_index as u8) % 12);
+        let (lord, is_co_lord) = resolve_lord(house_sign, options, chart)?;
+        let lord_sign =
+            lookup[graha_index(lord)].ok_or(Error::Input(InputError::InvalidValue {
+                field: "arudha.lord_sign",
+                message: "missing required graha sign",
+            }))?;
+        signs[house_index] = arudha_pada_for_sign(house_sign, lord_sign, options.apply_exception);
+        if is_co_lord {
+            co_lord_used[house_index] = Some(lord);
+        }
+    }
+    Ok(ArudhaPadas::new(signs, co_lord_used))
+}
+
 impl ArudhaPadas {
     /// Строит арудха-пады из знака Лагны и явных знаков грах (чистое ядро).
     ///
     /// Дома — целознаковые от `lagna_sign`. Если для требуемого управителя
     /// знак не передан или передан дважды, возвращается [`Error::Input`].
+    /// Политика [`CoLordPolicy::Stronger`] в этой функции недоступна (нет
+    /// домов/аспектов для движка силы) и возвращает [`Error::Input`] с полем
+    /// `arudha.co_lord_policy`; используйте [`arudha_padas`].
     pub fn from_graha_signs(
         lagna_sign: Sign,
         graha_signs: &[(Graha, Sign)],
         options: impl Into<ArudhaOptions>,
     ) -> Result<Self, Error> {
         let options = options.into();
-        validate_mode(options)?;
         let mut lookup = [None; 9];
         for &(graha, sign) in graha_signs {
             let slot = &mut lookup[graha_index(graha)];
@@ -359,25 +403,7 @@ impl ArudhaPadas {
             }
             *slot = Some(sign);
         }
-
-        let mut signs = [Sign::Aries; 12];
-        let mut co_lord_used = [None; 12];
-        let lagna = sign_index(lagna_sign);
-        for house_index in 0..12_usize {
-            let house_sign = sign_from_index((lagna + house_index as u8) % 12);
-            let (lord, is_co_lord) = resolve_lord(house_sign, options)?;
-            let lord_sign =
-                lookup[graha_index(lord)].ok_or(Error::Input(InputError::InvalidValue {
-                    field: "arudha.lord_sign",
-                    message: "missing required graha sign",
-                }))?;
-            signs[house_index] =
-                arudha_pada_for_sign(house_sign, lord_sign, options.apply_exception);
-            if is_co_lord {
-                co_lord_used[house_index] = Some(lord);
-            }
-        }
-        Ok(Self::new(signs, co_lord_used))
+        compute_padas(lagna_sign, &lookup, options, None)
     }
 }
 
@@ -398,7 +424,8 @@ pub fn arudha_padas_from_graha_signs(
 /// Знаки грах берутся из точек карты. Если в карте присутствуют оба варианта
 /// узлов (средние и истинные), используется первый в каноническом порядке
 /// точек (средние узлы). Для Скорпиона/Водолея применяется
-/// [`ArudhaOptions::co_lord_policy`].
+/// [`ArudhaOptions::co_lord_policy`], включая [`CoLordPolicy::Stronger`] по
+/// движку [`crate::strength::co_lord_strength`].
 pub fn arudha_padas(chart: &VedicChart, options: &ArudhaOptions) -> Result<ArudhaPadas, Error> {
     let mut lookup: [Option<Sign>; 9] = [None; 9];
     for point in chart.points() {
@@ -410,11 +437,5 @@ pub fn arudha_padas(chart: &VedicChart, options: &ArudhaOptions) -> Result<Arudh
             *slot = Some(point.sign());
         }
     }
-    let mut pairs = Vec::with_capacity(9);
-    for (index, sign) in lookup.iter().enumerate() {
-        if let Some(sign) = sign {
-            pairs.push((Graha::ALL[index], *sign));
-        }
-    }
-    arudha_padas_from_graha_signs(chart.lagna_sign(), &pairs, options)
+    compute_padas(chart.lagna_sign(), &lookup, *options, Some(chart))
 }

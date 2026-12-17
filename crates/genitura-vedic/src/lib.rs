@@ -4,7 +4,9 @@
 //! панчанга ([`mod@panchanga`]), удобное представление [`VedicChart`] над
 //! сидерической `NatalChart`, а также прогнозный слой v0.3 — даши
 //! ([`mod@dasha`]), гочара ([`mod@gochara`]) и Аштакаварга
-//! ([`mod@ashtakavarga`]).
+//! ([`mod@ashtakavarga`]). Шодхана/шодхья-пинда Аштакаварги вынесены в
+//! [`mod@ashtakavarga_shodhana`], а упрощённый движок силы для выбора
+//! соуправителей — в [`mod@strength`].
 //!
 //! Астрономия (эфемериды, айанамша, тропический/сидерический зодиак, дома)
 //! не дублируется: ведические правила применяются к готовым сидерическим
@@ -69,12 +71,14 @@ compile_error!("genitura-vedic requires the `std` feature; no_std is not support
 
 pub mod arudha;
 pub mod ashtakavarga;
+pub mod ashtakavarga_shodhana;
 pub mod chart;
 pub mod dasha;
 pub mod drishti;
 pub mod gochara;
 pub mod nakshatra;
 pub mod panchanga;
+pub mod strength;
 pub mod sudarshana;
 pub mod sudarshana_dasha;
 pub mod upagraha;
@@ -89,6 +93,13 @@ pub use ashtakavarga::{
     ASHTAKAVARGA_SAV_WITH_LAGNA_TOTAL, Ashtakavarga, AshtakavargaChecks, AshtakavargaOptions,
     AshtakavargaPlanet, AshtakavargaTables, AshtakavargaTradition, ashtakavarga,
     ashtakavarga_from_signs, ashtakavarga_with_options,
+};
+pub use ashtakavarga_shodhana::{
+    AshtakavargaReductionOptions, SHODHYA_GRAHA_MULTIPLIERS, SHODHYA_RASI_MULTIPLIERS,
+    ShodhanaAshtakavarga, ShodhanaChecks, ShodhanaOptions, ShodhyaPinda, TrikonaZeroRule,
+    ashtakavarga_with_shodhana, ekadhipati_shodhana_row, graha_signs_from_chart,
+    occupied_signs_from_chart, shodhana, shodhana_from_chart, shodhya_pinda, shodhya_pindas,
+    trikona_shodhana_row,
 };
 pub use chart::{VedicChart, VedicOptions, VedicPoint};
 pub use dasha::{
@@ -115,6 +126,10 @@ pub use nakshatra::{
 pub use panchanga::{
     Karana, Paksha, Panchanga, PanchangaOptions, Tithi, Yoga, panchanga, panchanga_from_longitudes,
     panchanga_from_longitudes_with_vara, panchanga_with_options, panchanga_with_vara,
+};
+pub use strength::{
+    CoLordStrength, GrahaDignity, GrahaStrength, StrengthFactor, StrengthFactorKind,
+    StrengthReason, co_lord_strength, graha_strength,
 };
 pub use sudarshana::{SudarshanaChart, SudarshanaPoint, SudarshanaWheel, sudarshana_chart};
 pub use sudarshana_dasha::{
