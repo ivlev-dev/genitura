@@ -78,6 +78,8 @@ use crate::houses::{Angles, angles as compute_angles, houses as compute_houses};
 const FULL_TURN_DEG: f64 = 360.0;
 const HALF_TURN_DEG: f64 = 180.0;
 const ASPECT_ORB_EPSILON: f64 = 1e-12;
+#[cfg(feature = "parallel")]
+const PARALLEL_BATCH_THRESHOLD: usize = 64;
 
 const BODIES_IN_ORDER: [Body; 10] = [
     Body::Sun,
@@ -344,11 +346,18 @@ impl NatalChart {
         })
     }
 
-    /// Последовательно рассчитывает карты для набора рождений.
+    /// Рассчитывает карты для набора рождений.
     ///
     /// Пустой срез возвращает `Ok(vec![])` без обращения к эфемериде.
     /// Результаты сохраняют порядок входов; при ошибке любого элемента
     /// возвращается ошибка без частичного результата.
+    ///
+    /// С включённой фичей `parallel` батчи из 64 и более рождений
+    /// рассчитываются параллельно через `rayon` (порог 64, глобальный пул
+    /// не настраивается); при меньшем размере и без фичи расчёт
+    /// последовательный. Каждый элемент считается той же функцией
+    /// [`NatalChart::compute`], поэтому результат детерминирован и совпадает
+    /// с последовательным расчётом.
     pub fn batch(
         ephemeris: &dyn Ephemeris,
         births: &[BirthData],
@@ -356,6 +365,14 @@ impl NatalChart {
     ) -> Result<Vec<Self>, Error> {
         if births.is_empty() {
             return Ok(Vec::new());
+        }
+        #[cfg(feature = "parallel")]
+        if births.len() >= PARALLEL_BATCH_THRESHOLD {
+            use rayon::prelude::*;
+            return births
+                .par_iter()
+                .map(|birth| Self::compute(ephemeris, birth, options))
+                .collect();
         }
         let mut charts = Vec::with_capacity(births.len());
         for birth in births {

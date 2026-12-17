@@ -21,6 +21,7 @@ std = [
 octant = ["dep:genitura-octant", "genitura-octant/std"]
 simd = ["genitura-astro/simd"]
 force-scalar = ["genitura-astro/force-scalar"]
+parallel = ["genitura-chart/parallel"]
 
 [dependencies]
 genitura-core = { workspace = true }
