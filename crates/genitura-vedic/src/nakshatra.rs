@@ -1,9 +1,44 @@
-//! Накшатры и пады (27-накшатровая схема, `docs/conventions/vedic.md` §1).
+//! Накшатры и пады (`docs/conventions/vedic.md` §1).
+//!
+//! # 27-накшатровая схема (по умолчанию)
 //!
 //! Зодиак делится на 27 равных накшатр по `13°20′ = 800′`; каждая накшатра
 //! делится на 4 пады по `3°20′`. Пады непрерывно отображаются на 12 знаков:
 //! абсолютная пада `p` (`0..108`) попадает в знак `p mod 12`, что совпадает
 //! со знаком навамши (D9).
+//!
+//! # 28-накшатровая схема с Абхиджит ([`NakshatraScheme::WithAbhijit`])
+//!
+//! Абхиджит — интеркалярная 28-я накшатра (`vedic.md` §1.2), не входящая в
+//! Вимшоттари/Йогини. Её дуга `[276°40′, 280°53′20″)` сидерической долготы
+//! (`06°40′–10°53′20″` Козерога) вырезается из последней пады
+//! Уттара-Ашадхи и первой части Шраваны. В схеме `WithAbhijit` 28 полуоткрытых
+//! интервалов покрывают `0..360` без разрывов и перекрытий:
+//!
+//! * Уттара-Ашадха: `[266°40′, 276°40′)` (укорочена);
+//! * Абхиджит: `[276°40′, 280°53′20″)`;
+//! * Шравана: `[280°53′20″, 293°20′)` (начало сдвинуто).
+//!
+//! Соглашения для Абхиджит:
+//!
+//! * Управителя Вимшоттари у Абхиджит нет (`vedic.md` §1.1–1.2, в таблице
+//!   «—»). [`Nakshatra::lord_opt`] и [`NakshatraPosition::lord_opt`] возвращают
+//!   `None`. Метод [`NakshatraPosition::lord`] сохраняет прежнюю сигнатуру:
+//!   для Абхиджит он возвращает управителя 27-схемы в той же долготе
+//!   (Уттара-Ашадха → Sun до `280°`, Шравана → Moon после `280°`), а
+//!   [`Nakshatra::lord`] для Абхиджит возвращает `Sun` как fallback
+//!   совместимости (дуга Абхиджит начинается в Уттара-Ашадхе). Даши всегда
+//!   считаются по 27-схеме.
+//! * Регулярных пад у Абхиджит нет (§1.2). Чтобы сохранить инвариант
+//!   `pada ∈ 1..=4`, дуга Абхиджит делится на 4 равные части по
+//!   `1°03′20″`; `pada_sign` — знак D9 (навамши) фактической долготы, то есть
+//!   непрерывная 108-падовая схема.
+//! * Доли `fraction`/`remaining_fraction` и `degrees_into_nakshatra` для
+//!   накшатр в схеме `WithAbhijit` считаются относительно интервала схемы
+//!   (для Абхиджит — `4°13′20″`, для укороченных Уттара-Ашадхи/Шраваны — их
+//!   укороченных интервалов). Пады остальных накшатр остаются стандартными
+//!   по `3°20′` (у Уттара-Ашадхи в 28-схеме доступны пады 1–3, у Шраваны
+//!   пада 1 укорочена).
 
 use std::fmt;
 
@@ -19,8 +54,28 @@ pub const NAKSHATRA_SPAN_DEGREES: f64 = 360.0 / 27.0;
 pub const PADA_SPAN_DEGREES: f64 = 30.0 / 9.0;
 /// Количество накшатр в базовой (27) схеме.
 pub const NAKSHATRA_COUNT: usize = 27;
+/// Количество накшатр в схеме с Абхиджит (28).
+pub const NAKSHATRA28_COUNT: usize = 28;
 
-/// Одна из 27 накшатр (каноническое латинское имя).
+/// Начало дуги Абхиджит: `276°40′ = 276 + 40/60` сидерической долготы.
+pub const ABHIJIT_START_DEGREES: f64 = 830.0 / 3.0;
+/// Конец дуги Абхиджит (исключительная граница): `280°53′20″`.
+pub const ABHIJIT_END_DEGREES: f64 = 2528.0 / 9.0;
+/// Длительность дуги Абхиджит: `4°13′20″`.
+pub const ABHIJIT_SPAN_DEGREES: f64 = ABHIJIT_END_DEGREES - ABHIJIT_START_DEGREES;
+
+/// Границы Абхиджит `[start, end)` в сидерической долготе (`vedic.md` §1.2).
+#[must_use]
+pub fn abhijit_span() -> (f64, f64) {
+    (ABHIJIT_START_DEGREES, ABHIJIT_END_DEGREES)
+}
+
+/// Одна из накшатр (каноническое латинское имя).
+///
+/// [`Nakshatra::ALL`] содержит 27 накшатр базовой схемы; [`Nakshatra::ALL_28`]
+/// добавляет интеркалярную [`Nakshatra::Abhijit`] последним элементом
+/// (`index = 27`, `number = 28`; в координатном порядке Абхиджит лежит между
+/// Уттара-Ашадхой и Шраваной).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -79,6 +134,9 @@ pub enum Nakshatra {
     UttaraBhadrapada,
     /// Ревати.
     Revati,
+    /// Абхиджит — интеркалярная 28-я накшатра (`vedic.md` §1.2),
+    /// только для [`NakshatraScheme::WithAbhijit`].
+    Abhijit,
 }
 
 impl Nakshatra {
@@ -113,28 +171,66 @@ impl Nakshatra {
         Self::Revati,
     ];
 
-    /// Индекс накшатры `0..27` (Ашвини = 0).
+    /// Все 28 накшатр (27 базовых + Абхиджит с индексом 27).
+    pub const ALL_28: [Nakshatra; NAKSHATRA28_COUNT] = [
+        Self::Ashvini,
+        Self::Bharani,
+        Self::Krittika,
+        Self::Rohini,
+        Self::Mrigashira,
+        Self::Ardra,
+        Self::Punarvasu,
+        Self::Pushya,
+        Self::Ashlesha,
+        Self::Magha,
+        Self::PurvaPhalguni,
+        Self::UttaraPhalguni,
+        Self::Hasta,
+        Self::Chitra,
+        Self::Swati,
+        Self::Vishakha,
+        Self::Anuradha,
+        Self::Jyeshtha,
+        Self::Mula,
+        Self::PurvaAshadha,
+        Self::UttaraAshadha,
+        Self::Shravana,
+        Self::Dhanishta,
+        Self::Shatabhisha,
+        Self::PurvaBhadrapada,
+        Self::UttaraBhadrapada,
+        Self::Revati,
+        Self::Abhijit,
+    ];
+
+    /// Индекс накшатры `0..=27` (Ашвини = 0, Абхиджит = 27).
     #[must_use]
     pub fn index(self) -> u8 {
         u8::from(self)
     }
 
-    /// Номер накшатры `1..=27` (Ашвини = 1).
+    /// Номер накшатры `1..=28` (Ашвини = 1, Абхиджит = 28).
     #[must_use]
     pub fn number(self) -> u8 {
         self.index() + 1
     }
 
-    /// Накшатра по индексу `0..27`.
+    /// Накшатра по индексу `0..=27`.
     #[must_use]
     pub fn from_index(index: u8) -> Option<Self> {
-        Self::ALL.get(usize::from(index)).copied()
+        Self::ALL_28.get(usize::from(index)).copied()
     }
 
-    /// Накшатра по номеру `1..=27`.
+    /// Накшатра по номеру `1..=28`.
     #[must_use]
     pub fn from_number(number: u8) -> Option<Self> {
         number.checked_sub(1).and_then(Self::from_index)
+    }
+
+    /// Является ли накшатра интеркалярной Абхиджит.
+    #[must_use]
+    pub fn is_abhijit(self) -> bool {
+        matches!(self, Self::Abhijit)
     }
 
     /// Каноническое латинское имя (например, `"PurvaPhalguni"`).
@@ -168,25 +264,92 @@ impl Nakshatra {
             Self::PurvaBhadrapada => "PurvaBhadrapada",
             Self::UttaraBhadrapada => "UttaraBhadrapada",
             Self::Revati => "Revati",
+            Self::Abhijit => "Abhijit",
         }
     }
 
     /// Управитель накшатры в Вимшоттари-даше.
+    ///
+    /// У Абхиджит управителя Вимшоттари нет (`vedic.md` §1.2); метод
+    /// [`Self::lord_opt`] возвращает для неё `None`. Этот метод сохранён для
+    /// совместимости и для Абхиджит возвращает `Sun` (fallback; не
+    /// использовать для даш — они всегда считаются по 27-схеме).
     #[must_use]
     pub fn lord(self) -> NakshatraLord {
+        if self.is_abhijit() {
+            return NakshatraLord::Sun;
+        }
         NakshatraLord::VIMSHOTTARI_ORDER[usize::from(self.index() % 9)]
     }
 
-    /// Начало накшатры в сидерической долготе, градусы `[0, 360)`.
+    /// Управитель Вимшоттари или `None` для интеркалярной Абхиджит.
     #[must_use]
-    pub fn start_degrees(self) -> f64 {
-        f64::from(self.index()) * NAKSHATRA_SPAN_DEGREES
+    pub fn lord_opt(self) -> Option<NakshatraLord> {
+        if self.is_abhijit() {
+            None
+        } else {
+            Some(self.lord())
+        }
     }
 
-    /// Конец накшатры (исключительная граница), градусы `(0, 360]`.
+    /// Начало накшатры в 27-схеме, градусы `[0, 360)`. Для Абхиджит —
+    /// начало её дуги `276°40′`.
+    #[must_use]
+    pub fn start_degrees(self) -> f64 {
+        if self.is_abhijit() {
+            ABHIJIT_START_DEGREES
+        } else {
+            f64::from(self.index()) * NAKSHATRA_SPAN_DEGREES
+        }
+    }
+
+    /// Конец накшатры (исключительная граница) в 27-схеме, градусы `(0, 360]`.
+    /// Для Абхиджит — конец её дуги `280°53′20″`.
     #[must_use]
     pub fn end_degrees(self) -> f64 {
-        f64::from(self.number()) * NAKSHATRA_SPAN_DEGREES
+        if self.is_abhijit() {
+            ABHIJIT_END_DEGREES
+        } else {
+            f64::from(self.number()) * NAKSHATRA_SPAN_DEGREES
+        }
+    }
+
+    /// Начало накшатры в выбранной схеме.
+    #[must_use]
+    pub fn start_degrees_in_scheme(self, scheme: NakshatraScheme) -> f64 {
+        match scheme {
+            NakshatraScheme::Nakshatra27 => self.start_degrees(),
+            NakshatraScheme::WithAbhijit => self.start_degrees_28(),
+        }
+    }
+
+    /// Конец накшатры (исключительная граница) в выбранной схеме.
+    #[must_use]
+    pub fn end_degrees_in_scheme(self, scheme: NakshatraScheme) -> f64 {
+        match scheme {
+            NakshatraScheme::Nakshatra27 => self.end_degrees(),
+            NakshatraScheme::WithAbhijit => self.end_degrees_28(),
+        }
+    }
+
+    /// Начало накшатры в 28-схеме с Абхиджит.
+    #[must_use]
+    pub fn start_degrees_28(self) -> f64 {
+        match self {
+            Self::Abhijit => ABHIJIT_START_DEGREES,
+            Self::Shravana => ABHIJIT_END_DEGREES,
+            _ => self.start_degrees(),
+        }
+    }
+
+    /// Конец накшатры (исключительная граница) в 28-схеме с Абхиджит.
+    #[must_use]
+    pub fn end_degrees_28(self) -> f64 {
+        match self {
+            Self::UttaraAshadha => ABHIJIT_START_DEGREES,
+            Self::Abhijit => ABHIJIT_END_DEGREES,
+            _ => self.end_degrees(),
+        }
     }
 }
 
@@ -220,6 +383,7 @@ impl From<Nakshatra> for u8 {
             Nakshatra::PurvaBhadrapada => 24,
             Nakshatra::UttaraBhadrapada => 25,
             Nakshatra::Revati => 26,
+            Nakshatra::Abhijit => 27,
         }
     }
 }
@@ -294,9 +458,10 @@ impl fmt::Display for NakshatraLord {
 
 /// Схема накшатр.
 ///
-/// В v0.2-A реализована только 27-накшатровая схема; перечисление помечено
-/// `#[non_exhaustive]`, чтобы будущая 28-я схема с Абхиджит (или отдельный
-/// helper `abhijit_span`) не ломали API.
+/// [`NakshatraScheme::Nakshatra27`] — стандартная 27-накшатровая схема
+/// (Вимшоттари, Йогини, значение по умолчанию).
+/// [`NakshatraScheme::WithAbhijit`] — 28-накшатровая схема с интеркалярной
+/// Абхиджит; даши в любом случае используют 27-схему.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -304,6 +469,28 @@ pub enum NakshatraScheme {
     /// 27 равных накшатр (стандарт Вимшоттари и Йогини).
     #[default]
     Nakshatra27,
+    /// 28 накшатр с интеркалярной Абхиджит (`vedic.md` §1.2).
+    WithAbhijit,
+}
+
+impl NakshatraScheme {
+    /// Каноническое имя схемы.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Nakshatra27 => "Nakshatra27",
+            Self::WithAbhijit => "WithAbhijit",
+        }
+    }
+
+    /// Число накшатр в схеме (27 или 28).
+    #[must_use]
+    pub fn count(self) -> usize {
+        match self {
+            Self::Nakshatra27 => NAKSHATRA_COUNT,
+            Self::WithAbhijit => NAKSHATRA28_COUNT,
+        }
+    }
 }
 
 /// Положение точки в накшатре и паде.
@@ -386,9 +573,23 @@ impl NakshatraPosition {
     }
 
     /// Управитель накшатры по Вимшоттари.
+    ///
+    /// Для интеркалярной Абхиджит управителя нет; метод возвращает
+    /// управителя 27-схемы в той же долготе для совместимости (см.
+    /// [`Self::lord_opt`]).
     #[must_use]
     pub fn lord(self) -> NakshatraLord {
         self.lord
+    }
+
+    /// Управитель накшатры или `None` для Абхиджит.
+    #[must_use]
+    pub fn lord_opt(self) -> Option<NakshatraLord> {
+        if self.nakshatra.is_abhijit() {
+            None
+        } else {
+            Some(self.lord)
+        }
     }
 
     /// Схема накшатр, по которой получено положение.
@@ -409,42 +610,41 @@ pub fn nakshatra_position(longitude: EclipticLongitude) -> NakshatraPosition {
     nakshatra_position_with_scheme(longitude, NakshatraScheme::Nakshatra27)
 }
 
-/// Вычисляет положение в накшатре по выбранной схеме.
-///
-/// В v0.2-A доступна только [`NakshatraScheme::Nakshatra27`]; для будущих
-/// вариантов (`#[non_exhaustive]`) используется та же 27-накшатровая формула.
-#[must_use]
-pub fn nakshatra_position_with_scheme(
-    longitude: EclipticLongitude,
-    scheme: NakshatraScheme,
-) -> NakshatraPosition {
+/// Допуск снятия шума f64 на точных границах накшатр/пад (`1e-12`).
+const BOUNDARY_TOLERANCE: f64 = 1e-12;
+
+fn floor_with_boundary_tolerance(value: f64) -> f64 {
+    let nearest = value.round();
+    if (value - nearest).abs() < BOUNDARY_TOLERANCE {
+        nearest
+    } else {
+        value.floor()
+    }
+}
+
+fn remaining_from_elapsed(elapsed: f64) -> f64 {
+    if elapsed == 0.0 {
+        1.0
+    } else {
+        (1.0 - elapsed).clamp(0.0, 1.0)
+    }
+}
+
+fn position_27(longitude: EclipticLongitude) -> NakshatraPosition {
     let degrees = longitude.degrees();
     // Абсолютный номер пады `p = floor(λ / 3°20′)`, 0..=107. Допуск `1e-12`
     // снимает шум f64 на точных границах (13°20′, 26°40′, …): значение,
     // отличающееся от границы на несколько ulp, попадает в следующую единицу.
-    const BOUNDARY_TOLERANCE: f64 = 1e-12;
     let raw_pada = degrees / PADA_SPAN_DEGREES;
-    let nearest_pada = raw_pada.round();
-    let floored_pada = if (raw_pada - nearest_pada).abs() < BOUNDARY_TOLERANCE {
-        nearest_pada
-    } else {
-        raw_pada.floor()
-    };
+    let floored_pada = floor_with_boundary_tolerance(raw_pada);
     let total_pada = (floored_pada as i32).clamp(0, 107) as u8;
     let nakshatra_index = total_pada / 4;
     let pada_index = total_pada % 4;
     let offset = (degrees - f64::from(nakshatra_index) * NAKSHATRA_SPAN_DEGREES)
         .clamp(0.0, NAKSHATRA_SPAN_DEGREES);
     let elapsed = (offset / NAKSHATRA_SPAN_DEGREES).clamp(0.0, 1.0);
-    // На точной границе начала накшатры offset == 0 -> остаток ровно 1.0.
-    let remaining = if elapsed == 0.0 {
-        1.0
-    } else {
-        (1.0 - elapsed).clamp(0.0, 1.0)
-    };
-    let nakshatra = match scheme {
-        NakshatraScheme::Nakshatra27 => Nakshatra::ALL[usize::from(nakshatra_index)],
-    };
+    let remaining = remaining_from_elapsed(elapsed);
+    let nakshatra = Nakshatra::ALL[usize::from(nakshatra_index)];
     let pada_sign = sign_from_index((4 * nakshatra_index + pada_index) % 12);
 
     NakshatraPosition {
@@ -455,7 +655,80 @@ pub fn nakshatra_position_with_scheme(
         remaining_fraction: remaining,
         degrees_into_nakshatra: offset,
         lord: nakshatra.lord(),
-        scheme,
+        scheme: NakshatraScheme::Nakshatra27,
+    }
+}
+
+fn position_with_abhijit(longitude: EclipticLongitude) -> NakshatraPosition {
+    let degrees = longitude.degrees();
+
+    // Точка в допуске от границы относится к интервалу, начинающемуся на
+    // границе (`[start, end)`).
+    let in_abhijit = (ABHIJIT_START_DEGREES - BOUNDARY_TOLERANCE
+        ..ABHIJIT_END_DEGREES - BOUNDARY_TOLERANCE)
+        .contains(&degrees);
+
+    if in_abhijit {
+        let offset = (degrees - ABHIJIT_START_DEGREES).clamp(0.0, ABHIJIT_SPAN_DEGREES);
+        let elapsed = (offset / ABHIJIT_SPAN_DEGREES).clamp(0.0, 1.0);
+        let remaining = remaining_from_elapsed(elapsed);
+        // Регулярных пад нет; делим дугу на 4 равные части (см. модуль).
+        let pada_raw = offset / (ABHIJIT_SPAN_DEGREES / 4.0);
+        let pada_index = (floor_with_boundary_tolerance(pada_raw) as i32).clamp(0, 3) as u8;
+        // Знак пады = знак D9 фактической долготы (непрерывная 108-падовая схема).
+        let absolute_pada =
+            (floor_with_boundary_tolerance(degrees / PADA_SPAN_DEGREES) as i32).clamp(0, 107) as u8;
+        let pada_sign = sign_from_index(absolute_pada % 12);
+        // Управитель 27-схемы для совместимости (даши считаются по 27-схеме).
+        let base = position_27(longitude);
+        return NakshatraPosition {
+            nakshatra: Nakshatra::Abhijit,
+            pada: pada_index + 1,
+            pada_sign,
+            elapsed_fraction: elapsed,
+            remaining_fraction: remaining,
+            degrees_into_nakshatra: offset,
+            lord: base.lord(),
+            scheme: NakshatraScheme::WithAbhijit,
+        };
+    }
+
+    let base = position_27(longitude);
+    let nakshatra = base.nakshatra;
+    let start = nakshatra.start_degrees_28();
+    let end = nakshatra.end_degrees_28();
+    let span = end - start;
+    let offset = (degrees - start).clamp(0.0, span);
+    let elapsed = (offset / span).clamp(0.0, 1.0);
+    let remaining = remaining_from_elapsed(elapsed);
+    let total_pada =
+        (floor_with_boundary_tolerance(degrees / PADA_SPAN_DEGREES) as i32).clamp(0, 107) as u8;
+    let pada_index = total_pada % 4;
+    let pada_sign = sign_from_index(total_pada % 12);
+    NakshatraPosition {
+        nakshatra,
+        pada: pada_index + 1,
+        pada_sign,
+        elapsed_fraction: elapsed,
+        remaining_fraction: remaining,
+        degrees_into_nakshatra: offset,
+        lord: base.lord(),
+        scheme: NakshatraScheme::WithAbhijit,
+    }
+}
+
+/// Вычисляет положение в накшатре по выбранной схеме.
+///
+/// Поддерживаются [`NakshatraScheme::Nakshatra27`] (по умолчанию, без
+/// Абхиджит) и [`NakshatraScheme::WithAbhijit`] (28 позиций, см. модуль).
+#[must_use]
+pub fn nakshatra_position_with_scheme(
+    longitude: EclipticLongitude,
+    scheme: NakshatraScheme,
+) -> NakshatraPosition {
+    match scheme {
+        NakshatraScheme::Nakshatra27 => position_27(longitude),
+        NakshatraScheme::WithAbhijit => position_with_abhijit(longitude),
     }
 }
 
@@ -502,19 +775,37 @@ impl TryFrom<NakshatraPositionRaw> for NakshatraPosition {
     type Error = Error;
 
     fn try_from(raw: NakshatraPositionRaw) -> Result<Self, Self::Error> {
-        if !matches!(raw.scheme, NakshatraScheme::Nakshatra27) {
-            return Err(invalid_nakshatra("unsupported nakshatra scheme"));
+        if raw.nakshatra.is_abhijit() && raw.scheme != NakshatraScheme::WithAbhijit {
+            return Err(invalid_nakshatra(
+                "Abhijit is only available in the WithAbhijit scheme",
+            ));
         }
         if !(1..=4).contains(&raw.pada) {
             return Err(invalid_nakshatra("pada must be in 1..=4"));
         }
-        if raw.lord != raw.nakshatra.lord() {
-            return Err(invalid_nakshatra("lord does not match nakshatra"));
+        if raw.nakshatra.is_abhijit() {
+            // Абхиджит не имеет управителя Вимшоттари; поле `lord` хранит
+            // управителя 27-схемы в той же долготе (Sun или Moon).
+            if !matches!(raw.lord, NakshatraLord::Sun | NakshatraLord::Moon) {
+                return Err(invalid_nakshatra(
+                    "Abhijit compatibility lord must be Sun or Moon",
+                ));
+            }
+        } else {
+            if raw.lord != raw.nakshatra.lord() {
+                return Err(invalid_nakshatra("lord does not match nakshatra"));
+            }
+            let expected_sign = sign_from_index((4 * raw.nakshatra.index() + (raw.pada - 1)) % 12);
+            if raw.pada_sign != expected_sign {
+                return Err(invalid_nakshatra("pada sign does not match nakshatra/pada"));
+            }
         }
-        let expected_sign = sign_from_index((4 * raw.nakshatra.index() + (raw.pada - 1)) % 12);
-        if raw.pada_sign != expected_sign {
-            return Err(invalid_nakshatra("pada sign does not match nakshatra/pada"));
-        }
+        let scheme_span = match raw.scheme {
+            NakshatraScheme::Nakshatra27 => NAKSHATRA_SPAN_DEGREES,
+            NakshatraScheme::WithAbhijit => {
+                raw.nakshatra.end_degrees_28() - raw.nakshatra.start_degrees_28()
+            }
+        };
         let elapsed = raw.elapsed_fraction;
         let remaining = raw.remaining_fraction;
         let degrees = raw.degrees_into_nakshatra;
@@ -523,14 +814,14 @@ impl TryFrom<NakshatraPositionRaw> for NakshatraPosition {
         }
         if !(0.0..=1.0).contains(&elapsed)
             || !(0.0..=1.0).contains(&remaining)
-            || !(0.0..=NAKSHATRA_SPAN_DEGREES).contains(&degrees)
+            || !(0.0..=scheme_span).contains(&degrees)
         {
             return Err(invalid_nakshatra("fraction or offset is out of range"));
         }
         if (elapsed + remaining - 1.0).abs() > 1e-9 {
             return Err(invalid_nakshatra("fractions must sum to one"));
         }
-        if (elapsed - degrees / NAKSHATRA_SPAN_DEGREES).abs() > 1e-9 {
+        if (elapsed - degrees / scheme_span).abs() > 1e-9 {
             return Err(invalid_nakshatra(
                 "elapsed fraction does not match degrees offset",
             ));
@@ -696,9 +987,11 @@ mod tests {
                 assert_eq!(nearly_end.pada_sign(), PADA_SIGNS[index][3]);
             }
         }
-        assert_eq!(Nakshatra::from_index(27), None);
+        assert_eq!(Nakshatra::from_index(27), Some(Nakshatra::Abhijit));
         assert_eq!(Nakshatra::from_number(0), None);
-        assert_eq!(Nakshatra::from_number(28), None);
+        assert_eq!(Nakshatra::from_number(28), Some(Nakshatra::Abhijit));
+        assert_eq!(Nakshatra::from_number(29), None);
+        assert_eq!(Nakshatra::from_index(28), None);
     }
 
     #[test]

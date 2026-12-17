@@ -1,8 +1,10 @@
-//! Ведические слои `genitura` (v0.2-A/v0.2-B/v0.3): накшатры и пады,
-//! шодашаварга (16 варг), граха- и раши-дришти, арудха-пады, упаграхи,
-//! Сударшана-карта, удобное представление [`VedicChart`] над сидерической
-//! `NatalChart`, а также прогнозный слой v0.3 — даши ([`mod@dasha`]), гочара
-//! ([`mod@gochara`]) и Аштакаварга ([`mod@ashtakavarga`]).
+//! Ведические слои `genitura` (v0.2-A/v0.2-B/v0.3): накшатры и пады (27 и
+//! 28-накшатровая схема с Абхиджит), шодашаварга (16 варг), граха- и
+//! раши-дришти, арудха-пады, упаграхи, Сударшана-карта и Сударшана-даша,
+//! панчанга ([`mod@panchanga`]), удобное представление [`VedicChart`] над
+//! сидерической `NatalChart`, а также прогнозный слой v0.3 — даши
+//! ([`mod@dasha`]), гочара ([`mod@gochara`]) и Аштакаварга
+//! ([`mod@ashtakavarga`]).
 //!
 //! Астрономия (эфемериды, айанамша, тропический/сидерический зодиак, дома)
 //! не дублируется: ведические правила применяются к готовым сидерическим
@@ -72,7 +74,9 @@ pub mod dasha;
 pub mod drishti;
 pub mod gochara;
 pub mod nakshatra;
+pub mod panchanga;
 pub mod sudarshana;
+pub mod sudarshana_dasha;
 pub mod upagraha;
 pub mod varga;
 
@@ -104,10 +108,20 @@ pub use gochara::{
     VedhaReference, ViparitaCause, gochara, gochara_with_ashtakavarga,
 };
 pub use nakshatra::{
-    Nakshatra, NakshatraLord, NakshatraPosition, NakshatraScheme, nakshatra_position,
-    nakshatra_position_with_scheme,
+    ABHIJIT_END_DEGREES, ABHIJIT_SPAN_DEGREES, ABHIJIT_START_DEGREES, NAKSHATRA_COUNT,
+    NAKSHATRA28_COUNT, Nakshatra, NakshatraLord, NakshatraPosition, NakshatraScheme, abhijit_span,
+    nakshatra_position, nakshatra_position_with_scheme,
+};
+pub use panchanga::{
+    Karana, Paksha, Panchanga, PanchangaOptions, Tithi, Yoga, panchanga, panchanga_from_longitudes,
+    panchanga_from_longitudes_with_vara, panchanga_with_options, panchanga_with_vara,
 };
 pub use sudarshana::{SudarshanaChart, SudarshanaPoint, SudarshanaWheel, sudarshana_chart};
+pub use sudarshana_dasha::{
+    SUDARSHANA_CYCLE_YEARS, SudarshanaAnchor, SudarshanaDasha, SudarshanaDashaChecks,
+    SudarshanaDashaOptions, SudarshanaPeriod, sudarshana_dasha, sudarshana_dasha_from_signs,
+    sudarshana_dasha_with_options,
+};
 pub use upagraha::{
     DayWindow, MandiScheme, PartForGulika, PolarFallback, SolarUpagrahas, SunriseDefinition,
     TemporalUpagrahas, Upagraha, UpagrahaOptions, UpagrahaPosition, UpagrahaUnavailable, Upagrahas,

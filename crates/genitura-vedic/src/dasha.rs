@@ -18,6 +18,10 @@
 //!   [`Error::Input`] (`field = "year_length"`), без тихой подмены 365.25.
 //! * Узлы считаются по средним узлам, если в карте присутствуют и средние, и
 //!   истинные (тот же приоритет, что у [`crate::arudha`]).
+//! * Все системы даш всегда используют 27-накшатровую схему для Луны и
+//!   Лагны, даже если [`VedicChart`] построена с
+//!   [`NakshatraScheme::WithAbhijit`] (Абхиджит не участвует в Вимшоттари,
+//!   Йогини и Чара-даше).
 //!
 //! # Школы и дефолты
 //!
@@ -47,7 +51,10 @@ use genitura_core::{Error, InputError, JulianDate, Sign, Utc};
 
 use crate::chart::VedicChart;
 use crate::drishti::Graha;
-use crate::nakshatra::Nakshatra;
+use crate::nakshatra::{
+    Nakshatra, NakshatraPosition, NakshatraScheme, nakshatra_position,
+    nakshatra_position_with_scheme,
+};
 use crate::{sign_from_index, sign_index};
 
 /// Минимальная длина юлианского года в сутках (`vedic.md` §8.6).
@@ -1673,14 +1680,30 @@ fn finalize_tree(
     })
 }
 
-fn chart_moon(chart: &VedicChart) -> Result<crate::nakshatra::NakshatraPosition, Error> {
-    chart
-        .moon()
-        .map(|point| point.nakshatra())
+/// Положение Луны в **27-накшатровой схеме** (даши всегда используют 27
+/// накшатр, независимо от схемы накшатр, выбранной в [`VedicChart`]).
+fn chart_moon(chart: &VedicChart) -> Result<NakshatraPosition, Error> {
+    let point = chart
+        .point(genitura_core::ChartPoint::Body(genitura_core::Body::Moon))
         .ok_or(Error::Input(InputError::InvalidValue {
             field: "dasha.moon",
             message: "Moon is required for dasha calculation",
-        }))
+        }))?;
+    let position = point.nakshatra();
+    if position.scheme() == NakshatraScheme::Nakshatra27 {
+        Ok(position)
+    } else {
+        Ok(nakshatra_position(point.longitude()))
+    }
+}
+
+fn lagna_position_27(chart: &VedicChart) -> NakshatraPosition {
+    let position = chart.lagna_nakshatra();
+    if position.scheme() == NakshatraScheme::Nakshatra27 {
+        position
+    } else {
+        nakshatra_position_with_scheme(chart.lagna_longitude(), NakshatraScheme::Nakshatra27)
+    }
 }
 
 /// Строит дерево Вимшоттари-даши по сидерической карте (`vedic.md` §8.2).
@@ -1707,7 +1730,7 @@ pub fn vimshottari_dasha(
 
     let (nakshatra, remaining_fraction) = match options.seed {
         VimshottariSeed::Lagna => {
-            let position = chart.lagna_nakshatra();
+            let position = lagna_position_27(chart);
             (position.nakshatra(), position.remaining_fraction())
         }
         seed => {
