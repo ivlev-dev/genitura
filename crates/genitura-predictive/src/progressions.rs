@@ -20,7 +20,9 @@
 //!
 //! * Позиции прогрессированных тел считаются на прогрессированный момент в
 //!   зодиаке натальной карты. Для сидерической карты тропические долготы
-//!   проецируются вычитанием истинной айанамши **на прогрессированный момент**.
+//!   проецируются вычитанием истинной айанамши **на прогрессированный момент**;
+//!   для драконической — вычитанием долготы Северного лунного узла (среднего
+//!   или истинного) **на прогрессированный момент**.
 //! * По умолчанию позиции геоцентрические; явная опция
 //!   [`PositionFrame::ApparentTopocentric`] использует наблюдателя натальной
 //!   карты (место рождения).
@@ -32,13 +34,16 @@
 //!   `0.9856° × age_years` (Найбодова мера).
 //! * [`ProgressedAngles::DailyHouses`] считает углы и дома на прогрессированный
 //!   момент на месте рождения в системе домов и политике fallback натальной
-//!   карты.
+//!   карты (для драконического зодиака — с узлом на прогрессированный момент).
 //!
 //! # Солнечные дуги
 //!
 //! Дуга солнечной дирекции — разность долгот прогрессированного Солнца (по
 //! вторичным прогрессиям) и натального Солнца в зодиаке натальной карты,
-//! нормализованная в `[0, 360)`. Все натальные позиции смещаются на эту дугу; широта сохраняется,
+//! нормализованная в `[0, 360)`: для драконического зодиака оба Солнца
+//! берутся в драконическом зодиаке своего момента (прогрессированное — с
+//! узлом на прогрессированный момент, натальное — с узлом натального
+//! момента), как и для сидерического зодиака. Все натальные позиции смещаются на эту дугу; широта сохраняется,
 //! скорость/расстояние/направление обнуляются, origin — `Derived`. Аспекты
 //! считаются между дирекционными точками по [`AspectOptions`] с правилами
 //! участия точек как в `NatalChart` и детерминированной сортировкой.
@@ -46,7 +51,9 @@
 use std::fmt;
 
 use genitura_astro::apparent_position;
-use genitura_chart::{NatalChart, angles as chart_angles, houses as chart_houses};
+use genitura_chart::{
+    NatalChart, angles_with_ephemeris as chart_angles, houses_with_ephemeris as chart_houses,
+};
 use genitura_core::{
     Aspect, AspectOptions, AyanamshaValue, Body, ChartPoint, EclipticLongitude, EphemerisPoint,
     Error, HouseOptions, Houses, InputError, JulianDate, PointSet, PositionFrame, PositionOrigin,
@@ -57,7 +64,7 @@ use genitura_time::Moment;
 
 use crate::util::{
     PredictivePosition, compute_point_aspects, compute_predictive_positions, frame_settings,
-    natal_body_longitude, normalize_degrees_360, project_longitude, zodiac_ayanamsha,
+    natal_body_longitude, normalize_degrees_360, project_longitude, zodiac_projection,
 };
 #[cfg(feature = "serde")]
 use crate::util::{aspect_kind_order, separation_degrees};
@@ -295,7 +302,7 @@ impl ProgressedChart {
     }
 
     /// Значение истинной айанамши на прогрессированный момент для
-    /// сидерического зодиака; `None` для тропического.
+    /// сидерического зодиака; `None` для тропического и драконического.
     pub fn ayanamsha(&self) -> Option<AyanamshaValue> {
         self.ayanamsha
     }
@@ -483,10 +490,10 @@ fn solar_arc_degrees(
     progressed_moment: &Moment,
 ) -> Result<f64, Error> {
     let zodiac = natal.zodiac();
-    let (_, ayanamsha_deg) = zodiac_ayanamsha(zodiac, progressed_moment)?;
+    let (_, offset_deg) = zodiac_projection(ephemeris, zodiac, progressed_moment)?;
     let progressed_sun_tropical =
         apparent_position(ephemeris, progressed_moment, None, Body::Sun)?.longitude();
-    let progressed_sun = project_longitude(progressed_sun_tropical, ayanamsha_deg)?;
+    let progressed_sun = project_longitude(progressed_sun_tropical, offset_deg)?;
     let natal_sun = natal_body_longitude(natal, ephemeris, Body::Sun)?;
     let arc = normalize_degrees_360(progressed_sun.degrees() - natal_sun.degrees());
     if !arc.is_finite() {
@@ -517,7 +524,7 @@ pub fn secondary_progressions(
     let (progressed_moment, age_years) =
         progressed_moment_and_age(natal, target, options.get_year_length())?;
     let zodiac = natal.zodiac();
-    let (ayanamsha, ayanamsha_deg) = zodiac_ayanamsha(zodiac, &progressed_moment)?;
+    let (ayanamsha, offset_deg) = zodiac_projection(ephemeris, zodiac, &progressed_moment)?;
     let frame = options.get_frame();
     let (frame_observer, frame_origin) = frame_settings(frame, None, natal.birth().observer())?;
     let positions = compute_predictive_positions(
@@ -526,7 +533,7 @@ pub fn secondary_progressions(
         options.get_points(),
         frame_observer,
         frame_origin,
-        ayanamsha_deg,
+        offset_deg,
     )?;
 
     let (angles, houses) = match options.get_angles() {
@@ -541,14 +548,21 @@ pub fn secondary_progressions(
         }
         ProgressedAngles::DailyHouses => {
             let observer = natal.birth().observer();
-            let angles = chart_angles(&progressed_moment, observer, zodiac)?;
+            let angles = chart_angles(ephemeris, &progressed_moment, observer, zodiac)?;
             let values =
                 ProgressedAngleValues::from_asc_mc(angles.ascendant(), angles.midheaven())?;
             let house_options = HouseOptions {
                 system: natal.options().get_house_system(),
                 fallback: natal.options().get_house_fallback(),
             };
-            let houses = chart_houses(&progressed_moment, observer, zodiac, &house_options)?.value;
+            let houses = chart_houses(
+                ephemeris,
+                &progressed_moment,
+                observer,
+                zodiac,
+                &house_options,
+            )?
+            .value;
             (Some(values), Some(houses))
         }
     };
@@ -744,19 +758,12 @@ impl TryFrom<ProgressedChartRaw> for ProgressedChart {
                 "age must be finite",
             ));
         }
-        let (expected_ayanamsha, _) = zodiac_ayanamsha(raw.zodiac, &raw.moment)?;
         let ayanamsha = raw.ayanamsha.0;
-        match (ayanamsha, expected_ayanamsha) {
-            (None, None) => {}
-            (Some(actual), Some(expected))
-                if actual.model() == expected.model()
-                    && (actual.degrees() - expected.degrees()).abs() <= 1e-9 => {}
-            _ => {
-                return Err(invalid_progression(
-                    "progressed_chart.ayanamsha",
-                    "ayanamsha does not match zodiac and moment",
-                ));
-            }
+        if !crate::util::ayanamsha_matches_zodiac_serde(raw.zodiac, &raw.moment, ayanamsha)? {
+            return Err(invalid_progression(
+                "progressed_chart.ayanamsha",
+                "ayanamsha does not match zodiac and moment",
+            ));
         }
         if raw.positions.len() > MAX_PROGRESSED_POSITIONS {
             return Err(invalid_progression(

@@ -42,8 +42,8 @@ pub use provenance::{EphemerisInfo, ModelVersions, Provenance};
 pub use tables::{ClassicalPlanet, Decan, Term, TermsScheme};
 pub use time_scale::{JulianDate, Tdb, TimeScale, Tt, Ut1, Utc};
 pub use units::{
-    Ayanamsha, AyanamshaValue, EclipticLatitude, EclipticLongitude, GeographicLatitude,
-    GeographicLongitude, Sign, Zodiac,
+    Ayanamsha, AyanamshaValue, DraconicNode, EclipticLatitude, EclipticLongitude,
+    GeographicLatitude, GeographicLongitude, Sign, Zodiac,
 };
 pub use warning::{DeltaTSource, Warning};
 

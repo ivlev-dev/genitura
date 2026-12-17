@@ -4,8 +4,9 @@
 //! рождения), [`NatalChart`] и [`NatalChartBuilder`] (сборка карты и батч),
 //! айанамши ([`ayanamsha_value`], [`mean_ayanamsha_value`]), чистые функции
 //! таблиц ([`decan_at`], [`term_at`]), углы ([`angles`], [`Angles`]) и системы
-//! домов ([`houses()`]), а также реэкспортирует конфигурационные типы и
-//! `Observer` из `genitura-core`.
+//! домов ([`houses()`]), проекцию зодиака ([`zodiac_offset_degrees`],
+//! [`angles_with_ephemeris`], [`houses_with_ephemeris`]), а также
+//! реэкспортирует конфигурационные типы и `Observer` из `genitura-core`.
 //!
 //! [`NatalChart::compute`] строит позиции в каноническом порядке, углы и
 //! жребии, дома с явным fallback, мажорные аспекты, объединённые
@@ -30,7 +31,9 @@ pub use genitura_core::{
     AspectOptions, Ayanamsha, AyanamshaValue, ChartOptions, ClassicalPlanet, Decan, HouseFallback,
     HouseOptions, HouseSystem, Observer, PointSet, PositionFrame, Term, TermsScheme, Zodiac,
 };
-pub use houses::{Angles, angles, houses};
+pub use houses::{
+    Angles, angles, angles_with_ephemeris, houses, houses_with_ephemeris, zodiac_offset_degrees,
+};
 pub use tables::{decan_at, term_at};
 
 // Фиксируем зависимости DAG уже на этапе M0.

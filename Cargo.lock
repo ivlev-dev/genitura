@@ -403,6 +403,7 @@ dependencies = [
  "genitura-ephemeris",
  "genitura-time",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

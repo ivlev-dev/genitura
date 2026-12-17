@@ -3,19 +3,25 @@
 //!
 //! # Конвейер расчёта
 //!
-//! 1. Углы (`crate::houses::angles`) и дома (`crate::houses::houses`) в
-//!    выбранном зодиаке; предупреждения момента и шага домов объединяются в
-//!    детерминированном порядке без дублей.
+//! 0. Сдвиг зодиака ([`crate::zodiac_offset_degrees`]): `0` для
+//!    тропического, истинная айанамша для сидерического, долгота Северного
+//!    лунного узла (среднего или истинного) для драконического.
+//! 1. Углы и дома в выбранном зодиаке; геометрия считается в тропической
+//!    эклиптике, все долготы поворачиваются на `−сдвиг`; предупреждения
+//!    момента и шага домов объединяются в детерминированном порядке без
+//!    дублей.
 //! 2. Для каждой запрошенной точки [`PointSet`] в каноническом порядке:
 //!    - `Body` — видимое положение (`apparent_position`; топоцентрическое
 //!      при [`PositionFrame::ApparentTopocentric`], иначе геоцентрическое);
 //!    - `Node` — [`genitura_astro::node_position`];
 //!    - `Lilith(LilithKind::Mean)` — [`genitura_astro::mean_lilith`].
 //!
-//!    Тропическая долгота проецируется в выбранный зодиак вычитанием
-//!    айанамши (`normalize(tropical − ayanamsha)`); широта, расстояние,
-//!    скорость и направление движения берутся из результата. Узлы и Лилит
-//!    имеют [`PositionOrigin::Derived`], тела — гео-/топоцентрический origin.
+//!    Тропическая долгота проецируется в выбранный зодиак вычитанием сдвига
+//!    (`normalize(tropical − offset)`); широта, расстояние, скорость и
+//!    направление движения берутся из результата. В драконическом зодиаке
+//!    Северный узел, соответствующий [`genitura_core::DraconicNode`], получает
+//!    долготу `0°`, Южный — `180°`. Узлы и Лилит имеют
+//!    [`PositionOrigin::Derived`], тела — гео-/топоцентрический origin.
 //! 3. Всегда добавляются 6 углов (`Ascendant`, `Midheaven`, `Descendant`,
 //!    `ImumCoeli`, `Vertex`, `AntiVertex` из [`Angles`]) и 2 жребия
 //!    (`Fortune`, `Spirit`). Углы и жребии имеют широту `0°`, без скорости
@@ -35,8 +41,8 @@
 //! меняются местами. Для [`PositionFrame::ApparentTopocentric`] в жребиях
 //! используются те же топоцентрические долготы Солнца и Луны, что и в
 //! `Positions`; для геоцентрического режима — геоцентрические. Долготы уже
-//! находятся в выбранном зодиаке (вычитание айанамши линейно и коммутирует с
-//! формулой жребия по модулю 360°).
+//! находятся в выбранном зодиаке (вычитание сдвига зодиака линейно и
+//! коммутирует с формулой жребия по модулю 360°).
 //!
 //! # Аспекты
 //!
@@ -73,7 +79,7 @@ use genitura_time::Moment;
 
 use crate::ayanamsha::ayanamsha_value;
 use crate::birth::BirthData;
-use crate::houses::{Angles, angles as compute_angles, houses as compute_houses};
+use crate::houses::{Angles, angles_with_offset, houses_with_offset, zodiac_offset_degrees};
 
 const FULL_TURN_DEG: f64 = 360.0;
 const HALF_TURN_DEG: f64 = 180.0;
@@ -124,6 +130,7 @@ pub struct NatalChart {
     options: ChartOptions,
     birth: BirthData,
     ayanamsha: Option<AyanamshaValue>,
+    zodiac_offset: Option<EclipticLongitude>,
     angles: Angles,
     positions: Positions,
     houses: Houses,
@@ -178,14 +185,15 @@ impl NatalChart {
         let frame = options.get_frame();
         let point_set = options.get_points();
 
-        let angles = compute_angles(moment, observer, zodiac)?;
+        let zodiac_offset_deg = zodiac_offset_degrees(ephemeris, moment, zodiac)?;
+        let angles = angles_with_offset(moment, observer, zodiac_offset_deg)?;
         let WithWarnings {
             value: houses,
             warnings: house_warnings,
-        } = compute_houses(
+        } = houses_with_offset(
             moment,
             observer,
-            zodiac,
+            zodiac_offset_deg,
             &HouseOptions {
                 system: options.get_house_system(),
                 fallback: options.get_house_fallback(),
@@ -200,7 +208,11 @@ impl NatalChart {
         }
 
         let ayanamsha = zodiac_ayanamsha(zodiac, moment)?;
-        let ayanamsha_deg = ayanamsha.map(AyanamshaValue::degrees).unwrap_or(0.0);
+        let zodiac_offset = match zodiac {
+            Zodiac::Tropical => None,
+            _ => Some(EclipticLongitude::from_degrees(zodiac_offset_deg)?),
+        };
+        let ayanamsha_deg = zodiac_offset_deg;
 
         let (frame_observer, frame_origin) = frame_settings(frame, observer)?;
 
@@ -342,6 +354,7 @@ impl NatalChart {
             options: options.clone(),
             birth: birth.clone(),
             ayanamsha,
+            zodiac_offset,
             angles,
             positions,
             houses,
@@ -407,9 +420,22 @@ impl NatalChart {
     }
 
     /// Значение истинной айанамши для сидерического зодиака (`None` для
-    /// тропического).
+    /// тропического и драконического).
     pub fn ayanamsha(&self) -> Option<AyanamshaValue> {
         self.ayanamsha
+    }
+
+    /// Сдвиг долгот выбранного зодиака в градусах `[0, 360)`: `None` для
+    /// тропического зодиака, `Some(айанамша)` для сидерического,
+    /// `Some(долгота Северного лунного узла на момент карты)` для
+    /// драконического ([`genitura_core::DraconicNode`]).
+    ///
+    /// Это та же величина, которая вычитается из тропических долгот при
+    /// проекции: `зодиакальная = normalize(тропическая − offset)`. В
+    /// драконической карте Северный узел, соответствующий выбранному
+    /// варианту, имеет долготу `0°`.
+    pub fn zodiac_offset_degrees(&self) -> Option<f64> {
+        self.zodiac_offset.map(EclipticLongitude::degrees)
     }
 
     /// Все позиции в каноническом порядке [`ChartPoint`].
@@ -536,7 +562,7 @@ impl<'a> NatalChartBuilder<'a> {
 
 fn zodiac_ayanamsha(zodiac: Zodiac, moment: &Moment) -> Result<Option<AyanamshaValue>, Error> {
     match zodiac {
-        Zodiac::Tropical => Ok(None),
+        Zodiac::Tropical | Zodiac::Draconic(_) => Ok(None),
         Zodiac::Sidereal(model) => Ok(Some(ayanamsha_value(model, moment.tt())?)),
         _ => Err(Error::Input(InputError::InvalidValue {
             field: "zodiac",
@@ -765,6 +791,10 @@ struct NatalChartRaw {
     options: ChartOptions,
     birth: BirthData,
     ayanamsha: genitura_core::serde_helpers::RequiredOption<AyanamshaValue>,
+    /// Сдвиг зодиака в градусах `[0, 360)`; поле необязательно для
+    /// обратной совместимости формата без драконического зодиака.
+    #[serde(default)]
+    zodiac_offset_degrees: Option<EclipticLongitude>,
     angles: Angles,
     positions: Positions,
     houses: Houses,
@@ -786,6 +816,7 @@ impl From<NatalChart> for NatalChartRaw {
             options: chart.options,
             birth: chart.birth,
             ayanamsha: genitura_core::serde_helpers::RequiredOption(chart.ayanamsha),
+            zodiac_offset_degrees: chart.zodiac_offset,
             angles: chart.angles,
             positions: chart.positions,
             houses: chart.houses,
@@ -961,6 +992,7 @@ impl TryFrom<NatalChartRaw> for NatalChart {
             options,
             birth,
             ayanamsha,
+            zodiac_offset_degrees,
             angles,
             positions,
             houses,
@@ -969,12 +1001,19 @@ impl TryFrom<NatalChartRaw> for NatalChart {
             provenance,
         } = raw;
         let ayanamsha = ayanamsha.0;
+        let mut zodiac_offset = zodiac_offset_degrees;
         match options.get_zodiac() {
             Zodiac::Tropical => {
                 if ayanamsha.is_some() {
                     return Err(invalid_chart(
                         "ayanamsha",
                         "tropical chart must not have ayanamsha",
+                    ));
+                }
+                if zodiac_offset.is_some() {
+                    return Err(invalid_chart(
+                        "zodiac_offset_degrees",
+                        "tropical chart must not have zodiac offset",
                     ));
                 }
             }
@@ -998,6 +1037,37 @@ impl TryFrom<NatalChartRaw> for NatalChart {
                     return Err(invalid_chart(
                         "ayanamsha",
                         "ayanamsha value does not match model and moment",
+                    ));
+                }
+                match &zodiac_offset {
+                    Some(offset) => {
+                        if (offset.degrees() - value.degrees()).abs() > 1e-9 {
+                            return Err(invalid_chart(
+                                "zodiac_offset_degrees",
+                                "sidereal chart offset does not match ayanamsha",
+                            ));
+                        }
+                    }
+                    None => {
+                        zodiac_offset = Some(EclipticLongitude::from_degrees(value.degrees())?);
+                    }
+                }
+            }
+            Zodiac::Draconic(_) => {
+                if ayanamsha.is_some() {
+                    return Err(invalid_chart(
+                        "ayanamsha",
+                        "draconic chart must not have ayanamsha",
+                    ));
+                }
+                // Согласованность проекции с узлом без эфемериды не
+                // пересчитывается: проверяются структурные инварианты
+                // (позиции/дома/углы/аспекты) и наличие нормализованного
+                // сдвига зодиака.
+                if zodiac_offset.is_none() {
+                    return Err(invalid_chart(
+                        "zodiac_offset_degrees",
+                        "draconic chart requires zodiac offset",
                     ));
                 }
             }
@@ -1075,6 +1145,7 @@ impl TryFrom<NatalChartRaw> for NatalChart {
             options,
             birth,
             ayanamsha,
+            zodiac_offset,
             angles,
             positions,
             houses,

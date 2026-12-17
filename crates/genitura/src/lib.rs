@@ -159,8 +159,9 @@ pub use genitura_astro::{
     sidereal_time,
 };
 pub use genitura_chart::{
-    Angles, BirthData, BirthDataBuilder, NatalChart, NatalChartBuilder, angles, ayanamsha_value,
-    decan_at, houses, mean_ayanamsha_value, term_at,
+    Angles, BirthData, BirthDataBuilder, NatalChart, NatalChartBuilder, angles,
+    angles_with_ephemeris, ayanamsha_value, decan_at, houses, houses_with_ephemeris,
+    mean_ayanamsha_value, term_at, zodiac_offset_degrees,
 };
 pub use genitura_core::*;
 pub use genitura_ephemeris::{Accuracy, BarycentricState, BodyInfo, Ephemeris, ValidityWindow};
@@ -446,16 +447,17 @@ pub mod prelude {
         Accuracy, AmbiguityPolicy, Angles, ApparentPosition, Aspect, AspectKind, AspectOptions,
         Ayanamsha, AyanamshaValue, BarycentricState, BirthData, BirthDataBuilder, Body, BodyInfo,
         ChartAngle, ChartOptions, ChartPoint, CivilDateTime, ClassicalPlanet, Decan, DeltaT,
-        DeltaTSource, DerivedPosition, EclipticLatitude, EclipticLongitude, Ephemeris,
-        EphemerisPoint, Error, FixedOffset, FoldChoice, GapChoice, GeographicLatitude,
+        DeltaTSource, DerivedPosition, DraconicNode, EclipticLatitude, EclipticLongitude,
+        Ephemeris, EphemerisPoint, Error, FixedOffset, FoldChoice, GapChoice, GeographicLatitude,
         GeographicLongitude, HorizonEvent, HorizonEventKind, HorizonOptions, HorizontalPosition,
         HouseFallback, HouseNumber, HouseOptions, HouseSystem, Houses, JulianDate, LilithKind,
         LotKind, Moment, Motion, NatalChart, NatalChartBuilder, Node, Observer, PointPosition,
         PointSet, PositionFrame, PositionOrigin, Positions, Provenance, ResolutionKind,
         SiderealTime, Sign, Tdb, Term, TermsScheme, TimeError, TimeResolution, TimeScale, TimeZone,
         Tt, TzId, Ut1, Utc, ValidityWindow, Warning, WithWarnings, Zodiac, angles,
-        apparent_position, ayanamsha_value, decan_at, horizon_events, horizontal_position, houses,
-        mean_ayanamsha_value, mean_lilith, node_position, sidereal_time, term_at,
+        angles_with_ephemeris, apparent_position, ayanamsha_value, decan_at, horizon_events,
+        horizontal_position, houses, houses_with_ephemeris, mean_ayanamsha_value, mean_lilith,
+        node_position, sidereal_time, term_at, zodiac_offset_degrees,
     };
     pub use crate::{
         ApplyingState, DirectedChart, PredictivePosition, ProgressedAngleValues, ProgressedAngles,

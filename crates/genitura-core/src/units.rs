@@ -1,5 +1,7 @@
 //! Угловые единицы, знаки зодиака, айанамша и зодиак.
 
+use std::fmt;
+
 use crate::error::{Error, InputError, ObserverError};
 
 /// Нормализует градусы в `[0, 360)`; `-0.0` приводится к `0.0`.
@@ -261,7 +263,37 @@ impl AyanamshaValue {
     }
 }
 
+/// Узел Луны, задающий опорную точку драконического зодиака.
+///
+/// В драконическом зодиаке `0° Овна` совпадает с Северным лунным узлом
+/// (Южный узел — `180°`): драконическая долгота равна
+/// `normalize(тропическая_долгота − долгота Северного узла на момент карты)`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum DraconicNode {
+    /// Средний Северный узел (средние элементы, без эфемериды).
+    MeanNorth,
+    /// Истинный (оскулирующий) Северный узел по состоянию Луны из эфемериды.
+    TrueNorth,
+}
+
+impl fmt::Display for DraconicNode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MeanNorth => f.write_str("mean North node"),
+            Self::TrueNorth => f.write_str("true North node"),
+        }
+    }
+}
+
 /// Зодиак расчёта.
+///
+/// Для сидерического зодиака долгота равна
+/// `normalize(тропическая − айанамша)`; для драконического —
+/// `normalize(тропическая − долгота Северного узла)` с узлом, выбранным
+/// [`DraconicNode`]. Проекция — единый поворот всех публикуемых долгот
+/// (позиций, углов, домов, жребиев); широты не меняются.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -270,6 +302,8 @@ pub enum Zodiac {
     Tropical,
     /// Сидерический зодиак с выбранной айанамшой.
     Sidereal(Ayanamsha),
+    /// Драконический зодиак: `0° Овна` совпадает с Северным лунным узлом.
+    Draconic(DraconicNode),
 }
 
 #[cfg(feature = "serde")]

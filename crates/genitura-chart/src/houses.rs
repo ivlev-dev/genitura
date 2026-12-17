@@ -4,8 +4,9 @@
 //! (из UT1 и восточной долготы наблюдателя) и истинной наклонности
 //! эклиптики (`docs/conventions/astronomy.md` §5.1–5.2). Для сидерического
 //! зодиака все публикуемые долготы поворачиваются на `−ayanamsha` (истинную
-//! айанамшу, [`crate::ayanamsha::ayanamsha_value`], D9); Whole Sign в
-//! выбранном зодиаке начинается от начал его знаков.
+//! айанамшу, [`crate::ayanamsha::ayanamsha_value`], D9), для драконического —
+//! на `−долгота Северного лунного узла` ([`zodiac_offset_degrees`]); Whole
+//! Sign в выбранном зодиаке начинается от начал его знаков.
 //!
 //! # Соглашения
 //!
@@ -28,11 +29,12 @@
 //! * Sripati: первичны мадхья (точки Порфирия), границы — середины дуг между
 //!   соседними мадхьями (`boundaries[0] = forward_mid(madhyas[11], madhyas[0])`).
 
-use genitura_astro::{WithWarnings, armc, true_obliquity_iau2006};
+use genitura_astro::{WithWarnings, armc, node_position, true_obliquity_iau2006};
 use genitura_core::{
-    EclipticLongitude, Error, HouseError, HouseFallback, HouseOptions, HouseSystem,
-    HouseUndefinedReason, Houses, InputError, Observer, Warning, Zodiac,
+    DraconicNode, EclipticLongitude, Error, HouseError, HouseFallback, HouseOptions, HouseSystem,
+    HouseUndefinedReason, Houses, InputError, Node, Observer, Warning, Zodiac,
 };
+use genitura_ephemeris::Ephemeris;
 use genitura_time::Moment;
 
 use crate::ayanamsha::ayanamsha_value;
@@ -164,6 +166,72 @@ impl Angles {
     }
 }
 
+/// Сдвиг долгот выбранного зодиака (в градусах `[0, 360)`), вычитаемый из
+/// тропической долготы даты.
+///
+/// * [`Zodiac::Tropical`] — `0°`;
+/// * [`Zodiac::Sidereal`] — истинная айанамша на момент карты
+///   ([`ayanamsha_value`]);
+/// * [`Zodiac::Draconic`] — долгота Северного лунного узла на момент карты:
+///   среднего ([`DraconicNode::MeanNorth`], без обращения к эфемериде) или
+///   истинного ([`DraconicNode::TrueNorth`], по состоянию Луны из
+///   `ephemeris`).
+///
+/// Единый поворот применяется ко всем публикуемым долготам: драконическая
+/// долгота равна `normalize(тропическая − сдвиг)`, поэтому Северный узел в
+/// драконическом зодиаке имеет долготу `0°`.
+///
+/// # Ошибки
+///
+/// Ошибки времени/диапазона/эфемериды/входных данных возвращаются из
+/// астрономического слоя.
+pub fn zodiac_offset_degrees(
+    ephemeris: &dyn Ephemeris,
+    moment: &Moment,
+    zodiac: Zodiac,
+) -> Result<f64, Error> {
+    match zodiac {
+        Zodiac::Tropical => Ok(0.0),
+        Zodiac::Sidereal(model) => Ok(ayanamsha_value(model, moment.tt())?.degrees()),
+        Zodiac::Draconic(node) => {
+            let node = match node {
+                DraconicNode::MeanNorth => Node::MeanNorth,
+                DraconicNode::TrueNorth => Node::TrueNorth,
+                _ => {
+                    return Err(Error::Input(InputError::InvalidValue {
+                        field: "zodiac",
+                        message: "unsupported draconic node",
+                    }));
+                }
+            };
+            let position = node_position(ephemeris, moment, node)?;
+            require_finite_angle(position.longitude().degrees(), "draconic_node_longitude")
+        }
+        _ => Err(Error::Input(InputError::InvalidValue {
+            field: "zodiac",
+            message: "unsupported zodiac",
+        })),
+    }
+}
+
+/// Сдвиг зодиака без эфемериды: поддерживает тропический и сидерический
+/// зодиаки; драконический требует эфемериды (для среднего узла — формально
+/// тоже, чтобы не менять поведение между вариантами) и отклоняется.
+fn zodiac_offset_without_ephemeris(zodiac: Zodiac, moment: &Moment) -> Result<f64, Error> {
+    match zodiac {
+        Zodiac::Tropical => Ok(0.0),
+        Zodiac::Sidereal(model) => Ok(ayanamsha_value(model, moment.tt())?.degrees()),
+        Zodiac::Draconic(_) => Err(Error::Input(InputError::InvalidValue {
+            field: "zodiac",
+            message: "draconic zodiac requires an ephemeris; use angles_with_ephemeris/houses_with_ephemeris or NatalChart",
+        })),
+        _ => Err(Error::Input(InputError::InvalidValue {
+            field: "zodiac",
+            message: "unsupported zodiac",
+        })),
+    }
+}
+
 /// Вычисляет углы карты в тропической эклиптике даты или в сидерическом
 /// зодиаке.
 ///
@@ -172,16 +240,49 @@ impl Angles {
 /// зодиака из ASC, MC и Vertex вычитается истинная айанамша
 /// ([`ayanamsha_value`]); противоположные углы следуют из `+180°`.
 ///
+/// Драконический зодиак требует эфемериды (для истинного узла — обязательно,
+/// для среднего сохранено единообразие поведения); используйте
+/// [`angles_with_ephemeris`] или [`NatalChart`](crate::NatalChart).
+///
 /// # Ошибки
 ///
 /// Ошибки времени/диапазона/наблюдателя возвращаются из астрономического
 /// слоя; не-конечная геометрия — [`Error::Input`] с
-/// [`InputError::NonFinite`].
+/// [`InputError::NonFinite`]; драконический зодиак без эфемериды —
+/// [`Error::Input`] с [`InputError::InvalidValue`] и полем `zodiac`.
 pub fn angles(moment: &Moment, observer: &Observer, zodiac: Zodiac) -> Result<Angles, Error> {
+    let offset_deg = zodiac_offset_without_ephemeris(zodiac, moment)?;
+    angles_with_offset(moment, observer, offset_deg)
+}
+
+/// Вычисляет углы карты в выбранном зодиаке, включая драконический.
+///
+/// Отличается от [`angles`] тем, что принимает эфемериду: она нужна для
+/// драконического зодиака ([`zodiac_offset_degrees`]). Для тропического и
+/// сидерического зодиака результат совпадает с [`angles`].
+///
+/// # Ошибки
+///
+/// Те же, что у [`angles`], плюс ошибки эфемериды для драконического зодиака.
+pub fn angles_with_ephemeris(
+    ephemeris: &dyn Ephemeris,
+    moment: &Moment,
+    observer: &Observer,
+    zodiac: Zodiac,
+) -> Result<Angles, Error> {
+    let offset_deg = zodiac_offset_degrees(ephemeris, moment, zodiac)?;
+    angles_with_offset(moment, observer, offset_deg)
+}
+
+/// Углы по уже вычисленному сдвигу зодиака.
+pub(crate) fn angles_with_offset(
+    moment: &Moment,
+    observer: &Observer,
+    offset_deg: f64,
+) -> Result<Angles, Error> {
     let (armc_deg, obliquity_deg, latitude_deg) = geometry(moment, observer)?;
     let raw = tropical_angles(armc_deg, obliquity_deg, latitude_deg)?;
-    let ayanamsha_deg = zodiac_ayanamsha_degrees(zodiac, moment)?;
-    Angles::from_tropical(raw, ayanamsha_deg)
+    Angles::from_tropical(raw, offset_deg)
 }
 
 /// Вычисляет дома и мадхья в выбранном зодиаке по `docs/conventions/astronomy.md`
@@ -191,6 +292,9 @@ pub fn angles(moment: &Moment, observer: &Observer, zodiac: Zodiac) -> Result<An
 /// предупреждениями шага расчёта. Временные предупреждения `Moment` не
 /// дублируются — они доступны через [`Moment::warnings`].
 ///
+/// Драконический зодиак требует эфемериды; используйте
+/// [`houses_with_ephemeris`] или [`NatalChart`](crate::NatalChart).
+///
 /// # Ошибки
 ///
 /// * [`HouseError::UndefinedAtLatitude`] — Placidus/Koch вне области
@@ -199,12 +303,41 @@ pub fn angles(moment: &Moment, observer: &Observer, zodiac: Zodiac) -> Result<An
 /// * [`HouseError::DegenerateGeometry`] — вырожденная геометрия или
 ///   нарушение инвариантов `Houses` для остальных систем (и для fallback).
 /// * Ошибки времени/диапазона/наблюдателя — из астрономического слоя.
+/// * Драконический зодиак без эфемериды — [`Error::Input`] с
+///   [`InputError::InvalidValue`] и полем `zodiac`.
 pub fn houses(
     moment: &Moment,
     observer: &Observer,
     zodiac: Zodiac,
     options: &HouseOptions,
 ) -> Result<WithWarnings<Houses>, Error> {
+    validate_house_options(options)?;
+    let offset_deg = zodiac_offset_without_ephemeris(zodiac, moment)?;
+    houses_with_offset(moment, observer, offset_deg, options)
+}
+
+/// Вычисляет дома и мадхья в выбранном зодиаке, включая драконический.
+///
+/// Отличается от [`houses`] тем, что принимает эфемериду для драконического
+/// зодиака ([`zodiac_offset_degrees`]). Для тропического и сидерического
+/// зодиака результат совпадает с [`houses`].
+///
+/// # Ошибки
+///
+/// Те же, что у [`houses`], плюс ошибки эфемериды для драконического зодиака.
+pub fn houses_with_ephemeris(
+    ephemeris: &dyn Ephemeris,
+    moment: &Moment,
+    observer: &Observer,
+    zodiac: Zodiac,
+    options: &HouseOptions,
+) -> Result<WithWarnings<Houses>, Error> {
+    validate_house_options(options)?;
+    let offset_deg = zodiac_offset_degrees(ephemeris, moment, zodiac)?;
+    houses_with_offset(moment, observer, offset_deg, options)
+}
+
+fn validate_house_options(options: &HouseOptions) -> Result<(), Error> {
     if !is_supported_system(options.system) {
         return Err(Error::Input(InputError::InvalidValue {
             field: "house_system",
@@ -217,18 +350,20 @@ pub fn houses(
             message: "unsupported house fallback",
         }));
     }
+    Ok(())
+}
 
+/// Дома по уже вычисленному сдвигу зодиака.
+pub(crate) fn houses_with_offset(
+    moment: &Moment,
+    observer: &Observer,
+    offset_deg: f64,
+    options: &HouseOptions,
+) -> Result<WithWarnings<Houses>, Error> {
     let (armc_deg, obliquity_deg, latitude_deg) = geometry(moment, observer)?;
-    let ayanamsha_deg = zodiac_ayanamsha_degrees(zodiac, moment)?;
 
     let requested = options.system;
-    match build_houses(
-        requested,
-        armc_deg,
-        obliquity_deg,
-        latitude_deg,
-        ayanamsha_deg,
-    ) {
+    match build_houses(requested, armc_deg, obliquity_deg, latitude_deg, offset_deg) {
         Ok(value) => Ok(WithWarnings::new(value, Vec::new())),
         Err(failure) => {
             let used = match options.fallback {
@@ -247,7 +382,7 @@ pub fn houses(
             if used == requested {
                 return Err(failure.into_error(requested, latitude_deg));
             }
-            let value = build_houses(used, armc_deg, obliquity_deg, latitude_deg, ayanamsha_deg)
+            let value = build_houses(used, armc_deg, obliquity_deg, latitude_deg, offset_deg)
                 .map_err(|fallback_failure| fallback_failure.into_error(used, latitude_deg))?;
             let warning = Warning::HouseFallback {
                 requested,
@@ -292,17 +427,6 @@ fn geometry(moment: &Moment, observer: &Observer) -> Result<(f64, f64, f64), Err
     require_finite_angle(obliquity_deg, "true_obliquity_degrees")?;
     require_finite_angle(latitude_deg, "geographic_latitude_degrees")?;
     Ok((armc_deg, obliquity_deg, latitude_deg))
-}
-
-fn zodiac_ayanamsha_degrees(zodiac: Zodiac, moment: &Moment) -> Result<f64, Error> {
-    match zodiac {
-        Zodiac::Tropical => Ok(0.0),
-        Zodiac::Sidereal(model) => Ok(ayanamsha_value(model, moment.tt())?.degrees()),
-        _ => Err(Error::Input(InputError::InvalidValue {
-            field: "zodiac",
-            message: "unsupported zodiac",
-        })),
-    }
 }
 
 fn require_finite_angle(value: f64, field: &'static str) -> Result<f64, Error> {

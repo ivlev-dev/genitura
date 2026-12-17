@@ -4,7 +4,7 @@
 use genitura_astro::{
     DerivedPosition, apparent_position, apparent_positions, mean_lilith, node_position,
 };
-use genitura_chart::{NatalChart, ayanamsha_value};
+use genitura_chart::{NatalChart, ayanamsha_value, zodiac_offset_degrees};
 use genitura_core::{
     Aspect, AspectKind, AspectOptions, AyanamshaValue, Body, ChartPoint, EclipticLatitude,
     EclipticLongitude, EphemerisPoint, Error, InputError, LilithKind, Motion, Node, Observer,
@@ -303,16 +303,50 @@ pub(crate) fn separation_degrees(first: EclipticLongitude, second: EclipticLongi
         .clamp(0.0, HALF_TURN_DEG)
 }
 
-/// Айанамша для зодиака и момента: `None` для тропического зодиака.
-pub(crate) fn zodiac_ayanamsha(
+/// Проекция зодиака на заданный момент: значение айанамши (`Some` только для
+/// сидерического зодиака) и сдвиг долгот в градусах `[0, 360)`.
+///
+/// Для сидерического — истинная айанамша момента; для драконического —
+/// долгота Северного лунного узла на момент (среднего или истинного по
+/// [`Zodiac::Draconic`]); для тропического — `0`.
+pub(crate) fn zodiac_projection(
+    ephemeris: &dyn Ephemeris,
     zodiac: Zodiac,
     moment: &Moment,
 ) -> Result<(Option<AyanamshaValue>, f64), Error> {
     match zodiac {
-        Zodiac::Tropical => Ok((None, 0.0)),
         Zodiac::Sidereal(model) => {
             let value = ayanamsha_value(model, moment.tt())?;
             Ok((Some(value), value.degrees()))
+        }
+        _ => Ok((None, zodiac_offset_degrees(ephemeris, moment, zodiac)?)),
+    }
+}
+
+/// Проверка согласованности `ayanamsha` с зодиаком при десериализации без
+/// эфемериды.
+///
+/// Для тропического и драконического зодиака `ayanamsha` должен быть `None`
+/// (драконический сдвиг по узлу без эфемериды не пересчитывается); для
+/// сидерического — совпадать с моделью и значением на момент карты.
+#[cfg(feature = "serde")]
+pub(crate) fn ayanamsha_matches_zodiac_serde(
+    zodiac: Zodiac,
+    moment: &Moment,
+    ayanamsha: Option<AyanamshaValue>,
+) -> Result<bool, Error> {
+    match zodiac {
+        Zodiac::Tropical | Zodiac::Draconic(_) => Ok(ayanamsha.is_none()),
+        Zodiac::Sidereal(model) => {
+            let Some(actual) = ayanamsha else {
+                return Ok(false);
+            };
+            if actual.model() != model {
+                return Ok(false);
+            }
+            let expected = ayanamsha_value(model, moment.tt())?;
+            Ok(actual.model() == expected.model()
+                && (actual.degrees() - expected.degrees()).abs() <= 1e-9)
         }
         _ => Err(Error::Input(InputError::InvalidValue {
             field: "zodiac",
@@ -321,12 +355,13 @@ pub(crate) fn zodiac_ayanamsha(
     }
 }
 
-/// Проецирует тропическую долготу в выбранный зодиак вычитанием айанамши.
+/// Проецирует тропическую долготу в выбранный зодиак вычитанием сдвига
+/// зодиака (айанамши или долготы Северного узла).
 pub(crate) fn project_longitude(
     tropical: EclipticLongitude,
-    ayanamsha_deg: f64,
+    offset_deg: f64,
 ) -> Result<EclipticLongitude, Error> {
-    let degrees = tropical.degrees() - ayanamsha_deg;
+    let degrees = tropical.degrees() - offset_deg;
     if !degrees.is_finite() {
         return Err(Error::Input(InputError::NonFinite {
             field: "ecliptic_longitude",
@@ -517,20 +552,21 @@ pub(crate) fn natal_body_longitude(
         return Ok(position.longitude());
     }
     let zodiac = natal.zodiac();
-    let (_, ayanamsha_deg) = zodiac_ayanamsha(zodiac, natal.moment())?;
+    let (_, offset_deg) = zodiac_projection(ephemeris, zodiac, natal.moment())?;
     let frame = natal.options().get_frame();
     let (frame_observer, _) = frame_settings(frame, None, natal.birth().observer())?;
     let apparent = apparent_position(ephemeris, natal.moment(), frame_observer, body)?;
-    project_longitude(apparent.longitude(), ayanamsha_deg)
+    project_longitude(apparent.longitude(), offset_deg)
 }
 
 /// Видимая геоцентрическая тропическая долгота натального тела.
 ///
 /// Для геоцентрической натальной карты восстанавливается из сохранённой
-/// позиции и айанамши натального момента (для сидерической карты:
-/// `сидерическая + айанамша`). Для топоцентрической карты (где сохранённая
-/// долгота топоцентрическая) либо при отсутствии тела в позициях положение
-/// пересчитывается геоцентрически через
+/// позиции и сдвига зодиака натального момента
+/// ([`NatalChart::zodiac_offset_degrees`]: айанамша для сидерической карты,
+/// долгота Северного узла для драконической, `0` для тропической). Для
+/// топоцентрической карты (где сохранённая долгота топоцентрическая) либо при
+/// отсутствии тела в позициях положение пересчитывается геоцентрически через
 /// [`apparent_position`](genitura_astro::apparent_position).
 pub(crate) fn natal_tropical_geocentric_longitude(
     natal: &NatalChart,
@@ -542,11 +578,8 @@ pub(crate) fn natal_tropical_geocentric_longitude(
         PositionFrame::ApparentGeocentric
     ) {
         if let Some(position) = natal.position(ChartPoint::Body(body)) {
-            let ayanamsha_deg = natal
-                .ayanamsha()
-                .map(AyanamshaValue::degrees)
-                .unwrap_or(0.0);
-            let degrees = position.longitude().degrees() + ayanamsha_deg;
+            let offset_deg = natal.zodiac_offset_degrees().unwrap_or(0.0);
+            let degrees = position.longitude().degrees() + offset_deg;
             if !degrees.is_finite() {
                 return Err(Error::Input(InputError::NonFinite {
                     field: "ecliptic_longitude",

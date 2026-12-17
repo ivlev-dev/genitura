@@ -178,6 +178,9 @@ fn core_units_and_simple_enums_roundtrip_and_validate() {
     for value in [Ayanamsha::FaganBradley, Ayanamsha::Yukteshwar] {
         assert_roundtrip(&value);
     }
+    for value in [DraconicNode::MeanNorth, DraconicNode::TrueNorth] {
+        assert_roundtrip(&value);
+    }
     for value in [
         PositionFrame::ApparentGeocentric,
         PositionFrame::ApparentTopocentric,
@@ -234,12 +237,19 @@ fn core_units_and_simple_enums_roundtrip_and_validate() {
     ] {
         assert_roundtrip(&value);
     }
-    for value in [Zodiac::Tropical, Zodiac::Sidereal(Ayanamsha::Krishnamurti)] {
+    for value in [
+        Zodiac::Tropical,
+        Zodiac::Sidereal(Ayanamsha::Krishnamurti),
+        Zodiac::Draconic(DraconicNode::MeanNorth),
+        Zodiac::Draconic(DraconicNode::TrueNorth),
+    ] {
         assert_roundtrip(&value);
     }
 
     assert_json_err::<Body>(r#""Chiron""#);
     assert_json_err::<Zodiac>(r#"{"Sidereal":"Unknown"}"#);
+    assert_json_err::<Zodiac>(r#"{"Draconic":"Unknown"}"#);
+    assert_json_err::<DraconicNode>(r#""Bogus""#);
     assert_json_err::<HouseSystem>(r#""Magic""#);
     assert_json_err::<AspectKind>(r#""Quincunx""#);
     assert_json_err::<PositionOrigin>(r#""Bogus""#);
@@ -1278,8 +1288,53 @@ mod chart_serde {
         let degrees = tampered["ayanamsha"]["degrees"].as_f64().unwrap();
         tampered["ayanamsha"]["degrees"] = json!(degrees + 1.0);
         assert_value_err::<NatalChart>(&tampered);
+        let mut tampered = sidereal_value.clone();
+        let sidereal_offset = tampered["zodiac_offset_degrees"].as_f64().unwrap();
+        tampered["zodiac_offset_degrees"] = json!(sidereal_offset + 1.0);
+        assert_value_err::<NatalChart>(&tampered);
         let mut tampered = sidereal_value;
         tampered["ayanamsha"] = json!(null);
+        assert_value_err::<NatalChart>(&tampered);
+
+        // Draconic chart: ayanamsha is None, offset is required and structural
+        // invariants are checked; node consistency is not recomputed without
+        // an ephemeris.
+        let draconic_chart = NatalChart::builder(&ephemeris, &birth)
+            .zodiac(Zodiac::Draconic(DraconicNode::MeanNorth))
+            .house_system(HouseSystem::WholeSign)
+            .build()
+            .unwrap();
+        assert!(draconic_chart.ayanamsha().is_none());
+        assert!(draconic_chart.zodiac_offset_degrees().is_some());
+        let restored = roundtrip(&draconic_chart);
+        assert_eq!(restored, draconic_chart);
+        assert_eq!(restored.ayanamsha(), None);
+        assert_eq!(
+            restored.zodiac_offset_degrees(),
+            draconic_chart.zodiac_offset_degrees()
+        );
+        let draconic_value = serde_json::to_value(&draconic_chart).unwrap();
+        assert_eq!(
+            draconic_value["options"]["zodiac"],
+            json!({"Draconic": "MeanNorth"})
+        );
+        assert_eq!(draconic_value["ayanamsha"], json!(null));
+        assert!(draconic_value["zodiac_offset_degrees"].is_number());
+        let mut tampered = draconic_value.clone();
+        tampered["ayanamsha"] = json!({"model": "Lahiri", "degrees": 23.5});
+        assert_value_err::<NatalChart>(&tampered);
+        let mut tampered = draconic_value.clone();
+        tampered
+            .as_object_mut()
+            .unwrap()
+            .remove("zodiac_offset_degrees");
+        assert_value_err::<NatalChart>(&tampered);
+        let mut tampered = draconic_value.clone();
+        tampered["zodiac_offset_degrees"] = json!("NaN");
+        assert_value_err::<NatalChart>(&tampered);
+        let mut tampered = draconic_value;
+        let current_house = tampered["positions"][0]["house"].as_u64().unwrap();
+        tampered["positions"][0]["house"] = json!(if current_house == 12 { 11 } else { 12 });
         assert_value_err::<NatalChart>(&tampered);
 
         // Polar fallback chart preserves and validates HouseFallback warning.
@@ -1308,5 +1363,56 @@ mod chart_serde {
 
     fn tampered_positions(chart: &Value) -> &Vec<Value> {
         chart["positions"].as_array().expect("positions array")
+    }
+
+    #[test]
+    fn draconic_predictive_charts_roundtrip() {
+        let (_directory, ephemeris) = open_vendor();
+        let birth = build_birth(55.7558, 37.6173, iana("Europe/Moscow"));
+        let natal = NatalChart::builder(&ephemeris, &birth)
+            .zodiac(Zodiac::Draconic(DraconicNode::TrueNorth))
+            .build()
+            .unwrap();
+        let transit_moment = Moment::from_local(
+            civil("2024-01-01T00:00:00"),
+            TimeZone::Utc,
+            None,
+            AmbiguityPolicy::default(),
+        )
+        .unwrap();
+        let transit = transit_chart(
+            &ephemeris,
+            &natal,
+            &transit_moment,
+            None,
+            &TransitOptions::default(),
+        )
+        .unwrap();
+        assert_roundtrip(&transit);
+        let restored = roundtrip(&transit);
+        assert_eq!(restored.zodiac(), Zodiac::Draconic(DraconicNode::TrueNorth));
+        assert_eq!(restored.ayanamsha(), None);
+
+        let target = JulianDate::<Utc>::from_jd(
+            natal.moment().utc().to_jd() + 10.0 * ProgressionYearLength::Tropical.days(),
+        )
+        .unwrap();
+        let progressed =
+            secondary_progressions(&natal, &ephemeris, target, &ProgressionOptions::default())
+                .unwrap();
+        assert_roundtrip(&progressed);
+        let restored = roundtrip(&progressed);
+        assert_eq!(restored.zodiac(), Zodiac::Draconic(DraconicNode::TrueNorth));
+        assert_eq!(restored.ayanamsha(), None);
+
+        let solar = solar_return(&natal, &ephemeris, 2025, &ReturnOptions::default()).unwrap();
+        assert_roundtrip(&solar);
+        let restored = roundtrip(&solar);
+        assert_eq!(restored.zodiac(), Zodiac::Draconic(DraconicNode::TrueNorth));
+
+        // Драконический TransitChart с подменённой айанамшой отклоняется.
+        let mut value = serde_json::to_value(&transit).unwrap();
+        value["ayanamsha"] = json!({"model": "Lahiri", "degrees": 23.5});
+        assert_value_err::<TransitChart>(&value);
     }
 }

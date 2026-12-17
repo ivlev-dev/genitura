@@ -5,8 +5,10 @@
 //!
 //! * Зодиак транзитной карты совпадает с зодиаком натальной карты. Для
 //!   сидерической карты тропические долготы транзитных тел проецируются
-//!   вычитанием истинной айанамши **на транзитный момент**; натальные позиции
-//!   остаются в том виде, в каком они сохранены в [`NatalChart`].
+//!   вычитанием истинной айанамши **на транзитный момент**; для
+//!   драконической — вычитанием долготы Северного лунного узла (среднего или
+//!   истинного) **на транзитный момент**. Натальные позиции остаются в том
+//!   виде, в каком они сохранены в [`NatalChart`].
 //! * Система позиций по умолчанию наследуется от натальной карты
 //!   ([`TransitOptions::get_frame`] = `None`); явная опция переопределяет её.
 //!   Для топоцентрической системы используется переданный `observer`, а при
@@ -43,7 +45,7 @@ use genitura_time::Moment;
 use crate::util::{
     ASPECT_KINDS_IN_ORDER, ASPECT_ORB_EPSILON, FULL_TURN_DEG, PredictivePosition,
     aspect_kind_order, compute_predictive_positions, frame_settings, point_included_in_aspects,
-    separation_degrees, zodiac_ayanamsha,
+    separation_degrees, zodiac_projection,
 };
 
 /// Направление движения транзитного аспекта.
@@ -235,7 +237,7 @@ impl TransitChart {
     }
 
     /// Значение истинной айанамши на транзитный момент для сидерического
-    /// зодиака; `None` для тропического.
+    /// зодиака; `None` для тропического и драконического.
     pub fn ayanamsha(&self) -> Option<AyanamshaValue> {
         self.ayanamsha
     }
@@ -278,7 +280,7 @@ pub fn transit_chart(
     options: &TransitOptions,
 ) -> Result<TransitChart, Error> {
     let zodiac = natal.zodiac();
-    let (ayanamsha, ayanamsha_deg) = zodiac_ayanamsha(zodiac, moment)?;
+    let (ayanamsha, offset_deg) = zodiac_projection(ephemeris, zodiac, moment)?;
     let frame = options
         .get_frame()
         .unwrap_or_else(|| natal.options().get_frame());
@@ -290,7 +292,7 @@ pub fn transit_chart(
         options.get_points(),
         frame_observer,
         frame_origin,
-        ayanamsha_deg,
+        offset_deg,
     )?;
 
     let transit_points: Vec<AspectPoint> = positions
@@ -588,19 +590,12 @@ impl TryFrom<TransitChartRaw> for TransitChart {
                 "unsupported schema_version",
             ));
         }
-        let (expected_ayanamsha, _) = zodiac_ayanamsha(raw.zodiac, &raw.moment)?;
         let ayanamsha = raw.ayanamsha.0;
-        match (ayanamsha, expected_ayanamsha) {
-            (None, None) => {}
-            (Some(actual), Some(expected))
-                if actual.model() == expected.model()
-                    && (actual.degrees() - expected.degrees()).abs() <= 1e-9 => {}
-            _ => {
-                return Err(invalid_transit(
-                    "transit_chart.ayanamsha",
-                    "ayanamsha does not match zodiac and moment",
-                ));
-            }
+        if !crate::util::ayanamsha_matches_zodiac_serde(raw.zodiac, &raw.moment, ayanamsha)? {
+            return Err(invalid_transit(
+                "transit_chart.ayanamsha",
+                "ayanamsha does not match zodiac and moment",
+            ));
         }
         crate::util::validate_predictive_positions_serde(&raw.positions, raw.frame)?;
         if raw.aspects.len() > MAX_TRANSIT_ASPECTS {
