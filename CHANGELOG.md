@@ -9,6 +9,144 @@
 Разделы ниже фиксируют этапы v0.2 и v0.3, реализованные и подключённые к
 фасаду; после повышения версии они станут `[0.2.0]` и `[0.3.0]`.
 
+### Добавлено — шодхана/шодхья-пинда Аштакаварги и движок силы соуправителей
+
+- **Шодхана и пинда (`genitura-vedic`, новый модуль
+  `ashtakavarga_shodhana`):** опциональный слой поверх готовой
+  `Ashtakavarga`, не меняющий базовые BAV/SAV. Добавлены `ShodhanaOptions`
+  (псевдоним `AshtakavargaReductionOptions`), `TrikonaZeroRule`
+  (`PreserveIfAnyZero` по умолчанию, `ZeroThirdIfTwoZeros`),
+  `ShodhanaAshtakavarga` (строки после триконы `soav`/`rav`, итоговые
+  `ekadhipati`, пинды, опции, `checks()`), `ShodhyaPinda`
+  (`rasi_pinda`, `graha_pinda`, `total`), `ShodhanaChecks` и функции
+  `trikona_shodhana_row`, `ekadhipati_shodhana_row`, `shodhana`,
+  `shodhana_from_chart`, `ashtakavarga_with_shodhana`, `shodhya_pinda`,
+  `shodhya_pindas`, `graha_signs_from_chart`, `occupied_signs_from_chart`,
+  константы `SHODHYA_RASI_MULTIPLIERS`/`SHODHYA_GRAHA_MULTIPLIERS` (PVR
+  Table 28/29). Трикона/экадхипати включены по умолчанию, пинда — по
+  `with_pinda(true)` и только для 7 планет (для Лагны — явная ошибка).
+  Занятость знаков и знаки грах по карте заполняются автоматически;
+  узлы учитываются флагом `nodes_occupy_signs` (по умолчанию `true`).
+- **Движок силы и `CoLordPolicy::Stronger` (`genitura-vedic`, новый модуль
+  `strength`; обновлён `arudha`):** прозрачная упрощённая оценка
+  `GrahaStrength`/`CoLordStrength`/`GrahaDignity`/`StrengthFactor`/
+  `StrengthFactorKind`/`StrengthReason`, функции `graha_strength` и
+  `co_lord_strength`. Учитываются три фактора: достоинство в знаке
+  (`+6/+5/+4/+2/0/−2/−6`), целознаковый дом (`+5/+4/+3/+1/0/−3`) и
+  полученные граха-дришти (`+1`/`−1`); это не полная Шадбала (нет
+  стхана-балы по градусам/варгам, диг/кала/чешта/найсиргья/дриг-балы,
+  сожжения, варга-дипадьи). `CoLordPolicy::Stronger` в `arudha_padas`
+  сравнивает Марс/Кету (Скорпион) и Сатурн/Раху (Водолей), при равенстве
+  детерминированно выбирает основной управитель (`tie_broken()`); чистая
+  `arudha_padas_from_graha_signs` без домов/аспектов по-прежнему возвращает
+  `Error::Input` (`arudha.co_lord_policy`). Serde-поддержка новых типов с
+  проверкой инвариантов.
+- **Фасад и тесты:** новые имена реэкспортированы в корень `genitura` и
+  `prelude` (ключевые) и доступны через `genitura::vedic::*`.
+  Интеграционные тесты — `crates/genitura/tests/vedic_advanced.rs`
+  (синтетические карты: экспорт, `Stronger`, контрольные суммы и пинды,
+  serde), а также `crates/genitura-vedic/tests/{arudha_strength,
+  ashtakavarga_shodhana}.rs`.
+
+### Добавлено — истинная Лилит в прогнозах, профекции и первичные дирекции
+
+- **Истинная Лилит (`LilithKind::True`) в прогнозном слое
+  (`genitura-predictive`):** транзиты, вторичные прогрессии и солнечные
+  дуги принимают `EphemerisPoint::Lilith(LilithKind::True)` в `PointSet`
+  (`TransitOptions::points`, `ProgressionOptions::points`;
+  `ChartPoint::Lilith(True)` в натальной карте для дуг); карта соляра/лунара
+  получает её через `ReturnOptions::chart_options(ChartOptions::new().points(...))`.
+  Расчёт идёт через `lilith_position`, точка получает
+  `PositionOrigin::Derived`, широту/скорость/motion и участвует в аспектах;
+  наборы точек по умолчанию Лилит не содержат. Serde-схемы прогнозных карт
+  и позиций уже поддерживают `True`.
+- **Профекции (`genitura-predictive`, новый модуль `profections`):**
+  `ProfectionOptions`, `Profection`, `ProfectionPeriod`, `ProfectionLevel`
+  (`Annual`/`Monthly`), `annual_profection`, `monthly_profection`,
+  `sign_lord`. Знаки — Whole Sign от знака ASC в зодиаке карты; годовая
+  профекция `house = (полных_лет mod 12) + 1`; месячная сдвигается на дом
+  за полный календарный месяц от годовщины (`month_index 0..=11`). Возраст
+  и периоды считаются по UTC-дате, границы периодов — `00:00 UTC`,
+  `29.02 → 28.02` в невисокосный год; `lord` — основной традиционный
+  управитель знака. `Profection`/`ProfectionPeriod` имеют валидирующий serde
+  и редактированный `Debug`.
+- **Первичные дирекции (`genitura-predictive`, новый модуль
+  `primary_directions`):** `PrimaryDirectionOptions`, `PrimaryDirection`,
+  `PrimaryDirectionMethod::PlacidusSemiArc`, `DirectionKey::{Naibod,
+  Ptolemy}`, `PTOLEMY_DEGREES_PER_YEAR`, `primary_directions`. Прямые
+  (direct) телесные конъюнкции по пропорциональным полудугам Плацида;
+  ключ по умолчанию `Naibod` (`0.9856°/год`), альтернатива `Ptolemy`
+  (`1°/год`); по умолчанию сигнификаторы ASC/MC, промиссоры — 7 планет,
+  максимальный возраст 100 лет. Результат отсортирован по дате UTC, затем
+  промиссору/сигнификатору; дата — `birth + years × 365.24219` суток;
+  циркумполярные/отсутствующие точки — `Error::Input`. Ограничения: только
+  direct-конъюнкции, без converse, аспектных лучей и орбиса.
+- **Фасад и тесты:** новые имена реэкспортированы в корень `genitura` и
+  `prelude` и доступны через `genitura::predictive::*`; обновлены
+  док-комментарии. Интеграционные тесты — `crates/genitura/tests/predictive_advanced.rs`
+  (профекции, дирекции, True Lilith в транзите/прогрессии/соляре/дуге,
+  serde), а также `crates/genitura-predictive/tests/{predictive_true_lilith,
+  profections,primary_directions}.rs`.
+
+### Добавлено — C ABI (`genitura-ffi`) и WASM-проверка
+
+- **Новый крейт `genitura-ffi` (`publish = false`):** C ABI/JSON-обёртка
+  `schema_version = 1` для расчёта натальной карты; сборка как `cdylib`,
+  `staticlib` и `rlib`. Экспорт: `genitura_version`,
+  `genitura_natal_chart_json`, `genitura_string_free`; заголовок
+  `crates/genitura-ffi/include/genitura.h`, документация и JSON-схемы —
+  `crates/genitura-ffi/README.md`. Фича по умолчанию `octant`; без неё
+  запросы карты возвращают JSON-ошибку `octant_unavailable`. Владение
+  строками — за вызывающим (освобождение ровно один раз), `NULL`-запрос
+  безопасен, невалидный UTF-8/JSON/запрос дают типизированные `error.kind`,
+  паника ловится `catch_unwind` и превращается в JSON-ошибку `panic`;
+  глобального изменяемого состояния нет. `unsafe` локализован в
+  `crates/genitura-ffi/src/ffi.rs` с `// SAFETY:`-комментариями (в остальных
+  крейтах `#![forbid(unsafe_code)]`). Новых сторонних зависимостей нет.
+- **WASM и CI:** `genitura` собирается под `wasm32-unknown-unknown` без
+  адаптера Octant с `--no-default-features --features std` и `std,serde`;
+  в `.github/workflows/ci.yml` добавлены jobs `ffi` (тесты default и
+  `--no-default-features`, сборка библиотек) и `wasm` (две проверки
+  `cargo check`), а `scripts/check-feature-matrix.sh` дополнен FFI- и
+  WASM-шагами (WASM пропускается, если target не установлен).
+- **Тесты:** `crates/genitura-ffi/tests/ffi.rs` (C ABI, JSON-ошибки,
+  владение, потоки, vendor-данные во временном каталоге, без
+  `GENITURA_TEST_DATA_DIR`); `README.md` и CHANGELOG обновлены.
+
+### Добавлено — fuzz-корпус `cargo-fuzz` и smoke-скрипт
+
+- **Отдельный workspace `fuzz/` (`fuzz/Cargo.toml`):** шесть целей
+  cargo-fuzz — `civil_datetime`, `tzid`, `serde_birth_data`, `serde_types`,
+  `serde_natal_chart`, `serde_vedic`; seed-корпус `fuzz/corpus/` из **47**
+  файлов, регрессионный вход
+  `fuzz/regressions/serde_types_provenance_leak`, описание целей/инвариантов
+  и ограничений — `fuzz/README.md`. `genitura` подключается с
+  `default-features = false`, фичами `std,serde`; зависимости фаззинга
+  (`libfuzzer-sys` и др.) — dev-only вне поставки.
+- **Smoke-скрипт `scripts/fuzz-smoke.sh`:** собирает цели, копирует корпус во
+  временный каталог и прогоняет все цели (`RUNS=1000` по умолчанию) с
+  включённым **LeakSanitizer** (`ASAN_OPTIONS=detect_leaks=1` и
+  `-detect_leaks=1`). Утечка `Provenance` при десериализации исправлена в
+  `3464d1a` (owned-строки вместо `Box::leak`; см. раздел «Исправлено» ниже),
+  регрессия проверяется тем же входом под LeakSanitizer.
+
+### Изменено — актуализированы ограничения и документация
+
+- **README и калибровка:** добавлены разделы о шодхане/пинде и упрощённом
+  движке силы (не Шадбала), профекциях, первичных дирекциях, истинной Лилит в
+  прогнозах, Селене, Сабианских индексах, Хироне (не поддерживается), FFI,
+  WASM и fuzz; обновлены «Общие ограничения», «Дорожная карта» и
+  `docs/calibration/v0.2-v0.3.md` (новый раздел с фактическими проверками
+  новых слоёв). В README отражены фактические ограничения: Хирон не
+  поддерживается; `no_std` не поддерживается; нет converse/аспектных
+  первичных дирекций и орбисов; нет Аштакаварги варг; нет полной Шадбалы;
+  нет текстов Сабианских символов; `genitura-ffi` не предназначен для
+  WASM/браузера; крейты не публикуются в crates.io.
+- **NOTICE:** уточнены разделы о Селене (только явная конвенция, без
+  сторонних эфемерид/`seorbel.txt`), Сабианских текстах (не включены), fuzz
+  (dev-only `cargo-fuzz`/`libfuzzer-sys`) и FFI (без новых сторонних
+  зависимостей).
+
 ### Добавлено — Селена (Белая Луна) и Сабианские индексы
 
 - **Модель (`genitura-core`):** добавлены `ChartPoint::Selena` и
@@ -566,45 +704,64 @@
 - **Фасад:** модуль `genitura::predictive`, реэкспорты корнем и в
   `prelude`; интеграционные тесты фасада `crates/genitura/tests/predictive.rs`.
 
-### Ограничения v0.2 / v0.3
+### Ограничения v0.2 / v0.3 (актуальная сводка с учётом расширений)
 
-- `parallel` (rayon) не реализован; опциональная фича `serde` добавлена
-  частью B (`[Unreleased]`); внешних runtime-зависимостей у ведического/
-  прогнозного слоёв нет; крейты не публикуются.
+- `serde` и `parallel` реализованы как опциональные фичи (не по умолчанию);
+  внешних runtime-зависимостей у ведического/прогнозного слоёв нет; крейты
+  и `genitura-ffi` не публикуются (`publish = false`).
 - `YearLength::{SolarReturn, SolarLongitude360, Tithi360}` возвращают
-  `Error::Input` (`year_length`); `CoLordPolicy::Stronger` — ошибку
-  `arudha.co_lord_policy`; `ArudhaMode::ExactLongitude` — ошибку
+  `Error::Input` (`year_length`); `ArudhaMode::ExactLongitude` — ошибку
   `arudha.mode`; `SankataLords::RahuFirstHalfKetuSecond` — ошибку
-  `yogini.sankata_lords`.
-- Шодхана (трикона/экадхипати) и шодхья-пинда Аштакаварги не реализованы;
-  Аштакаварга варг и пороговая классификация BAV/SAV отсутствуют.
-- Сударшана-даша не реализована (только карта трёх колёс).
-- Накшатры — только 27-схема (без Абхиджит/28-схемы); варги — стандарт
-  Парашары + опции D2/D60 (без прочих школьных вариантов и без
-  `D30DegreeMap`/reverse-even); дришти — только полные знаковые (без
-  частичных/вирупа/Drik Bala и Шадбалы); панчанга, йоги, специальные
+  `yogini.sankata_lords`; `CoLordPolicy::Stronger` в чистой
+  `arudha_padas_from_graha_signs` — ошибку `arudha.co_lord_policy` (в
+  `arudha_padas` политика реализована через упрощённый движок силы).
+- Шодхана (трикона/экадхипати) и шодхья-пинда для 7 планет реализованы;
+  Аштакаварга варг, пинда для Лагны и пороговая классификация BAV/SAV
+  отсутствуют.
+- Движок силы грах упрощён (3 фактора: достоинство в знаке, целознаковый
+  дом, граха-дришти), это не полная Шадбала; Дрик-бала отсутствует.
+- Сударшана-даша реализована (12 домов-дат, уровни до пратьянтардаши);
+  `StrongestOfThree` использует упрощённое правило по числу грах, без
+  движка силы.
+- Накшатры: 27-схема и 28-схема `WithAbhijit`; другие 28-накшатровые схемы
+  не реализованы. Варги — стандарт Парашары + опции D2/D60 (без прочих
+  школьных вариантов и без `D30DegreeMap`/reverse-even). Дришти — только
+  полные знаковые (без частичных/вирупа/Drik Bala); йоги и специальные
   лагны не реализованы.
+- Панчанга реализована (титхи/пакша/накшатра/йога/карана/опциональный
+  вар-день); Мурти/Тара-бала/Сарватобхадра/аргалы не реализованы.
 - Упаграхи: полярные случаи — только явный `PolarFallback::EqualDayNight`;
   `FixedGhati` — вторичная традиция без сверки с первоисточником; опции
   «6:00/18:00 LMT» нет; внешний численный оракул не использовался.
-- Прогнозный слой: нет первичных дирекций, профекций, планетарных
-  возвратов, синастрии/композитов и интерпретаций; поддерживаются только
-  фреймы `ApparentGeocentric`/`ApparentTopocentric`; соляры/лунары — только
-  по видимой геоцентрической тропической долготе.
-- Хирон не поддерживается (нет встроенной таблицы/модели и данных);
-  Плутон — только с контейнером и явной конфигурацией; данные IMCCE —
-  fetch-only; гарантированный диапазон — `[1600, 2401)` по TT. Истинная
-  Лилит и Селена поддержаны в `NatalChart`/`genitura-astro` (см. разделы
-  выше).
+- Прогнозный слой: реализованы транзиты, вторичные прогрессии, солнечные
+  дуги, соляры/лунары, годовые/месячные профекции (по UTC-датам, Whole Sign
+  от ASC) и прямые первичные дирекции (`PlacidusSemiArc`, Naibod/Ptolemy);
+  нет converse/аспектных первичных дирекций и орбисов, других планетарных
+  возвратов (кроме соляров/лунаров), синастрии/композитов и интерпретаций;
+  поддерживаются только фреймы `ApparentGeocentric`/`ApparentTopocentric`;
+  соляры/лунары ищутся по видимой геоцентрической тропической долготе.
+  Истинная Лилит (`LilithKind::True`) поддержана в натальной карте, транзитах,
+  прогрессиях, солярах/лунарах и солнечных дугах; Селена — фиктивная точка по
+  явной конвенции `SelenaConvention` (не астрономический объект); Сабианские
+  градусы — только индексация и пользовательский источник текстов (тексты не
+  включены из-за авторских прав).
+- Хирон не поддерживается (решение пользователя; нет `Body::Chiron`,
+  встроенной таблицы/модели и данных); Плутон — только с контейнером и явной
+  конфигурацией; данные IMCCE — fetch-only; гарантированный диапазон —
+  `[1600, 2401)` по TT; `no_std` не поддерживается. `genitura-ffi` — только
+  нативные платформы (C ABI), не для WASM/браузера; WASM-сборка фасада
+  поддерживается без Octant (`std`/`std,serde`).
 
 ### Безопасность и данные (v0.2–v0.3)
 
-- Новых внешних зависимостей и данных нет; правила основаны на классических
-  источниках из `docs/conventions/vedic.md`.
+- Новых внешних runtime-зависимостей и данных нет; правила основаны на
+  классических источниках из `docs/conventions/vedic.md`; `genitura-ffi` не
+  добавляет сторонних зависимостей; `fuzz/` — отдельный dev-only workspace.
 - Типизированные ошибки и проверки инвариантов сохранены (непустые/конечные
   входы, валидация таблиц Аштакаварги, дубликаты/пропуски грах, тропическая
   карта для ведического слоя); `#![forbid(unsafe_code)]` сохранён во всех
-  новых крейтах.
+  новых крейтах, кроме локализованного C ABI-границы `unsafe` в
+  `genitura-ffi/src/ffi.rs` (как и в `genitura-kernels/src/x86_64.rs`).
 - `Debug` прогнозных карт редактирует моменты/данные рождения; результат
   `VedicChart`/`VedicPoint` и `PredictivePosition` может быть персональными
   данными.

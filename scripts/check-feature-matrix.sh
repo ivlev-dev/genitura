@@ -38,6 +38,19 @@ run cargo test -p genitura-kernels --features force-scalar --locked
 run cargo test -p genitura-astro --features force-scalar --locked
 run cargo test -p genitura --features force-scalar --locked
 
+run cargo test -p genitura-ffi --locked
+run cargo test -p genitura-ffi --no-default-features --locked
+run cargo build -p genitura-ffi --locked
+
+if command -v rustup >/dev/null 2>&1 \
+    && rustup target list --installed 2>/dev/null | grep -qx 'wasm32-unknown-unknown'; then
+    run cargo check -p genitura --target wasm32-unknown-unknown --no-default-features --features std --locked
+    run cargo check -p genitura --target wasm32-unknown-unknown --no-default-features --features std,serde --locked
+else
+    echo
+    echo "==> skip WASM check: rustup target wasm32-unknown-unknown не установлен"
+fi
+
 echo
 echo "==> RUSTDOCFLAGS=\"-D warnings\" cargo doc --workspace --no-deps --locked"
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked

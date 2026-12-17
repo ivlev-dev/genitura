@@ -17,9 +17,11 @@
 //! [`NatalChart`], [`NatalChartBuilder`]) M5; ведический слой v0.2/v0.3
 //! ([`vedic`]: накшатры/пады, 27- и 28-накшатровая схема с Абхиджит, 16 варг,
 //! граха-/раши-дришти, [`VedicChart`], панчанга, Сударшана-карта и
-//! Сударшана-даша, даши, гочара, Аштакаварга и другие производные) и
+//! Сударшана-даша, даши, гочара, Аштакаварга, шодхана и шодхья-пинда,
+//! упрощённый движок силы и выбор соуправителей, и другие производные) и
 //! западный прогнозный слой v0.3 ([`predictive`]: транзиты, вторичные
-//! прогрессии, солнечные дуги, соляры и лунары).
+//! прогрессии, солнечные дуги, соляры и лунары, профекции и первичные
+//! дирекции; истинная Лилит поддержана во всех прогнозных точках).
 //!
 //! # Пример: ядро
 //!
@@ -176,12 +178,15 @@ pub use genitura_ephemeris::{Accuracy, BarycentricState, BodyInfo, Ephemeris, Va
 #[cfg(feature = "octant")]
 pub use genitura_octant::{OctantConfig, OctantEphemeris, PlanetTheory};
 pub use genitura_predictive::{
-    ApplyingState, DEFAULT_RETURN_TOLERANCE_SECONDS, DirectedChart, JULIAN_PROGRESSION_YEAR_DAYS,
-    LunarReturn, MAX_RETURN_TOLERANCE_SECONDS, NAIBOD_DEGREES_PER_YEAR, PredictivePosition,
-    ProgressedAngleValues, ProgressedAngles, ProgressedChart, ProgressionOptions,
-    ProgressionYearLength, ReturnChart, ReturnKind, ReturnOptions, SolarArcOptions, SolarReturn,
-    TROPICAL_PROGRESSION_YEAR_DAYS, TransitAspect, TransitChart, TransitOptions, lunar_return,
-    secondary_progressions, secondary_progressions_at, solar_arc_directions,
+    ApplyingState, DEFAULT_RETURN_TOLERANCE_SECONDS, DirectedChart, DirectionKey,
+    JULIAN_PROGRESSION_YEAR_DAYS, LunarReturn, MAX_RETURN_TOLERANCE_SECONDS,
+    NAIBOD_DEGREES_PER_YEAR, PTOLEMY_DEGREES_PER_YEAR, PredictivePosition, PrimaryDirection,
+    PrimaryDirectionMethod, PrimaryDirectionOptions, Profection, ProfectionLevel,
+    ProfectionOptions, ProfectionPeriod, ProgressedAngleValues, ProgressedAngles, ProgressedChart,
+    ProgressionOptions, ProgressionYearLength, ReturnChart, ReturnKind, ReturnOptions,
+    SolarArcOptions, SolarReturn, TROPICAL_PROGRESSION_YEAR_DAYS, TransitAspect, TransitChart,
+    TransitOptions, annual_profection, lunar_return, monthly_profection, primary_directions,
+    secondary_progressions, secondary_progressions_at, sign_lord, solar_arc_directions,
     solar_arc_directions_at, solar_return, solar_return_after, transit_chart,
 };
 pub use genitura_time::{
@@ -191,30 +196,36 @@ pub use genitura_time::{
 };
 pub use genitura_vedic::{
     ABHIJIT_END_DEGREES, ABHIJIT_START_DEGREES, ArudhaMode, ArudhaOptions, ArudhaPadas,
-    Ashtakavarga, AshtakavargaChecks, AshtakavargaOptions, AshtakavargaPlanet, AshtakavargaTables,
-    AshtakavargaTradition, CharaAntardashaScheme, CharaCoLordRule, CharaDashaOptions,
-    CharaDurationRule, CharaScheme, CoLordPolicy, CoLordReason, DashaChecks, DashaLord,
-    DashaOptions, DashaPeriod, DashaSeed, DashaSystem, DashaTree, DayWindow, DignityAdjustment,
-    FirstPeriodMode, GocharaEntry, GocharaOptions, GocharaReference, GocharaResult, Graha,
-    HoraScheme, Karana, MandiScheme, Nakshatra, NakshatraLord, NakshatraPosition, NakshatraScheme,
-    NodeAspectScheme, NodeGocharaScheme, Paksha, Panchanga, PanchangaOptions, PartForGulika,
-    PolarFallback, SankataLords, SecondCycleRule, ShashtiamsaScheme, SolarUpagrahas,
-    SolarYearFrame, SolarYearMode, SudarshanaAnchor, SudarshanaChart, SudarshanaDasha,
-    SudarshanaDashaChecks, SudarshanaDashaOptions, SudarshanaPeriod, SudarshanaPoint,
-    SudarshanaWheel, SunriseDefinition, TemporalUpagrahas, Tithi, TrimsamsaScheme, Upagraha,
-    UpagrahaOptions, UpagrahaPosition, UpagrahaUnavailable, Upagrahas, Vara, Varga,
-    VargaLongitudeMode, VargaOptions, VargaPosition, VargaScheme, VedhaCause, VedhaReference,
-    VedicAspectOptions, VedicChart, VedicOptions, VedicPoint, VelaMoment, VimshottariOptions,
-    VimshottariSeed, ViparitaCause, WeekdayBoundary, YearLength, Yoga, Yogini, YoginiOptions,
-    YoginiStartRule, arudha_pada_for_sign, arudha_padas, arudha_padas_from_graha_signs,
-    ashtakavarga, ashtakavarga_from_signs, ashtakavarga_with_options, chara_dasha,
-    chara_dasha_from_signs, gochara, gochara_with_ashtakavarga, graha_drishti,
-    graha_drishti_for_graha, graha_drishti_signs, graha_drishti_signs_for_graha,
-    nakshatra_position, nakshatra_position_with_scheme, panchanga, panchanga_from_longitudes,
-    panchanga_with_options, panchanga_with_vara, rashi_drishti, rashi_drishti_signs,
+    Ashtakavarga, AshtakavargaChecks, AshtakavargaOptions, AshtakavargaPlanet,
+    AshtakavargaReductionOptions, AshtakavargaTables, AshtakavargaTradition, CharaAntardashaScheme,
+    CharaCoLordRule, CharaDashaOptions, CharaDurationRule, CharaScheme, CoLordPolicy, CoLordReason,
+    CoLordStrength, DashaChecks, DashaLord, DashaOptions, DashaPeriod, DashaSeed, DashaSystem,
+    DashaTree, DayWindow, DignityAdjustment, FirstPeriodMode, GocharaEntry, GocharaOptions,
+    GocharaReference, GocharaResult, Graha, GrahaDignity, GrahaStrength, HoraScheme, Karana,
+    MandiScheme, Nakshatra, NakshatraLord, NakshatraPosition, NakshatraScheme, NodeAspectScheme,
+    NodeGocharaScheme, Paksha, Panchanga, PanchangaOptions, PartForGulika, PolarFallback,
+    SHODHYA_GRAHA_MULTIPLIERS, SHODHYA_RASI_MULTIPLIERS, SankataLords, SecondCycleRule,
+    ShashtiamsaScheme, ShodhanaAshtakavarga, ShodhanaChecks, ShodhanaOptions, ShodhyaPinda,
+    SolarUpagrahas, SolarYearFrame, SolarYearMode, StrengthFactor, StrengthFactorKind,
+    StrengthReason, SudarshanaAnchor, SudarshanaChart, SudarshanaDasha, SudarshanaDashaChecks,
+    SudarshanaDashaOptions, SudarshanaPeriod, SudarshanaPoint, SudarshanaWheel, SunriseDefinition,
+    TemporalUpagrahas, Tithi, TrikonaZeroRule, TrimsamsaScheme, Upagraha, UpagrahaOptions,
+    UpagrahaPosition, UpagrahaUnavailable, Upagrahas, Vara, Varga, VargaLongitudeMode,
+    VargaOptions, VargaPosition, VargaScheme, VedhaCause, VedhaReference, VedicAspectOptions,
+    VedicChart, VedicOptions, VedicPoint, VelaMoment, VimshottariOptions, VimshottariSeed,
+    ViparitaCause, WeekdayBoundary, YearLength, Yoga, Yogini, YoginiOptions, YoginiStartRule,
+    arudha_pada_for_sign, arudha_padas, arudha_padas_from_graha_signs, ashtakavarga,
+    ashtakavarga_from_signs, ashtakavarga_with_options, ashtakavarga_with_shodhana, chara_dasha,
+    chara_dasha_from_signs, co_lord_strength, ekadhipati_shodhana_row, gochara,
+    gochara_with_ashtakavarga, graha_drishti, graha_drishti_for_graha, graha_drishti_signs,
+    graha_drishti_signs_for_graha, graha_signs_from_chart, graha_strength, nakshatra_position,
+    nakshatra_position_with_scheme, occupied_signs_from_chart, panchanga,
+    panchanga_from_longitudes, panchanga_with_options, panchanga_with_vara, rashi_drishti,
+    rashi_drishti_signs, shodhana, shodhana_from_chart, shodhya_pinda, shodhya_pindas,
     solar_upagrahas, sudarshana_chart, sudarshana_dasha, sudarshana_dasha_with_options,
-    temporal_upagrahas, upagrahas, varga_longitude, varga_position, varga_position_with_options,
-    varga_sign, varga_sign_with_options, vimshottari_dasha, yogini_dasha,
+    temporal_upagrahas, trikona_shodhana_row, upagrahas, varga_longitude, varga_position,
+    varga_position_with_options, varga_sign, varga_sign_with_options, vimshottari_dasha,
+    yogini_dasha,
 };
 
 /// Предметные типы-значения, инварианты, ошибки и предупреждения.
@@ -254,12 +265,15 @@ pub mod chart {
 
 /// Ведический слой v0.2-A/v0.2-B/v0.3: накшатры и пады (27-схема и
 /// 28-накшатровая схема с Абхиджит), шодашаварга (16 варг), граха- и
-/// раши-дришти, арудха-пады, упаграхи (солнечные и временные), панчанга
+/// раши-дришти, арудха-пады (включая [`CoLordPolicy::Stronger`] по
+/// упрощённому движку силы), упаграхи (солнечные и временные), панчанга
 /// ([`panchanga()`]: титхи/пакша/накшатра/йога/карана/вара), Сударшана-карта
 /// и Сударшана-даша ([`sudarshana_dasha()`]), [`VedicChart`] над
 /// сидерической [`NatalChart`], а также прогнозный слой v0.3: даши
 /// ([`vimshottari_dasha`], [`yogini_dasha`], [`chara_dasha`]), гочара
-/// ([`gochara()`]) и Аштакаварга ([`ashtakavarga()`]).
+/// ([`gochara()`]), Аштакаварга ([`ashtakavarga()`]) с шодханой и
+/// шодхья-пиндой ([`ashtakavarga_with_shodhana`], [`shodhya_pinda`]) и
+/// движок силы грах ([`graha_strength`], [`co_lord_strength`]).
 ///
 /// Астрономия не дублируется: функции принимают готовые сидерические
 /// долготы (`EclipticLongitude`) или сидерическую `NatalChart`. Все интервалы
@@ -371,13 +385,15 @@ pub mod vedic {
 }
 
 /// Западный прогнозный слой v0.3-Western: транзиты, вторичные прогрессии,
-/// солнечные дуги, соляры и лунары.
+/// солнечные дуги, соляры и лунары, профекции и первичные дирекции.
 ///
 /// Все функции работают поверх готовой [`NatalChart`] и `&dyn Ephemeris`,
 /// не дублируя астрономию, дома и айанамши. Реэкспортирует публичный API
 /// `genitura-predictive`: [`transit_chart`], [`secondary_progressions`],
-/// [`solar_arc_directions`], [`solar_return`], [`lunar_return`] и их
-/// типы-опции/результаты.
+/// [`solar_arc_directions`], [`solar_return`], [`lunar_return`],
+/// [`annual_profection`], [`monthly_profection`], [`primary_directions()`] и их
+/// типы-опции/результаты. В прогнозных точках поддержаны средняя и истинная
+/// Лилит (`LilithKind::{Mean, True}`) и фиктивная Селена.
 ///
 /// # Пример
 ///
@@ -460,18 +476,21 @@ pub mod octant {
 pub mod prelude {
     pub use crate::{
         ABHIJIT_END_DEGREES, ABHIJIT_START_DEGREES, ArudhaOptions, ArudhaPadas, CoLordPolicy,
-        DayWindow, Graha, HoraScheme, Karana, MandiScheme, Nakshatra, NakshatraLord,
-        NakshatraPosition, NakshatraScheme, NodeAspectScheme, Paksha, Panchanga, PanchangaOptions,
-        PartForGulika, PolarFallback, ShashtiamsaScheme, SolarUpagrahas, SudarshanaAnchor,
+        CoLordStrength, DayWindow, Graha, GrahaDignity, GrahaStrength, HoraScheme, Karana,
+        MandiScheme, Nakshatra, NakshatraLord, NakshatraPosition, NakshatraScheme,
+        NodeAspectScheme, Paksha, Panchanga, PanchangaOptions, PartForGulika, PolarFallback,
+        ShashtiamsaScheme, ShodhanaAshtakavarga, ShodhanaChecks, ShodhanaOptions, ShodhyaPinda,
+        SolarUpagrahas, StrengthFactor, StrengthFactorKind, StrengthReason, SudarshanaAnchor,
         SudarshanaChart, SudarshanaDasha, SudarshanaDashaChecks, SudarshanaDashaOptions,
         SudarshanaPeriod, SudarshanaPoint, SudarshanaWheel, SunriseDefinition, TemporalUpagrahas,
-        Tithi, TrimsamsaScheme, Upagraha, UpagrahaOptions, UpagrahaPosition, UpagrahaUnavailable,
-        Upagrahas, Vara, Varga, VargaOptions, VargaPosition, VedicAspectOptions, VedicChart,
-        VedicOptions, VedicPoint, VelaMoment, WeekdayBoundary, Yoga, arudha_padas,
-        arudha_padas_from_graha_signs, graha_drishti, nakshatra_position, panchanga,
-        panchanga_from_longitudes, panchanga_with_options, panchanga_with_vara, rashi_drishti,
-        solar_upagrahas, sudarshana_chart, sudarshana_dasha, sudarshana_dasha_with_options,
-        temporal_upagrahas, upagrahas, varga_longitude, varga_position, varga_sign,
+        Tithi, TrikonaZeroRule, TrimsamsaScheme, Upagraha, UpagrahaOptions, UpagrahaPosition,
+        UpagrahaUnavailable, Upagrahas, Vara, Varga, VargaOptions, VargaPosition,
+        VedicAspectOptions, VedicChart, VedicOptions, VedicPoint, VelaMoment, WeekdayBoundary,
+        Yoga, arudha_padas, arudha_padas_from_graha_signs, co_lord_strength, graha_drishti,
+        graha_strength, nakshatra_position, panchanga, panchanga_from_longitudes,
+        panchanga_with_options, panchanga_with_vara, rashi_drishti, solar_upagrahas,
+        sudarshana_chart, sudarshana_dasha, sudarshana_dasha_with_options, temporal_upagrahas,
+        upagrahas, varga_longitude, varga_position, varga_sign,
     };
     pub use crate::{
         Accuracy, AmbiguityPolicy, Angles, ApparentPosition, Aspect, AspectKind, AspectOptions,
@@ -492,16 +511,21 @@ pub mod prelude {
         zodiac_offset_degrees,
     };
     pub use crate::{
-        ApplyingState, DirectedChart, PredictivePosition, ProgressedAngleValues, ProgressedAngles,
+        ApplyingState, DirectedChart, DirectionKey, PredictivePosition, PrimaryDirection,
+        PrimaryDirectionMethod, PrimaryDirectionOptions, Profection, ProfectionLevel,
+        ProfectionOptions, ProfectionPeriod, ProgressedAngleValues, ProgressedAngles,
         ProgressedChart, ProgressionOptions, ProgressionYearLength, ReturnChart, ReturnKind,
-        ReturnOptions, SolarArcOptions, TransitAspect, TransitChart, TransitOptions, lunar_return,
-        secondary_progressions, secondary_progressions_at, solar_arc_directions,
+        ReturnOptions, SolarArcOptions, TransitAspect, TransitChart, TransitOptions,
+        annual_profection, lunar_return, monthly_profection, primary_directions,
+        secondary_progressions, secondary_progressions_at, sign_lord, solar_arc_directions,
         solar_arc_directions_at, solar_return, solar_return_after, transit_chart,
     };
     pub use crate::{
-        Ashtakavarga, AshtakavargaOptions, AshtakavargaPlanet, CharaDashaOptions, DashaOptions,
-        DashaPeriod, DashaTree, GocharaOptions, GocharaResult, VimshottariOptions, YearLength,
-        YoginiOptions, ashtakavarga, chara_dasha, gochara, vimshottari_dasha, yogini_dasha,
+        Ashtakavarga, AshtakavargaOptions, AshtakavargaPlanet, AshtakavargaReductionOptions,
+        CharaDashaOptions, DashaOptions, DashaPeriod, DashaTree, GocharaOptions, GocharaResult,
+        VimshottariOptions, YearLength, YoginiOptions, ashtakavarga, ashtakavarga_with_shodhana,
+        chara_dasha, gochara, shodhana, shodhana_from_chart, shodhya_pinda, shodhya_pindas,
+        vimshottari_dasha, yogini_dasha,
     };
     #[cfg(feature = "octant")]
     pub use crate::{OctantConfig, OctantEphemeris, PlanetTheory};
