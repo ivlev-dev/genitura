@@ -703,9 +703,15 @@ aspects, warnings, provenance}`. При десериализации `NatalChart
 
 ## Дорожная карта
 
-- **Fuzz/property-тесты и бенчмарки:** расширить property/fuzz-корпус на
-  новые типы-опции и валидаторы (даши, варги, Аштакаварга, возвраты),
-  добавить бенчмарки транзитов/прогрессий/возвратов и CI-матрицу фич.
+- **Property/fuzz-тесты, бенчмарки и CI:** детерминированные property-тесты
+  (`crates/genitura/tests/properties.rs`, `proptest 1.11.0` с фиксированным
+  seed) и criterion-бенчмарки (`crates/genitura/benches/`, отчёт
+  [`docs/calibration/benchmarks.md`](docs/calibration/benchmarks.md)) добавлены.
+  Остаются `cargo-fuzz`-корпус для парсеров/входов и батчей (nightly, вне
+  стабильного CI; в этот этап не добавлен), расширение property- и
+  бенчмарк-покрытия на новые опции/школьные варианты (бенч для `solar_return`/
+  `lunar_return`, CI-матрица фич и сравнение бенчмарков с baseline на
+  выделенном раннере).
 - **Расширение школьных вариантов:**
   - `YearLength` с солнечным возвратом/360-днём/титхи через
     `YearArithmetic`;
@@ -737,6 +743,21 @@ cargo test -p genitura --features parallel
 # Тесты фасада с опциональной фичей serde (JSON round-trip и негативные кейсы).
 cargo test -p genitura --features serde
 
+# Property-тесты (proptest, фиксированный seed): не требуют GENITURA_TEST_DATA_DIR.
+cargo test -p genitura --test properties
+cargo test -p genitura --test properties --features serde
+cargo test -p genitura --test properties --features parallel
+cargo test -p genitura --test properties --features force-scalar
+
+# Сборка и быстрый прогон критерион-бенчмарков (подробности и цифры —
+# в docs/calibration/benchmarks.md).
+cargo bench -p genitura --no-run
+cargo bench -p genitura -- --sample-size 10 --measurement-time 0.2 --warm-up-time 0.1
+cargo bench -p genitura --features force-scalar --bench astro -- \
+  --sample-size 10 --measurement-time 0.2 --warm-up-time 0.1
+cargo bench -p genitura --features parallel --bench chart -- \
+  --sample-size 10 --measurement-time 0.2 --warm-up-time 0.1
+
 # Тесты адаптера с планетарными контейнерами (если они есть локально).
 GENITURA_OCTANT_TEST_PLANETARY_DIR="$PWD/local-data/octant" \
   cargo test -p genitura-octant --test adapter
@@ -747,8 +768,26 @@ GENITURA_OCTANT_TEST_PLANETARY_DIR="$PWD/local-data/octant" \
 `GENITURA_OCTANT_TEST_PLANETARY_DIR` пропускаются планетарные тесты
 адаптера. Тесты `genitura-vedic`/`genitura-predictive` и интеграционные
 тесты фасада `vedic_*`, `predictive` используют встроенные числовые
-фикстуры и/или копируют контейнеры из `vendor/octant`. Форматирование и
-линтер:
+фикстуры и/или копируют контейнеры из `vendor/octant`.
+
+Property-тесты фасада (`crates/genitura/tests/properties.rs`) запускают
+`proptest` со случайными входами, фиксированным seed (`RngSeed::Fixed`) и без
+записи регрессий на диск: любое падение воспроизводимо. Астрономические
+свойства и property-тесты карты/прогнозов используют синтетический
+`Ephemeris` с круговыми орбитами в самом тесте и потому проходят как без
+`GENITURA_TEST_DATA_DIR`, так и с ним. Проверяются углы/единицы и `-0.0`,
+аспекты, дома всех 10 систем (включая южное полушарие), пакетные
+астро-функции против одиночных, ортогональность матриц вращения/прецессии/
+нутации, накшатры/пады/16 варг, Аштакаварга, гочара, даши Вимшоттари/Йогини/
+Чара, `NatalChart::batch == single`, линейность вторичных прогрессий,
+солнечные дуги, транзиты, соляр/лунар и `serde` round-trip (под фичей
+`serde`). Бенчмарки (`crates/genitura/benches/{astro,chart,vedic,predictive}.rs`,
+`harness = false`) используют criterion и тот же синтетический движок;
+`--features force-scalar` отключает runtime SIMD-ядра для сравнения, а
+`--features parallel` включает rayon для `NatalChart::batch`. Criterion
+подключён как dev-dependency (`criterion 0.7.0`), property-тесты —
+`proptest = "=1.11.0"` (MSRV 1.85); runtime-зависимости не меняются.
+Форматирование и линтер:
 
 ```sh
 cargo fmt --all -- --check
@@ -779,8 +818,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 - Сторонние компоненты, данные и лицензии описаны в [NOTICE](NOTICE) и
   [PROVENANCE](crates/genitura-data/PROVENANCE.md); security-ревью —
   [docs/security/review-0001.md](docs/security/review-0001.md). Слои
-  v0.2–v0.3 не добавляют сторонних зависимостей и данных; их правила
+  v0.2–v0.3 не добавляют runtime-зависимостей и данных; их правила
   основаны на классических источниках из `docs/conventions/vedic.md`.
+  Для тестов и бенчмарков добавлены только dev-зависимости `proptest` и
+  `criterion` (в поставку библиотеки не входят).
 
 ## Документация
 
@@ -789,6 +830,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 - [Ведические соглашения (v0.2–v0.3)](docs/conventions/vedic.md)
 - [Калибровка и точность v0.1](docs/calibration/v0.1.md)
 - [Калибровка и проверки v0.2–v0.3](docs/calibration/v0.2-v0.3.md)
+- [Бенчмарки: методика и замеры](docs/calibration/benchmarks.md)
 - [Журнал изменений](CHANGELOG.md)
 - [NOTICE: сторонние компоненты и данные](NOTICE)
 - [Происхождение данных `genitura-data`](crates/genitura-data/PROVENANCE.md)
