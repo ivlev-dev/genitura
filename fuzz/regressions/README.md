@@ -8,13 +8,15 @@ JSON `Provenance`. Раньше десериализация проходила 
 строки в памяти, поэтому `cargo fuzz run serde_types` завершался с
 LeakSanitizer exit 77, даже если ограничиться одним входом.
 
-**Утечка исправлена:** `EphemerisInfo`/`ModelVersions` переведены на
-owned-строки (`String`), `leak_static_str` и `Box::leak` удалены. Вход
-оставлен как регрессионный тест; прогон должен завершаться без ошибок
-LeakSanitizer (обычный `-runs=1` / остановка вручную):
+**Утечка исправлена в `3464d1a`:** `EphemerisInfo`/`ModelVersions`
+переведены на owned-строки (`String`), `leak_static_str` и `Box::leak`
+удалены. Вход оставлен как регрессионный тест; прогон с включённым
+LeakSanitizer должен завершаться с кодом 0 без отчёта LSan:
 
 ```bash
-cargo +nightly fuzz run serde_types fuzz/regressions/serde_types_provenance_leak
-# С явным включением детектора утечек:
-ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run serde_types fuzz/regressions/serde_types_provenance_leak
+ASAN_OPTIONS=detect_leaks=1 \
+    cargo +nightly fuzz run serde_types fuzz/regressions/serde_types_provenance_leak -- \
+    -detect_leaks=1 -runs=1
 ```
+
+Проверено после исправления: exit 0, отчёт LeakSanitizer отсутствует.

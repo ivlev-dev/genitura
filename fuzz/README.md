@@ -20,16 +20,21 @@ workspace. Крейт `genitura` подключается с `default-features =
 ```bash
 cargo +nightly fuzz build
 cargo +nightly fuzz list
-cargo +nightly fuzz run civil_datetime -- -runs=1000
-cargo +nightly fuzz run tzid -- -runs=1000
-cargo +nightly fuzz run serde_birth_data -- -runs=1000
-cargo +nightly fuzz run serde_types -- -runs=1000
-cargo +nightly fuzz run serde_natal_chart -- -runs=1000
-cargo +nightly fuzz run serde_vedic -- -runs=1000
+ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run civil_datetime -- -detect_leaks=1 -runs=1000
+ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run tzid -- -detect_leaks=1 -runs=1000
+ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run serde_birth_data -- -detect_leaks=1 -runs=1000
+ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run serde_types -- -detect_leaks=1 -runs=1000
+ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run serde_natal_chart -- -detect_leaks=1 -runs=1000
+ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run serde_vedic -- -detect_leaks=1 -runs=1000
 ```
 
-Быстрый smoke-прогон всех целей (корпус копируется во временный каталог и
-не засоряет `fuzz/corpus/`):
+LeakSanitizer включён (для ASan-сборок `detect_leaks=1` — значение по
+умолчанию); флаги `ASAN_OPTIONS=detect_leaks=1` и `-detect_leaks=1` можно
+указывать явно, как выше. Все цели должны проходить без отчётов
+LeakSanitizer.
+
+Быстрый smoke-прогон всех целей с включённым LeakSanitizer (корпус
+копируется во временный каталог и не засоряет `fuzz/corpus/`):
 
 ```bash
 scripts/fuzz-smoke.sh            # RUNS=1000 по умолчанию
@@ -40,7 +45,7 @@ RUNS=1000 scripts/fuzz-smoke.sh
 
 ```bash
 cd fuzz
-cargo fuzz run civil_datetime -- -runs=1000
+ASAN_OPTIONS=detect_leaks=1 cargo fuzz run civil_datetime -- -detect_leaks=1 -runs=1000
 ```
 
 Новые единицы корпуса, найденные libFuzzer, пишутся в
@@ -93,14 +98,15 @@ JSON `Provenance`) оставлен как регрессионный тест �
 прогоняться с включённым LeakSanitizer:
 
 ```bash
-# Ожидаемо: без ошибок LeakSanitizer (exit 0; обычный -runs=1 / остановка вручную).
-cargo +nightly fuzz run serde_types fuzz/regressions/serde_types_provenance_leak
-# Явное включение детектора утечек (значение по умолчанию для ASan-сборок):
-ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run serde_types fuzz/regressions/serde_types_provenance_leak
+# Ожидаемо: exit 0, без отчёта LeakSanitizer.
+ASAN_OPTIONS=detect_leaks=1 \
+    cargo +nightly fuzz run serde_types fuzz/regressions/serde_types_provenance_leak -- \
+    -detect_leaks=1 -runs=1
 ```
 
-`detect_leaks=0` больше не требуется; его можно использовать лишь как
-временный обход при отладке сторонних проблем, а не для этой цели.
+Проверено после `3464d1a`: прогон завершается с кодом 0 и без отчёта
+LeakSanitizer. `detect_leaks=0` больше не требуется; его не следует
+использовать для обхода этой цели.
 
 ## Прочее
 

@@ -2,7 +2,8 @@
 # Быстрый smoke-прогон всех fuzz-целей genitura (cargo-fuzz).
 # Запускать из любого места; скрипт сам переходит в корень репозитория.
 # Корпус копируется во временный каталог, исходный fuzz/corpus не меняется.
-# Известная утечка Provenance (Box::leak) отключена через detect_leaks=0;
+# LeakSanitizer включён: утечка Provenance (Box::leak) исправлена в 3464d1a,
+# регрессия проверяется входом fuzz/regressions/serde_types_provenance_leak;
 # подробности — в fuzz/README.md.
 set -euo pipefail
 
@@ -39,9 +40,9 @@ mkdir -p "$TMP_DIR/artifacts"
 
 for target in "${TARGETS[@]}"; do
     echo "==> ${target} (-runs=${RUNS})"
-    ASAN_OPTIONS=detect_leaks=0 \
+    ASAN_OPTIONS=detect_leaks=1 \
         "${BIN_DIR}/${target}" \
-        -detect_leaks=0 \
+        -detect_leaks=1 \
         -runs="${RUNS}" \
         -artifact_prefix="${TMP_DIR}/artifacts/${target}-" \
         "${TMP_DIR}/corpus/${target}"
