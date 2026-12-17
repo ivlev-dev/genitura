@@ -168,7 +168,9 @@ fn core_units_and_simple_enums_roundtrip_and_validate() {
     for value in [Node::MeanNorth, Node::TrueSouth] {
         assert_roundtrip(&value);
     }
-    assert_roundtrip(&LilithKind::Mean);
+    for value in [LilithKind::Mean, LilithKind::True] {
+        assert_roundtrip(&value);
+    }
     for value in [ChartAngle::Ascendant, ChartAngle::AntiVertex] {
         assert_roundtrip(&value);
     }
@@ -225,6 +227,7 @@ fn core_units_and_simple_enums_roundtrip_and_validate() {
         ChartPoint::Body(Body::Mars),
         ChartPoint::Node(Node::MeanSouth),
         ChartPoint::Lilith(LilithKind::Mean),
+        ChartPoint::Lilith(LilithKind::True),
         ChartPoint::Angle(ChartAngle::Vertex),
         ChartPoint::Lot(LotKind::Fortune),
     ] {
@@ -234,6 +237,7 @@ fn core_units_and_simple_enums_roundtrip_and_validate() {
         EphemerisPoint::Body(Body::Venus),
         EphemerisPoint::Node(Node::TrueNorth),
         EphemerisPoint::Lilith(LilithKind::Mean),
+        EphemerisPoint::Lilith(LilithKind::True),
     ] {
         assert_roundtrip(&value);
     }
@@ -296,7 +300,8 @@ fn core_invariant_types_roundtrip() {
     assert_roundtrip(&PointSet::all_bodies());
     let custom_points = PointSet::default_chart()
         .without(EphemerisPoint::Node(Node::TrueSouth))
-        .with(EphemerisPoint::Body(Body::Pluto));
+        .with(EphemerisPoint::Body(Body::Pluto))
+        .with(EphemerisPoint::Lilith(LilithKind::True));
     assert_roundtrip(&custom_points);
     let serialized = serde_json::to_value(PointSet::default_chart()).unwrap();
     assert!(serialized.is_array());
@@ -463,6 +468,7 @@ fn core_serde_rejects_tampered_json() {
     assert_json_err::<PointSet>(r#"["Sun"]"#);
     assert_json_err::<PointSet>(r#"[{"Body":"Sun"},{"Body":"Sun"}]"#);
     assert_json_err::<PointSet>(r#"[{"Body":"Moon"},{"Body":"Sun"}]"#);
+    assert_json_err::<PointSet>(r#"[{"Lilith":"True"},{"Lilith":"Mean"}]"#);
     assert_json_err::<PointSet>(r#"{}"#);
 
     // PointPosition / Positions.

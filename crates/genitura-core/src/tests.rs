@@ -204,6 +204,10 @@ fn point_set_default_chart_and_all_bodies() {
     assert!(default_points.contains(EphemerisPoint::Node(Node::TrueNorth)));
     assert!(default_points.contains(EphemerisPoint::Node(Node::TrueSouth)));
     assert!(default_points.contains(EphemerisPoint::Lilith(LilithKind::Mean)));
+    assert!(
+        !default_points.contains(EphemerisPoint::Lilith(LilithKind::True)),
+        "default chart must keep only Mean Lilith"
+    );
 
     let all_bodies = PointSet::all_bodies();
     for body in [
@@ -222,6 +226,7 @@ fn point_set_default_chart_and_all_bodies() {
     }
     assert!(!all_bodies.contains(EphemerisPoint::Node(Node::MeanNorth)));
     assert!(!all_bodies.contains(EphemerisPoint::Lilith(LilithKind::Mean)));
+    assert!(!all_bodies.contains(EphemerisPoint::Lilith(LilithKind::True)));
 
     let with_pluto = default_points.with(EphemerisPoint::Body(Body::Pluto));
     assert!(with_pluto.contains(EphemerisPoint::Body(Body::Pluto)));
@@ -229,6 +234,18 @@ fn point_set_default_chart_and_all_bodies() {
         with_pluto.without(EphemerisPoint::Body(Body::Pluto)),
         default_points
     );
+
+    // True Lilith занимает отдельный бит и не конфликтует с Mean и Pluto.
+    let with_true = default_points.with(EphemerisPoint::Lilith(LilithKind::True));
+    assert!(with_true.contains(EphemerisPoint::Lilith(LilithKind::Mean)));
+    assert!(with_true.contains(EphemerisPoint::Lilith(LilithKind::True)));
+    assert!(!with_true.contains(EphemerisPoint::Body(Body::Pluto)));
+    assert_eq!(
+        with_true.without(EphemerisPoint::Lilith(LilithKind::True)),
+        default_points
+    );
+    assert_eq!(LilithKind::Mean.to_string(), "Mean");
+    assert_eq!(LilithKind::True.to_string(), "True");
 }
 
 #[test]
@@ -244,6 +261,10 @@ fn ephemeris_point_converts_to_chart_point() {
     assert_eq!(
         ChartPoint::from(EphemerisPoint::Lilith(LilithKind::Mean)),
         ChartPoint::Lilith(LilithKind::Mean)
+    );
+    assert_eq!(
+        ChartPoint::from(EphemerisPoint::Lilith(LilithKind::True)),
+        ChartPoint::Lilith(LilithKind::True)
     );
 }
 

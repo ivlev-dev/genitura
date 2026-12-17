@@ -14,12 +14,12 @@ use crate::tests::FixtureEphemeris;
 use crate::{
     ApparentPosition, DerivedPosition, Epoch, HorizonEvent, HorizonEventKind, HorizonOptions,
     HorizontalPosition, WithWarnings, apparent_position, apparent_position_at, armc,
-    horizon_events, horizontal_position, horizontal_position_at, local_sidereal_time, mean_lilith,
-    node_position, sidereal_time, sidereal_time_at,
+    horizon_events, horizontal_position, horizontal_position_at, lilith_position,
+    local_sidereal_time, mean_lilith, node_position, sidereal_time, sidereal_time_at, true_lilith,
 };
 use genitura_core::{
     Body, EphemerisError, EphemerisInfo, Error, GeographicLatitude, GeographicLongitude,
-    JulianDate, Motion, Node, Observer, Tdb, Utc,
+    JulianDate, LilithKind, Motion, Node, Observer, Tdb, Utc,
 };
 use genitura_ephemeris::{Accuracy, BarycentricState, BodyInfo, Ephemeris, ValidityWindow};
 use genitura_time::{AmbiguityPolicy, CivilDateTime, Moment, TimeZone};
@@ -123,6 +123,9 @@ struct MoonStateCase {
     lilith_lon_deg: f64,
     lilith_lat_deg: f64,
     lilith_speed_deg_per_day: f64,
+    true_lilith_lon_deg: f64,
+    true_lilith_lat_deg: f64,
+    true_lilith_speed_deg_per_day: f64,
 }
 
 fn moon_cases() -> [MoonStateCase; 5] {
@@ -174,6 +177,9 @@ fn moon_cases() -> [MoonStateCase; 5] {
             lilith_lon_deg: 263.408_669_511_639_3,
             lilith_lat_deg: 3.425_224_849_615_229,
             lilith_speed_deg_per_day: 0.111_325_159_047_631_75,
+            true_lilith_lon_deg: 252.212_593_320_891,
+            true_lilith_lat_deg: 4.120_454_221_324,
+            true_lilith_speed_deg_per_day: 1.409_919_579_603,
         },
         MoonStateCase {
             label: "1990-06-15",
@@ -222,6 +228,9 @@ fn moon_cases() -> [MoonStateCase; 5] {
             lilith_lon_deg: 234.895_347_260_696_78,
             lilith_lat_deg: -4.966_988_210_246_249_5,
             lilith_speed_deg_per_day: 0.111_964_850_065_993_48,
+            true_lilith_lon_deg: 258.311_325_539_331,
+            true_lilith_lat_deg: -3.947_605_790_117,
+            true_lilith_speed_deg_per_day: 1.735_858_049_994,
         },
         MoonStateCase {
             label: "2024-01-01",
@@ -270,6 +279,9 @@ fn moon_cases() -> [MoonStateCase; 5] {
             lilith_lon_deg: 159.973_333_642_200_43,
             lilith_lat_deg: 3.374_323_274_965_676,
             lilith_speed_deg_per_day: 0.111_305_221_934_650_92,
+            true_lilith_lon_deg: 163.962_833_780_883,
+            true_lilith_lat_deg: 3.041_021_849_480,
+            true_lilith_speed_deg_per_day: -0.606_985_454_072,
         },
         MoonStateCase {
             label: "1900-01-01",
@@ -318,6 +330,9 @@ fn moon_cases() -> [MoonStateCase; 5] {
             lilith_lon_deg: 154.332_767_061_131_42,
             lilith_lat_deg: -4.974_908_936_752_167,
             lilith_speed_deg_per_day: 0.112_030_140_512_885_62,
+            true_lilith_lon_deg: 136.768_570_702_642,
+            true_lilith_lat_deg: -4.383_857_153_763,
+            true_lilith_speed_deg_per_day: -2.287_502_598_460,
         },
         MoonStateCase {
             label: "2100-01-01",
@@ -366,6 +381,9 @@ fn moon_cases() -> [MoonStateCase; 5] {
             lilith_lon_deg: 12.223_457_069_011_127,
             lilith_lat_deg: 1.872_255_248_401_289_3,
             lilith_speed_deg_per_day: 0.110_908_687_862_592_86,
+            true_lilith_lon_deg: 3.664_406_448_740,
+            true_lilith_lat_deg: 1.212_807_978_983,
+            true_lilith_speed_deg_per_day: 3.174_437_527_042,
         },
     ]
 }
@@ -632,6 +650,113 @@ fn nodes_and_mean_lilith_match_swiss_oracle() {
     eprintln!(
         "max deviations: mean={max_mean_arcsec:.3}\" true={max_true_arcsec:.3}\" lilith={max_lilith_arcsec:.3}\" lilith_lat={max_lilith_lat_arcsec:.3}\" true_speed={max_true_speed_diff:.3e}"
     );
+}
+
+#[test]
+fn true_lilith_matches_swiss_oracle_and_differs_from_mean() {
+    let mut max_lon_diff = 0.0_f64;
+    let mut max_lat_diff = 0.0_f64;
+    let mut max_speed_diff = 0.0_f64;
+    let mut max_mean_true_diff = 0.0_f64;
+    for case in moon_cases() {
+        let fixture = MoonFixtureEphemeris::new(&case.moment, &case.states);
+        let mean = mean_lilith(&case.moment).unwrap();
+        let true_pos = true_lilith(&fixture, &case.moment).unwrap();
+        let via_kind = lilith_position(&fixture, &case.moment, LilithKind::True).unwrap();
+        assert_eq!(true_pos, via_kind);
+        assert_eq!(
+            lilith_position(&fixture, &case.moment, LilithKind::Mean).unwrap(),
+            mean
+        );
+
+        let lon_diff =
+            longitude_difference_arcsec(true_pos.longitude().degrees(), case.true_lilith_lon_deg);
+        let lat_diff = (true_pos.latitude().degrees() - case.true_lilith_lat_deg).abs() * 3600.0;
+        let speed = true_pos.longitude_speed_deg_per_day().unwrap();
+        let speed_diff = (speed - case.true_lilith_speed_deg_per_day).abs();
+        max_lon_diff = max_lon_diff.max(lon_diff);
+        max_lat_diff = max_lat_diff.max(lat_diff);
+        max_speed_diff = max_speed_diff.max(speed_diff);
+
+        // Оракул Swiss OSCU_APOG на тех же состояниях Луны; наша матрица
+        // J2000 → истинная эклиптика даты согласована с Swiss в пределах
+        // долей угловой секунды.
+        assert!(
+            lon_diff < 0.5,
+            "{} true lilith lon diff={lon_diff:.3}\"",
+            case.label
+        );
+        assert!(
+            lat_diff < 0.5,
+            "{} true lilith lat diff={lat_diff:.3}\"",
+            case.label
+        );
+        // Swiss скорость — собственный аналитический/сглаженный derivative;
+        // наша — центральная разность 0.01 суток, поэтому допускаем
+        // расхождение до 0.05°/сутки (знак/движение совпадают).
+        assert!(
+            speed_diff < 0.05,
+            "{} true lilith speed diff={speed_diff}",
+            case.label
+        );
+        let expected_motion = if case.true_lilith_speed_deg_per_day < 0.0 {
+            Motion::Retrograde
+        } else {
+            Motion::Direct
+        };
+        assert_eq!(true_pos.motion(), Some(expected_motion));
+        assert!(true_pos.longitude().degrees().is_finite());
+        assert!((0.0..360.0).contains(&true_pos.longitude().degrees()));
+        assert!(true_pos.latitude().degrees().is_finite());
+
+        // Оскулирующая Лилит колеблется вокруг средней (а не равна ей).
+        let mean_true_diff =
+            longitude_difference_arcsec(true_pos.longitude().degrees(), mean.longitude().degrees())
+                / 3600.0;
+        max_mean_true_diff = max_mean_true_diff.max(mean_true_diff);
+        assert!(
+            mean_true_diff > 0.5,
+            "{} mean/true Lilith diff unexpectedly small: {mean_true_diff:.3}°",
+            case.label
+        );
+        eprintln!(
+            "{}: true lilith dlon={lon_diff:.3}\" dlat={lat_diff:.3}\" dspeed={speed_diff:.4}°/d mean_true={mean_true_diff:.3}°",
+            case.label
+        );
+    }
+    // Амплитуда осцилляции оскулирующего апогея — единицы–десятки градусов.
+    assert!(
+        max_mean_true_diff > 5.0,
+        "expected mean/true Lilith amplitude > 5°, got {max_mean_true_diff:.3}°"
+    );
+    eprintln!(
+        "max true lilith deviations: lon={max_lon_diff:.3}\" lat={max_lat_diff:.3}\" speed={max_speed_diff:.4}°/d mean_true={max_mean_true_diff:.3}°"
+    );
+}
+
+#[test]
+fn true_lilith_invalid_moon_state_errors() {
+    let case = moon_cases().into_iter().next().unwrap();
+    // Нулевая позиция/скорость Луны — вырожденное состояние: ошибка
+    // InvalidOutput, а не NaN/мусор.
+    let zero_fixture = MoonFixtureEphemeris::new(
+        &case.moment,
+        &[
+            [[0.0; 3], [0.0; 3]],
+            [[0.0; 3], [0.0; 3]],
+            [[0.0; 3], [0.0; 3]],
+        ],
+    );
+    assert!(matches!(
+        true_lilith(&zero_fixture, &case.moment),
+        Err(Error::Ephemeris(EphemerisError::InvalidOutput {
+            body: Body::Moon,
+            ..
+        }))
+    ));
+    // Средняя Лилит эфемериду не использует — работает и с вырожденным
+    // состоянием.
+    assert!(mean_lilith(&case.moment).is_ok());
 }
 
 #[test]

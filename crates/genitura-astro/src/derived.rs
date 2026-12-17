@@ -1,4 +1,5 @@
-//! Производные точки: средние/истинные узлы Луны и средняя Лилит.
+//! Производные точки: средние/истинные узлы Луны и средняя/истинная
+//! (оскулирующая) Лилит.
 //!
 //! Все долготы и широты публикуются в истинной эклиптике даты (с нутацией
 //! в долготе, согласованно с видимыми положениями тел). Средние элементы
@@ -15,6 +16,11 @@
 //! * Истинный узел — оскулирующий узел по геоцентрическим положению и
 //!   скорости Луны: `h = r × v`, `Ω = atan2(h_x, −h_y)`, с поворотом `h` в
 //!   истинную эклиптику даты.
+//! * Истинная (оскулирующая) Лилит — апогей мгновенной оскулирующей орбиты
+//!   Луны: вектор эксцентриситета `e = (v × h)/μ − r/|r|`, апогей `−e`,
+//!   с поворотом в истинную эклиптику даты. Оскулирующий апогей колеблется
+//!   вокруг средней Лилит с амплитудой порядка ±30° и месячным периодом из-за
+//!   солнечных возмущений; это свойство определения, а не ошибка.
 //!
 //! Скорость долготы везде вычисляется центральной разностью с шагом
 //! `0.01` суток (у границ гарантированного диапазона/валидности —
@@ -22,13 +28,13 @@
 
 use genitura_core::{
     Body, EclipticLatitude, EclipticLongitude, EphemerisError, Error, InputError, JulianDate,
-    Motion, Node, Tt,
+    LilithKind, Motion, Node, Tt,
 };
 use genitura_ephemeris::Ephemeris;
 use genitura_time::Moment;
 
 use crate::epoch::{Epoch, validate_tt_range};
-use crate::frames::ecliptic_j2000_to_ecliptic_of_date_matrix;
+use crate::frames::{cartesian_to_spherical_degrees, ecliptic_j2000_to_ecliptic_of_date_matrix};
 use crate::math::{
     DEG_TO_RAD, JD_GUARANTEED_END, JD_GUARANTEED_START, RAD_TO_DEG, cross_product_inner,
     normalize_degrees_360, require_finite_value, require_finite_vec, vector_norm, wrap_degrees_180,
@@ -39,6 +45,30 @@ use crate::nutation::nutation_iau2000b;
 const DERIVATIVE_STEP_DAYS: f64 = 0.01;
 /// Средняя наклонность лунной орбиты к эклиптике, градусы.
 const MEAN_LUNAR_INCLINATION_DEG: f64 = 5.145_396;
+/// Гравитационный параметр Земли `GM_Земля`, км³/с² (Park et al., 2021,
+/// JPL DE440 header).
+const GM_EARTH_KM3_PER_S2_DE440: f64 = 398_600.435_507;
+/// Гравитационный параметр Луны `GM_Луна`, км³/с² (Park et al., 2021,
+/// JPL DE440 header).
+const GM_MOON_KM3_PER_S2_DE440: f64 = 4_902.800_118;
+/// Астрономическая единица, км (МАС 2012, точно).
+const AU_KM: f64 = 149_597_870.7;
+/// Секунд в сутках.
+const SECONDS_PER_DAY: f64 = 86_400.0;
+
+/// Гравитационный параметр системы Земля–Луна
+/// `μ = G(M_Земля + M_Луна)`, AU³/сут².
+///
+/// Вычислен из `GM_Земля + GM_Луна` DE440 (`398600.435507 + 4902.800118`
+/// км³/с²) с переводом `1 км³/с² = (86400²)/(AU_км³)` AU³/сут². Для
+/// относительного движения Луны в геоцентрической системе центральное тело —
+/// объединённая масса Земли и Луны: замена на `GM_Земля` без массы Луны
+/// смещает оскулирующий апогей примерно на 7°. Сверка с Swiss Ephemeris
+/// (`SE_OSCU_APOG`) на 1650–2100 гг.: расхождение <0.1″ по долготе/широте
+/// (в основном за счёт точности лунной теории и самих GM).
+const EARTH_MOON_GM_AU3_PER_DAY2: f64 =
+    (GM_EARTH_KM3_PER_S2_DE440 + GM_MOON_KM3_PER_S2_DE440) * SECONDS_PER_DAY * SECONDS_PER_DAY
+        / (AU_KM * AU_KM * AU_KM);
 
 /// Производная точка (узел или Лилит) в истинной эклиптике даты.
 ///
@@ -323,6 +353,108 @@ fn true_node_position(
     )
 }
 
+fn invalid_moon_output(ephemeris: &dyn Ephemeris) -> Error {
+    Error::Ephemeris(EphemerisError::InvalidOutput {
+        body: Body::Moon,
+        engine: ephemeris.info().engine(),
+    })
+}
+
+/// Направление апогея оскулирующей орбиты Луны в истинной эклиптике даты:
+/// долгота и широта, градусы.
+///
+/// В эклиптике J2000 вычисляется вектор эксцентриситета
+/// `e = (v × h)/μ − r/|r|`, `h = r × v`, `μ = G(M_Земля + M_Луна)`
+/// (`EARTH_MOON_GM_AU3_PER_DAY2`). Апогей — направление `−e`; вектор
+/// переводится в истинную эклиптику даты той же матрицей, что и истинный
+/// узел (`ecliptic_j2000_to_ecliptic_of_date_matrix`).
+fn true_lilith_position_deg(ephemeris: &dyn Ephemeris, epoch: Epoch) -> Result<(f64, f64), Error> {
+    let state = ephemeris
+        .moon_geocentric_state(epoch.tdb())
+        .map_err(Error::Ephemeris)?;
+    let position = state.position_au();
+    let velocity = state.velocity_au_per_day();
+    require_finite_vec(position, "moon_geocentric_state.position_au")?;
+    require_finite_vec(velocity, "moon_geocentric_state.velocity_au_per_day")?;
+    let position_norm = vector_norm(position);
+    if !position_norm.is_finite() || position_norm == 0.0 {
+        return Err(invalid_moon_output(ephemeris));
+    }
+    let angular_momentum = cross_product_inner(position, velocity);
+    if !angular_momentum.iter().all(|value| value.is_finite())
+        || vector_norm(angular_momentum) == 0.0
+    {
+        return Err(invalid_moon_output(ephemeris));
+    }
+    let velocity_cross_h = cross_product_inner(velocity, angular_momentum);
+    let eccentricity = [
+        velocity_cross_h[0] / EARTH_MOON_GM_AU3_PER_DAY2 - position[0] / position_norm,
+        velocity_cross_h[1] / EARTH_MOON_GM_AU3_PER_DAY2 - position[1] / position_norm,
+        velocity_cross_h[2] / EARTH_MOON_GM_AU3_PER_DAY2 - position[2] / position_norm,
+    ];
+    let eccentricity_norm = vector_norm(eccentricity);
+    if !eccentricity.iter().all(|value| value.is_finite())
+        || !eccentricity_norm.is_finite()
+        || eccentricity_norm == 0.0
+    {
+        return Err(invalid_moon_output(ephemeris));
+    }
+    let apogee_j2000 = [
+        -eccentricity[0] / eccentricity_norm,
+        -eccentricity[1] / eccentricity_norm,
+        -eccentricity[2] / eccentricity_norm,
+    ];
+    let matrix = ecliptic_j2000_to_ecliptic_of_date_matrix(epoch.tt())?;
+    let apogee_date = matrix.mul_vec(apogee_j2000)?;
+    require_finite_vec(apogee_date, "true_lilith.apogee_vector")?;
+    let spherical = cartesian_to_spherical_degrees(apogee_date)?;
+    Ok((spherical.longitude_deg(), spherical.latitude_deg()))
+}
+
+fn true_lilith_shifted_longitude(
+    ephemeris: &dyn Ephemeris,
+    epoch: Epoch,
+    shift_days: f64,
+) -> Result<Option<f64>, Error> {
+    let shifted = match epoch.shifted(shift_days) {
+        Ok(shifted) => shifted,
+        Err(Error::Range(_)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    match true_lilith_position_deg(ephemeris, shifted) {
+        Ok((longitude, _)) => Ok(Some(longitude)),
+        Err(Error::Ephemeris(EphemerisError::OutOfValidity { .. })) => Ok(None),
+        Err(Error::Range(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn true_lilith_position(
+    ephemeris: &dyn Ephemeris,
+    moment: &Moment,
+) -> Result<DerivedPosition, Error> {
+    let epoch = Epoch::from_moment(moment)?;
+    let (longitude, latitude) = true_lilith_position_deg(ephemeris, epoch)?;
+    let plus = true_lilith_shifted_longitude(ephemeris, epoch, DERIVATIVE_STEP_DAYS)?;
+    let minus = true_lilith_shifted_longitude(ephemeris, epoch, -DERIVATIVE_STEP_DAYS)?;
+    let speed = match (minus, plus) {
+        (Some(minus), Some(plus)) => {
+            Some(wrap_degrees_180(plus - minus)? / (2.0 * DERIVATIVE_STEP_DAYS))
+        }
+        (None, Some(plus)) => Some(wrap_degrees_180(plus - longitude)? / DERIVATIVE_STEP_DAYS),
+        (Some(minus), None) => Some(wrap_degrees_180(longitude - minus)? / DERIVATIVE_STEP_DAYS),
+        (None, None) => None,
+    }
+    .map(|speed| if speed == 0.0 { 0.0 } else { speed });
+    let motion = speed.map(motion_from_speed);
+    DerivedPosition::new(
+        EclipticLongitude::from_degrees(longitude)?,
+        EclipticLatitude::from_degrees(latitude)?,
+        speed,
+        motion,
+    )
+}
+
 /// Положение лунного узла на момент [`Moment`].
 ///
 /// * `MeanNorth`/`MeanSouth` — средний узел по средним элементам
@@ -361,7 +493,8 @@ pub fn node_position(
 /// Средняя Лилит (средний апогей лунной орбиты) на момент [`Moment`] в
 /// истинной эклиптике даты; скорость долготы — центральная разность.
 ///
-/// Истинная/оскулирующая Лилит в v0.1 не поддерживается.
+/// `ephemeris` не требуется. Истинная (оскулирующая) Лилит — [`true_lilith`];
+/// явный выбор режима — [`lilith_position`].
 pub fn mean_lilith(moment: &Moment) -> Result<DerivedPosition, Error> {
     let tt = moment.tt();
     validate_tt_range(tt)?;
@@ -376,6 +509,50 @@ pub fn mean_lilith(moment: &Moment) -> Result<DerivedPosition, Error> {
         speed,
         motion,
     )
+}
+
+/// Истинная (оскулирующая) Лилит на момент [`Moment`] в истинной эклиптике
+/// даты.
+///
+/// Это апогей мгновенной оскулирующей орбиты Луны по геоцентрическим
+/// положению и скорости из [`Ephemeris::moon_geocentric_state`]
+/// (`docs/conventions/astronomy.md` §6.2, Swiss `SE_OSCU_APOG`). Термин
+/// «истинная» здесь означает именно *osculating*; это не «натуральная» /
+/// интерполированная Лилит. Из-за солнечных возмущений оскулирующий апогей
+/// колеблется вокруг средней Лилит с амплитудой порядка ±30° и месячным
+/// периодом — это нормальное свойство определения.
+///
+/// Скорость долготы — центральная разность с шагом 0.01 суток по полному
+/// расчёту (у границ диапазона/валидности эфемериды — односторонняя);
+/// знак задаёт [`Motion`].
+///
+/// # Ошибки
+///
+/// Ошибки диапазона/эфемериды (включая `OutOfValidity`) и неконечный или
+/// вырожденный вывод состояния Луны пробрасываются как [`Error`].
+pub fn true_lilith(ephemeris: &dyn Ephemeris, moment: &Moment) -> Result<DerivedPosition, Error> {
+    true_lilith_position(ephemeris, moment)
+}
+
+/// Положение Лилит выбранного вида на момент [`Moment`] в истинной
+/// эклиптике даты.
+///
+/// * [`LilithKind::Mean`] — средняя Лилит ([`mean_lilith`], эфемерида не
+///   используется);
+/// * [`LilithKind::True`] — истинная/оскулирующая Лилит ([`true_lilith`]).
+pub fn lilith_position(
+    ephemeris: &dyn Ephemeris,
+    moment: &Moment,
+    kind: LilithKind,
+) -> Result<DerivedPosition, Error> {
+    match kind {
+        LilithKind::Mean => mean_lilith(moment),
+        LilithKind::True => true_lilith(ephemeris, moment),
+        _ => Err(Error::Input(InputError::InvalidValue {
+            field: "lilith_kind",
+            message: "unsupported Lilith kind",
+        })),
+    }
 }
 
 #[cfg(test)]

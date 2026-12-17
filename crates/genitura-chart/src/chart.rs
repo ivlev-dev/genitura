@@ -14,7 +14,8 @@
 //!    - `Body` — видимое положение (`apparent_position`; топоцентрическое
 //!      при [`PositionFrame::ApparentTopocentric`], иначе геоцентрическое);
 //!    - `Node` — [`genitura_astro::node_position`];
-//!    - `Lilith(LilithKind::Mean)` — [`genitura_astro::mean_lilith`].
+//!    - `Lilith(kind)` — [`genitura_astro::lilith_position`] (средняя — без
+//!      эфемериды, истинная/оскулирующая — по состоянию Луны из эфемериды).
 //!
 //!    Тропическая долгота проецируется в выбранный зодиак вычитанием сдвига
 //!    (`normalize(tropical − offset)`); широта, расстояние, скорость и
@@ -65,7 +66,7 @@ use std::fmt;
 
 use genitura_astro::{
     ApparentPosition, DerivedPosition, WithWarnings, apparent_position, horizontal_position,
-    mean_lilith, node_position,
+    lilith_position, node_position,
 };
 use genitura_core::{
     Aspect, AspectKind, AspectOptions, AyanamshaValue, Body, ChartAngle, ChartOptions, ChartPoint,
@@ -106,6 +107,8 @@ const NODES_IN_ORDER: [Node; 4] = [
     Node::TrueNorth,
     Node::TrueSouth,
 ];
+
+const LILITH_KINDS_IN_ORDER: [LilithKind; 2] = [LilithKind::Mean, LilithKind::True];
 
 const ASPECT_KINDS_IN_ORDER: [AspectKind; 5] = [
     AspectKind::Conjunction,
@@ -255,10 +258,13 @@ impl NatalChart {
             )?);
         }
 
-        if point_set.contains(EphemerisPoint::Lilith(LilithKind::Mean)) {
-            let derived = mean_lilith(moment)?;
+        for kind in LILITH_KINDS_IN_ORDER {
+            if !point_set.contains(EphemerisPoint::Lilith(kind)) {
+                continue;
+            }
+            let derived = lilith_position(ephemeris, moment, kind)?;
             positions.push(compute_derived_position(
-                ChartPoint::Lilith(LilithKind::Mean),
+                ChartPoint::Lilith(kind),
                 derived,
                 ayanamsha_deg,
                 &houses,
@@ -779,7 +785,7 @@ mod tests {
 #[cfg(feature = "serde")]
 const CHART_SCHEMA_VERSION: u32 = 1;
 #[cfg(feature = "serde")]
-const MAX_CHART_ASPECTS: usize = 23 * 22 / 2 * 5;
+const MAX_CHART_ASPECTS: usize = 24 * 23 / 2 * 5;
 #[cfg(feature = "serde")]
 const MAX_CHART_WARNINGS: usize = 16;
 
@@ -834,7 +840,7 @@ fn validate_chart_positions(
     angles: &Angles,
     houses: &Houses,
 ) -> Result<(), Error> {
-    if positions.len() > 23 {
+    if positions.len() > 24 {
         return Err(invalid_chart("positions", "too many positions"));
     }
     for position in positions.iter() {
@@ -906,25 +912,26 @@ fn validate_chart_positions(
             }
         }
     }
-    let lilith_point = ChartPoint::Lilith(LilithKind::Mean);
-    let lilith_expected = options
-        .get_points()
-        .contains(EphemerisPoint::Lilith(LilithKind::Mean));
-    match (positions.get(lilith_point), lilith_expected) {
-        (None, false) => {}
-        (Some(position), true) => {
-            if position.origin() != PositionOrigin::Derived || position.distance_au().is_some() {
+    for kind in LILITH_KINDS_IN_ORDER {
+        let point = ChartPoint::Lilith(kind);
+        let expected = options.get_points().contains(EphemerisPoint::Lilith(kind));
+        match (positions.get(point), expected) {
+            (None, false) => {}
+            (Some(position), true) => {
+                if position.origin() != PositionOrigin::Derived || position.distance_au().is_some()
+                {
+                    return Err(invalid_chart(
+                        "positions",
+                        "Lilith position has invalid origin or distance",
+                    ));
+                }
+            }
+            _ => {
                 return Err(invalid_chart(
                     "positions",
-                    "Lilith position has invalid origin or distance",
+                    "Lilith position does not match point set",
                 ));
             }
-        }
-        _ => {
-            return Err(invalid_chart(
-                "positions",
-                "Lilith position does not match point set",
-            ));
         }
     }
     let angle_points = [

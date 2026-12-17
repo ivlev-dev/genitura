@@ -248,7 +248,7 @@ impl TryFrom<PointPositionRaw> for PointPosition {
 }
 
 #[cfg(feature = "serde")]
-const MAX_POSITIONS: usize = 23;
+const MAX_POSITIONS: usize = 24;
 
 #[cfg(feature = "serde")]
 impl<'de> serde::Deserialize<'de> for Positions {

@@ -118,6 +118,20 @@ impl Node {
 pub enum LilithKind {
     /// Средняя Лилит (средний апогей лунной орбиты).
     Mean,
+    /// Истинная/оскулирующая Лилит — апогей мгновенной оскулирующей
+    /// орбиты Луны. Колеблется вокруг средней Лилит с амплитудой порядка
+    /// ±30° из-за возмущений Солнцем; это свойство определения, а не
+    /// ошибка.
+    True,
+}
+
+impl fmt::Display for LilithKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Mean => f.write_str("Mean"),
+            Self::True => f.write_str("True"),
+        }
+    }
 }
 
 /// Угол карты.
@@ -181,13 +195,15 @@ pub enum EphemerisPoint {
 }
 
 impl EphemerisPoint {
-    const LILITH_BIT: u16 = Body::COUNT + Node::COUNT;
+    const LILITH_MEAN_BIT: u16 = Body::COUNT + Node::COUNT;
+    const LILITH_TRUE_BIT: u16 = Self::LILITH_MEAN_BIT + 1;
 
     fn bit(self) -> u16 {
         let index = match self {
             Self::Body(body) => body.index(),
             Self::Node(node) => Body::COUNT + node.index(),
-            Self::Lilith(LilithKind::Mean) => Self::LILITH_BIT,
+            Self::Lilith(LilithKind::Mean) => Self::LILITH_MEAN_BIT,
+            Self::Lilith(LilithKind::True) => Self::LILITH_TRUE_BIT,
         };
         1_u16 << index
     }
@@ -208,7 +224,8 @@ impl From<EphemerisPoint> for ChartPoint {
 pub struct PointSet(u16);
 
 impl PointSet {
-    /// Sun, Moon, Mercury..Neptune, все четыре узла, Mean Lilith. Без Pluto.
+    /// Sun, Moon, Mercury..Neptune, все четыре узла, Mean Lilith. Без Pluto
+    /// и без True Lilith.
     pub fn default_chart() -> Self {
         let bodies = [
             Body::Sun,
@@ -283,7 +300,7 @@ pub enum Motion {
 }
 
 #[cfg(feature = "serde")]
-const ALL_EPHEMERIS_POINTS: [EphemerisPoint; 15] = [
+const ALL_EPHEMERIS_POINTS: [EphemerisPoint; 16] = [
     EphemerisPoint::Body(Body::Sun),
     EphemerisPoint::Body(Body::Moon),
     EphemerisPoint::Body(Body::Mercury),
@@ -299,6 +316,7 @@ const ALL_EPHEMERIS_POINTS: [EphemerisPoint; 15] = [
     EphemerisPoint::Node(Node::TrueNorth),
     EphemerisPoint::Node(Node::TrueSouth),
     EphemerisPoint::Lilith(LilithKind::Mean),
+    EphemerisPoint::Lilith(LilithKind::True),
 ];
 
 #[cfg(feature = "serde")]
