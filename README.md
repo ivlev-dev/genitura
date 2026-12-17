@@ -48,7 +48,8 @@ v0.2/v0.3 — этапы разработки; API доступен под мо�
 - **Астрономический слой:** frame bias IAU 2006, прецессия IAU 2006 (P03),
   нутация IAU 2000B, истинная наклонность, световое время, специально-
   релятивистская аберрация, гео-/топоцентрика WGS84, звёздное время
-  ERA/GMST/GAST, средние/истинные узлы Луны, средняя Лилит, горизонтальные
+  ERA/GMST/GAST, средние/истинные узлы Луны, средняя и истинная
+  (оскулирующая) Лилит (`LilithKind::{Mean, True}`), горизонтальные
   координаты и события горизонта.
 - **Зодиак и таблицы:** тропический (`Zodiac::Tropical`), сидерический
   (`Zodiac::Sidereal`, пять айанамш `Lahiri`, `FaganBradley`, `Raman`,
@@ -544,10 +545,47 @@ let config = OctantConfig::default()
 let ephemeris = OctantEphemeris::open_with_config("local-data/octant", &config)?;
 ```
 
-Набор точек по умолчанию (`PointSet::default_chart()`) не включает Плутон;
-для Плутона нужны `PointSet::all_bodies()` (или явное добавление точки) и
-конфигурация, содержащая поддерживаемую теорию Плутона, иначе сборка карты
-вернёт `EphemerisError::UnsupportedBody`.
+Набор точек по умолчанию (`PointSet::default_chart()`) не включает Плутон
+и не включает истинную Лилит: в нём есть только средняя Лилит
+(`LilithKind::Mean`). Для Плутона нужны `PointSet::all_bodies()` (или явное
+добавление точки) и конфигурация, содержащая поддерживаемую теорию Плутона,
+иначе сборка карты вернёт `EphemerisError::UnsupportedBody`.
+
+### Лилит: средняя и истинная (оскулирующая)
+
+`LilithKind::Mean` — средняя Лилит (средний апогей лунной орбиты по средним
+элементам), эфемерида для неё не нужна. `LilithKind::True` — истинная Лилит,
+то есть **оскулирующий апогей** мгновенной орбиты Луны по её геоцентрическому
+положению и скорости (`true_lilith`, Swiss `SE_OSCU_APOG`); это не
+«натуральная»/интерполированная Лилит. Доступны `genitura::true_lilith`,
+`genitura::lilith_position`, `genitura::astro::*` и `prelude`.
+
+Чтобы включить истинную Лилит в карте, добавьте её в `PointSet` явно:
+
+```rust
+let points = PointSet::default_chart()
+    .with(EphemerisPoint::Lilith(LilithKind::True));
+let chart = NatalChart::builder(&ephemeris, &birth)
+    .points(points)
+    .build()?;
+assert!(chart.position(ChartPoint::Lilith(LilithKind::Mean)).is_some());
+assert!(chart.position(ChartPoint::Lilith(LilithKind::True)).is_some());
+```
+
+`PointSet` хранит до 16 точек (10 тел + 4 узла + `Mean`/`True` Лилит);
+удалить среднюю Лилит можно через
+`.without(EphemerisPoint::Lilith(LilithKind::Mean))`.
+
+**Важно о точности:** из-за солнечных возмущений оскулирующий апогей
+колеблется вокруг средней Лилит с амплитудой порядка ±30° и месячным
+периодом — это свойство определения, а не ошибка. Средняя Лилит стабильнее
+(совпадает с Swiss в пределах <2″ по долготе и <0.1″ по широте); истинная
+чувствительна к точности лунной теории: на контрольных датах Octant
+ELP2000-82B + VSOP87E против Swiss (Moshier) отклонения достигают ~106″ по
+долготе и ~8.3″ по широте (публичный тест фиксирует допуски 120″ / 15″ и
+0.03°/сут по скорости). Фактическая таблица и разделение «проверено /
+ограничение ELP2000» — в
+[docs/calibration/v0.1.md](docs/calibration/v0.1.md).
 
 ## Cargo-фичи
 
@@ -563,12 +601,14 @@ let ephemeris = OctantEphemeris::open_with_config("local-data/octant", &config)?
 `serde` — опциональная фича, **не включённая по умолчанию**. Она добавляет
 `Serialize`/`Deserialize` для:
 
-- **core:** `Sign`, `Body`, `Node`, `LilithKind`, `ChartAngle`, `LotKind`,
+- **core:** `Sign`, `Body`, `Node`, `LilithKind::{Mean, True}`, `ChartAngle`,
+  `LotKind`,
   `ChartPoint`, `EphemerisPoint`, `Ayanamsha`, `DraconicNode`, `Zodiac`,
   `PositionFrame`,
   `Motion`, `HouseSystem`, `HouseFallback`, `HouseOptions`, `HouseNumber`,
   `AspectKind`, `Aspect`, `AspectOptions`, `ClassicalPlanet`, `TermsScheme`,
-  `Decan`, `Term`, `PointSet` (канонический список точек),
+  `Decan`, `Term`, `PointSet` (канонический список до 16 точек, включая
+  `LilithKind::True`),
   `PointPosition`, `Positions` (канонический порядок, без дубликатов),
   `ChartOptions`, `Observer`, `EclipticLongitude`, `EclipticLatitude`,
   `GeographicLatitude`, `GeographicLongitude`, `AyanamshaValue`, `Houses`,
@@ -614,8 +654,12 @@ let ephemeris = OctantEphemeris::open_with_config("local-data/octant", &config)?
 конечность и диапазоны углов/координат/ΔT, нормализация `-0.0` и долгот,
 `HouseNumber` в `1..=12`, строгие границы/мадхья `Houses`, `orb >= 0` и
 `separation ∈ [0, 180]` у `Aspect`, канонический порядок и отсутствие
-дубликатов в `Positions`/`PointSet`, непустые строки `Provenance`, запрет
-неизвестных вариантов enum, лишних и недостающих полей. Формат помечен
+дубликатов в `Positions`/`PointSet` (до 24 позиций, до 16 точек набора;
+`LilithKind::True` — отдельный бит и элемент списка `PointSet`),
+непустые строки `Provenance`, запрет неизвестных вариантов enum, лишних и
+недостающих полей. `NatalChart` с `LilithKind::True` сериализуется и
+десериализуется только при согласованном наборе точек и наличии/отсутствии
+соответствующей позиции. Формат помечен
 `schema_version: 1` у `Moment`, `BirthData` и `NatalChart`; `Moment`
 сериализуется как `{schema_version, utc_jd, resolution}` (для LMT
 дополнительно сохраняется `ut1_jd` для точного round-trip), а `NatalChart`
@@ -696,6 +740,13 @@ angles, positions, houses, aspects, warnings, provenance}` (поле
   Ephemeris для геоцентрической Луны составляет около 0.2″. Истинный узел
   Луны (оскулирующий, по состоянию Луны) на той же эпохе расходится с Swiss
   примерно на 4″; средний узел — около 0.03″; средняя Лилит — около 0.7″.
+  Истинная (оскулирующая) Лилит чувствительнее к лунной теории: на
+  контрольных датах 1900–2100 Octant ELP2000-82B + VSOP87E расходится с
+  Swiss (Moshier) до ~106″ по долготе и ~8.3″ по широте (допуски теста
+  120″/15″/0.03°/сут); при подстановке состояний Луны Swiss определение
+  совпадает в пределах 0.124″/0.009″ (проверено в
+  `genitura-astro::tests_m3b`). Это **ограничение ELP2000-82B**, а не
+  подгонка под Swiss; средняя Лилит остаётся более стабильной (<2″/<0.1″).
   Подробности и фактические числа — в
   [отчёте о калибровке v0.1](docs/calibration/v0.1.md) и
   [отчёте v0.2–v0.3](docs/calibration/v0.2-v0.3.md).
@@ -782,7 +833,9 @@ angles, positions, houses, aspects, warnings, provenance}` (поле
 - Прогнозные карты поддерживают только `PositionFrame::ApparentGeocentric` и
   `PositionFrame::ApparentTopocentric`; иные фреймы дают явную ошибку.
   Транзитные точки по умолчанию — тела Солнце…Нептун; Плутон, узлы и
-  средняя Лилит включаются явным `PointSet`.
+  средняя Лилит включаются явным `PointSet`; истинная Лилит
+  (`LilithKind::True`) в прогнозном слое v0.3 пока не рассчитывается
+  (поддержана в `genitura-chart`/`NatalChart`).
 - Вторичные прогрессии — только классическое «1 день = 1 год» с тропическим
   (по умолчанию) или юлианским годом; произвольные `YearLength` из даш не
   используются. Для `DailyHouses` требуются дома натальной карты.
@@ -798,11 +851,19 @@ angles, positions, houses, aspects, warnings, provenance}` (поле
 
 ### Общие ограничения
 
-- **Не поддерживаются:** Хирон, истинная Лилит, Селена (нет источников
-  данных/моделей); Плутон — только при наличии соответствующего контейнера
-  и явной конфигурации/наборе точек; минорные аспекты и гармоники;
-  интерпретации, UI/CLI/сервер; юлианский календарь на входе (входные даты
-  — только пролептический григорианский); `no_std`, WASM, FFI.
+- **Не поддерживаются:** Хирон, Селена (нет источников данных/моделей);
+  Плутон — только при наличии соответствующего контейнера и явной
+  конфигурации/наборе точек; истинная Лилит (`LilithKind::True`) не
+  рассчитывается в прогнозном слое v0.3 (в `NatalChart`/`genitura-astro`
+  поддержана); минорные аспекты и гармоники; интерпретации, UI/CLI/сервер;
+  юлианский календарь на входе (входные даты — только пролептический
+  григорианский); `no_std`, WASM, FFI.
+- **Ограничение истинной Лилит:** оскулирующий апогей Луны по определению
+  колеблется вокруг средней (амплитуда ±30°); численная точность на
+  Octant ELP2000-82B ограничена расхождением с Swiss до ~106″ по долготе и
+  ~8.3″ по широте на пяти контрольных датах (не полная сетка 1600–2400);
+  средняя Лилит стабильнее (<2″/<0.1″). См.
+  [docs/calibration/v0.1.md](docs/calibration/v0.1.md).
 - **Данные IMCCE fetch-only:** VSOP2010/VSOP2013/TOP2013 не входят в
   репозиторий/архив; их загрузка и соблюдение условий — ответственность
   пользователя.

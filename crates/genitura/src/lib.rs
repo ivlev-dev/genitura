@@ -6,8 +6,9 @@
 //! Луны), типизированные шкалы времени и API M1 (`CivilDateTime`,
 //! `TimeZone`/`TzId`/`FixedOffset`, `AmbiguityPolicy`, `Moment`, `DeltaT`),
 //! астрономический слой M3 ([`apparent_position`], [`horizontal_position`],
-//! [`sidereal_time`], [`node_position`], [`mean_lilith`], [`horizon_events`],
-//! [`astro`]), адаптер Octant ([`octant`], [`OctantEphemeris`] под фичей
+//! [`sidereal_time`], [`node_position`], [`mean_lilith`], [`true_lilith`],
+//! [`lilith_position`], [`horizon_events`], [`astro`]), адаптер Octant
+//! ([`octant`], [`OctantEphemeris`] под фичей
 //! `octant`), айанамши ([`ayanamsha_value`], [`mean_ayanamsha_value`]) и
 //! таблицы ([`decan_at`], [`term_at`]) M4, а также углы ([`angles`],
 //! [`Angles`]), системы домов ([`houses()`]) и сборка карты ([`BirthData`],
@@ -130,7 +131,7 @@
 //! Полный расчёт [`NatalChart`] с `OctantEphemeris` (файлы данных передаются
 //! явно) показан в документации модуля [`octant`] (фича `octant`).
 //!
-//! # Пример: звёздное время и средняя Лилит
+//! # Пример: звёздное время и Лилит
 //!
 //! ```
 //! use genitura::prelude::*;
@@ -143,6 +144,9 @@
 //! let lilith = mean_lilith(&moment).unwrap();
 //! assert!(lilith.longitude().degrees().is_finite());
 //! assert!(lilith.motion().is_some());
+//! // Истинная (оскулирующая) Лилит требует эфемериду: см. true_lilith/ephemeris.
+//! let kind = LilithKind::True;
+//! assert_ne!(kind, LilithKind::Mean);
 //! ```
 //!
 //! Примеры с `OctantEphemeris` и каталогом данных — в документации модуля
@@ -156,8 +160,8 @@ compile_error!("genitura requires the `std` feature; no_std is not supported in 
 pub use genitura_astro::{
     ApparentPosition, DerivedPosition, HorizonEvent, HorizonEventKind, HorizonOptions,
     HorizontalPosition, SiderealTime, WithWarnings, apparent_position, apparent_positions, armc,
-    horizon_events, horizontal_position, local_sidereal_time, mean_lilith, node_position,
-    sidereal_time,
+    horizon_events, horizontal_position, lilith_position, local_sidereal_time, mean_lilith,
+    node_position, sidereal_time, true_lilith,
 };
 pub use genitura_chart::{
     Angles, BirthData, BirthDataBuilder, NatalChart, NatalChartBuilder, angles,
@@ -230,7 +234,8 @@ pub mod astro {
     //!
     //! Полный низкоуровневый слой: прецессия/нутация, frame bias, звёздное
     //! время, световое время, аберрация, топоцентрика, EMB↔Earth, видимые и
-    //! горизонтальные положения, узлы и средняя Лилит, горизонтные события.
+    //! горизонтальные положения, средние/истинные узлы, средняя и истинная
+    //! (оскулирующая) Лилит, горизонтные события.
     pub use genitura_astro::*;
 }
 
@@ -478,8 +483,8 @@ pub mod prelude {
         SiderealTime, Sign, Tdb, Term, TermsScheme, TimeError, TimeResolution, TimeScale, TimeZone,
         Tt, TzId, Ut1, Utc, ValidityWindow, Warning, WithWarnings, Zodiac, angles,
         angles_with_ephemeris, apparent_position, ayanamsha_value, decan_at, horizon_events,
-        horizontal_position, houses, houses_with_ephemeris, mean_ayanamsha_value, mean_lilith,
-        node_position, sidereal_time, term_at, zodiac_offset_degrees,
+        horizontal_position, houses, houses_with_ephemeris, lilith_position, mean_ayanamsha_value,
+        mean_lilith, node_position, sidereal_time, term_at, true_lilith, zodiac_offset_degrees,
     };
     pub use crate::{
         ApplyingState, DirectedChart, PredictivePosition, ProgressedAngleValues, ProgressedAngles,

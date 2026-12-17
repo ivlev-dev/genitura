@@ -227,6 +227,55 @@ const LILITH_ORACLE: [LilithOracleCase; 5] = [
 ];
 
 #[test]
+fn true_lilith_is_exported_from_root_prelude_and_astro() {
+    use genitura::astro::{
+        lilith_position as astro_lilith_position, mean_lilith as astro_mean_lilith,
+        true_lilith as astro_true_lilith,
+    };
+
+    type TrueFn = fn(&dyn Ephemeris, &Moment) -> Result<DerivedPosition, Error>;
+    type KindFn = fn(&dyn Ephemeris, &Moment, LilithKind) -> Result<DerivedPosition, Error>;
+    type MeanFn = fn(&Moment) -> Result<DerivedPosition, Error>;
+
+    let root_true: TrueFn = genitura::true_lilith;
+    let root_kind: KindFn = genitura::lilith_position;
+    let prelude_true: TrueFn = genitura::prelude::true_lilith;
+    let prelude_kind: KindFn = genitura::prelude::lilith_position;
+    let prelude_mean: MeanFn = genitura::prelude::mean_lilith;
+    let astro_true: TrueFn = astro_true_lilith;
+    let astro_kind: KindFn = astro_lilith_position;
+    let astro_mean: MeanFn = astro_mean_lilith;
+
+    let (_directory, ephemeris) = open_vendor();
+    let moment = moment_utc(2000, 1, 1, 0);
+    let expected = astro_true(&ephemeris, &moment).expect("astro::true_lilith");
+    assert_eq!(root_true(&ephemeris, &moment).unwrap(), expected);
+    assert_eq!(prelude_true(&ephemeris, &moment).unwrap(), expected);
+    assert_eq!(
+        root_kind(&ephemeris, &moment, LilithKind::True).unwrap(),
+        expected
+    );
+    assert_eq!(
+        prelude_kind(&ephemeris, &moment, LilithKind::True).unwrap(),
+        expected
+    );
+    let expected_mean = astro_mean(&moment).unwrap();
+    assert_eq!(prelude_mean(&moment).unwrap(), expected_mean);
+    assert_eq!(
+        root_kind(&ephemeris, &moment, LilithKind::Mean).unwrap(),
+        expected_mean
+    );
+    assert_eq!(
+        prelude_kind(&ephemeris, &moment, LilithKind::Mean).unwrap(),
+        expected_mean
+    );
+    assert_eq!(
+        astro_kind(&ephemeris, &moment, LilithKind::Mean).unwrap(),
+        expected_mean
+    );
+}
+
+#[test]
 fn true_lilith_matches_swiss_oracle_and_oscillates_around_mean() {
     let (_directory, ephemeris) = open_vendor();
     let mut max_lon_diff = 0.0_f64;
