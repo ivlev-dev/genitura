@@ -1,0 +1,66 @@
+[package]
+name = "genitura-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[dependencies.genitura]
+path = "../crates/genitura"
+default-features = false
+features = ["std", "serde"]
+
+[[bin]]
+name = "civil_datetime"
+path = "fuzz_targets/civil_datetime.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tzid"
+path = "fuzz_targets/tzid.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "serde_birth_data"
+path = "fuzz_targets/serde_birth_data.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "serde_types"
+path = "fuzz_targets/serde_types.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "serde_natal_chart"
+path = "fuzz_targets/serde_natal_chart.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "serde_vedic"
+path = "fuzz_targets/serde_vedic.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1

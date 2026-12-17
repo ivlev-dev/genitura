@@ -1,0 +1,1 @@
+{"engine":{"engine":"octant","model":"VSOP87E+ELP2000-82B","revision":"test-rev","raw_frame":"BarycentricEclipticJ2000","raw_time_scale":"TDB"},"models":{"precession":"IAU 2006 (P03)","nutation":"IAU 2000B","earth_rotation":"IAU 2006 GMST/GAST","aberration":"special-relativistic","frame_bias":"IAU 2006","delta_t":"S15.2020+IERS","tzdb":"2026f"}}
