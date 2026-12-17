@@ -17,7 +17,7 @@ pub enum PositionOrigin {
     ApparentGeocentric,
     /// Видимая топоцентрическая позиция.
     ApparentTopocentric,
-    /// Производная точка (узел, Лилит, угол, жребий).
+    /// Производная/фиктивная точка (узел, Лилит, Селена, угол, жребий).
     Derived,
 }
 
@@ -248,7 +248,7 @@ impl TryFrom<PointPositionRaw> for PointPosition {
 }
 
 #[cfg(feature = "serde")]
-const MAX_POSITIONS: usize = 24;
+const MAX_POSITIONS: usize = 25;
 
 #[cfg(feature = "serde")]
 impl<'de> serde::Deserialize<'de> for Positions {

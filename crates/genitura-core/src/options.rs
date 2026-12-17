@@ -5,6 +5,7 @@ use crate::aspects::AspectOptions;
 use crate::error::Error;
 use crate::houses::{HouseFallback, HouseSystem};
 use crate::points::{PointSet, PositionFrame};
+use crate::selena::SelenaConvention;
 use crate::units::Zodiac;
 
 /// Опции расчёта натальной карты.
@@ -21,6 +22,7 @@ pub struct ChartOptions {
     points: PointSet,
     frame: PositionFrame,
     aspects: AspectOptions,
+    selena_convention: SelenaConvention,
 }
 
 impl ChartOptions {
@@ -65,6 +67,17 @@ impl ChartOptions {
         self
     }
 
+    /// Задаёт конвенцию фиктивной точки Селена.
+    ///
+    /// Действует только если [`crate::EphemerisPoint::Selena`] включена в
+    /// [`ChartOptions::points`]; по умолчанию используется условная
+    /// конвенция [`SelenaConvention::default`] (равномерное движение за 7
+    /// юлианских лет, `242.22°` на `2000-01-01T00:00:00 TT`).
+    pub fn selena_convention(mut self, convention: SelenaConvention) -> Self {
+        self.selena_convention = convention;
+        self
+    }
+
     /// Выбранный зодиак.
     pub fn get_zodiac(&self) -> Zodiac {
         self.zodiac
@@ -94,6 +107,11 @@ impl ChartOptions {
     pub fn aspects_options(&self) -> &AspectOptions {
         &self.aspects
     }
+
+    /// Выбранная конвенция фиктивной точки Селена.
+    pub fn get_selena_convention(&self) -> SelenaConvention {
+        self.selena_convention
+    }
 }
 
 impl Default for ChartOptions {
@@ -105,6 +123,7 @@ impl Default for ChartOptions {
             points: PointSet::default_chart(),
             frame: PositionFrame::ApparentGeocentric,
             aspects: AspectOptions::major(),
+            selena_convention: SelenaConvention::default(),
         }
     }
 }
@@ -119,6 +138,9 @@ struct ChartOptionsRaw {
     points: PointSet,
     frame: PositionFrame,
     aspects: AspectOptions,
+    /// Необязательное поле для обратной совместимости формата без Селены.
+    #[serde(default)]
+    selena_convention: SelenaConvention,
 }
 
 #[cfg(feature = "serde")]
@@ -131,6 +153,7 @@ impl From<ChartOptions> for ChartOptionsRaw {
             points: options.points,
             frame: options.frame,
             aspects: options.aspects,
+            selena_convention: options.selena_convention,
         }
     }
 }
@@ -146,6 +169,7 @@ impl TryFrom<ChartOptionsRaw> for ChartOptions {
             .house_fallback(raw.house_fallback)
             .points(raw.points)
             .frame(raw.frame)
-            .aspects(raw.aspects))
+            .aspects(raw.aspects)
+            .selena_convention(raw.selena_convention))
     }
 }

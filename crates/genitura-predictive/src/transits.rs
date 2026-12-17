@@ -293,6 +293,7 @@ pub fn transit_chart(
         frame_observer,
         frame_origin,
         offset_deg,
+        natal.options().get_selena_convention(),
     )?;
 
     let transit_points: Vec<AspectPoint> = positions
@@ -423,7 +424,7 @@ fn compute_transit_aspects(
 #[cfg(feature = "serde")]
 const TRANSIT_CHART_SCHEMA_VERSION: u32 = 1;
 #[cfg(feature = "serde")]
-const MAX_TRANSIT_ASPECTS: usize = 16 * 24 * 5;
+const MAX_TRANSIT_ASPECTS: usize = 17 * 25 * 5;
 
 #[cfg(feature = "serde")]
 fn invalid_transit(field: &'static str, message: &'static str) -> Error {

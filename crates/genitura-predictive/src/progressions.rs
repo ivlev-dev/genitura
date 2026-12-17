@@ -534,6 +534,7 @@ pub fn secondary_progressions(
         frame_observer,
         frame_origin,
         offset_deg,
+        natal.options().get_selena_convention(),
     )?;
 
     let (angles, houses) = match options.get_angles() {
@@ -654,11 +655,11 @@ const PROGRESSED_CHART_SCHEMA_VERSION: u32 = 1;
 #[cfg(feature = "serde")]
 const DIRECTED_CHART_SCHEMA_VERSION: u32 = 1;
 #[cfg(feature = "serde")]
-const MAX_PROGRESSED_POSITIONS: usize = 16;
+const MAX_PROGRESSED_POSITIONS: usize = 17;
 #[cfg(feature = "serde")]
-const MAX_DIRECTED_POSITIONS: usize = 24;
+const MAX_DIRECTED_POSITIONS: usize = 25;
 #[cfg(feature = "serde")]
-const MAX_DIRECTED_ASPECTS: usize = 24 * 23 / 2 * 5;
+const MAX_DIRECTED_ASPECTS: usize = 25 * 24 / 2 * 5;
 
 #[cfg(feature = "serde")]
 fn invalid_progression(field: &'static str, message: &'static str) -> Error {

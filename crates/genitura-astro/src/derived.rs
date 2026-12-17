@@ -1,5 +1,5 @@
-//! Производные точки: средние/истинные узлы Луны и средняя/истинная
-//! (оскулирующая) Лилит.
+//! Производные точки: средние/истинные узлы Луны, средняя/истинная
+//! (оскулирующая) Лилит и фиктивная Селена (Белая Луна).
 //!
 //! Все долготы и широты публикуются в истинной эклиптике даты (с нутацией
 //! в долготе, согласованно с видимыми положениями тел). Средние элементы
@@ -22,13 +22,20 @@
 //!   вокруг средней Лилит с амплитудой порядка ±30° и месячным периодом из-за
 //!   солнечных возмущений; это свойство определения, а не ошибка.
 //!
-//! Скорость долготы везде вычисляется центральной разностью с шагом
+//! * Селена (Белая Луна) — фиктивная символическая точка без общепринятой
+//!   астрономической эфемериды. Долгота задаётся явной конвенцией
+//!   [`SelenaConvention`] (равномерное движение в тропическом зодиаке даты,
+//!   без прецессии/нутации/светового времени), широта `0°`, скорость
+//!   постоянна. Это не астрономический объект; см. [`selena_position`] и
+//!   документацию [`SelenaConvention`].
+//!
+//! Скорость долготы узлов/Лилит вычисляется центральной разностью с шагом
 //! `0.01` суток (у границ гарантированного диапазона/валидности —
 //! односторонней разностью). Знак скорости определяет [`Motion`].
 
 use genitura_core::{
     Body, EclipticLatitude, EclipticLongitude, EphemerisError, Error, InputError, JulianDate,
-    LilithKind, Motion, Node, Tt,
+    LilithKind, Motion, Node, SelenaConvention, Tt,
 };
 use genitura_ephemeris::Ephemeris;
 use genitura_time::Moment;
@@ -534,6 +541,39 @@ pub fn true_lilith(ephemeris: &dyn Ephemeris, moment: &Moment) -> Result<Derived
     true_lilith_position(ephemeris, moment)
 }
 
+/// Положение фиктивной точки Селена (Белая Луна) на момент [`Moment`].
+///
+/// Селена — не астрономический объект: у неё нет общепринятой эфемериды,
+/// поэтому долгота целиком определяется переданной конвенцией
+/// [`SelenaConvention`] (по умолчанию — условное равномерное движение за 7
+/// юлианских лет, `242.22°` на `2000-01-01T00:00:00 TT`; см.
+/// [`SelenaConvention::default`]). Долгота возвращается непосредственно в
+/// тропическом зодиаке даты (без прецессии/нутации/аберрации), широта `0°`,
+/// скорость постоянна (`360 / period_days`), движение всегда `Direct`.
+///
+/// `ephemeris` не требуется. Момент должен лежать в гарантированном
+/// диапазоне TT `[1600-01-01, 2401-01-01)`; иначе возвращается
+/// [`Error::Range`]. Если параметры конвенции невалидны (например, созданы
+/// через десериализацию в обход конструктора), возвращается
+/// [`Error::Input`].
+pub fn selena_position(
+    moment: &Moment,
+    convention: &SelenaConvention,
+) -> Result<DerivedPosition, Error> {
+    let tt = moment.tt();
+    validate_tt_range(tt)?;
+    let longitude = convention.longitude_at(tt.to_jd())?;
+    let speed = convention.speed_deg_per_day();
+    if !speed.is_finite() {
+        return Err(Error::Input(InputError::NonFinite {
+            field: "selena.longitude_speed_deg_per_day",
+        }));
+    }
+    let latitude = EclipticLatitude::from_degrees(0.0)?;
+    let motion = motion_from_speed(speed);
+    DerivedPosition::new(longitude, latitude, Some(speed), Some(motion))
+}
+
 /// Положение Лилит выбранного вида на момент [`Moment`] в истинной
 /// эклиптике даты.
 ///
@@ -581,6 +621,78 @@ mod tests {
     #[test]
     fn run_constructor_test() {
         derived_position_constructor_validates();
+    }
+
+    fn moment_utc(year: i32, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> Moment {
+        use genitura_time::{AmbiguityPolicy, CivilDateTime, TimeZone};
+        let civil = CivilDateTime::new(year, month, day, hour, minute, second).expect("civil");
+        Moment::from_local(civil, TimeZone::Utc, None, AmbiguityPolicy::default()).expect("moment")
+    }
+
+    #[test]
+    fn selena_default_convention_matches_documented_linear_model() {
+        let convention = SelenaConvention::default();
+        for (year, month, day, hour, minute, second) in [
+            (2000, 1, 1, 0, 0, 0),
+            (2010, 6, 15, 12, 0, 0),
+            (2024, 7, 15, 12, 30, 0),
+            (1600, 1, 1, 0, 0, 0),
+            (2400, 12, 31, 22, 0, 0),
+        ] {
+            let moment = moment_utc(year, month, day, hour, minute, second);
+            let position = selena_position(&moment, &convention).expect("Selena position");
+            let expected = convention
+                .longitude_at(moment.tt().to_jd())
+                .expect("convention longitude");
+            assert_eq!(position.longitude().degrees(), expected.degrees());
+            assert_eq!(position.latitude().degrees(), 0.0);
+            assert!(position.latitude().degrees().is_sign_positive());
+            assert_eq!(
+                position.longitude_speed_deg_per_day(),
+                Some(convention.speed_deg_per_day())
+            );
+            assert_eq!(position.motion(), Some(Motion::Direct));
+            assert!((0.0..360.0).contains(&position.longitude().degrees()));
+        }
+    }
+
+    #[test]
+    fn selena_custom_convention_and_general_member_behavior() {
+        let moment = moment_utc(2024, 7, 15, 12, 30, 0);
+        let default = selena_position(&moment, &SelenaConvention::default()).expect("default");
+        let custom =
+            SelenaConvention::mean_seven_year(2_451_545.0, 0.0).expect("custom convention");
+        let custom_position = selena_position(&moment, &custom).expect("custom Selena");
+        assert_ne!(default.longitude(), custom_position.longitude());
+        assert_eq!(
+            custom_position.longitude().degrees(),
+            custom.longitude_at(moment.tt().to_jd()).unwrap().degrees()
+        );
+        let slow = SelenaConvention::uniform(2_451_545.0, 15.0, 365.25).expect("uniform");
+        let slow_position = selena_position(&moment, &slow).expect("uniform Selena");
+        assert!(
+            (slow_position.longitude_speed_deg_per_day().unwrap() - 360.0 / 365.25).abs() < 1e-12
+        );
+        assert_eq!(slow_position.motion(), Some(Motion::Direct));
+
+        // Валидация параметров конвенции.
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(SelenaConvention::mean_seven_year(bad, 0.0).is_err());
+            assert!(SelenaConvention::mean_seven_year(0.0, bad).is_err());
+            assert!(SelenaConvention::uniform(0.0, 0.0, bad).is_err());
+        }
+        assert!(SelenaConvention::uniform(0.0, 0.0, 0.0).is_err());
+        assert!(SelenaConvention::uniform(0.0, 0.0, -1.0).is_err());
+
+        // Полный оборот за период возвращает ту же долготу.
+        let convention = SelenaConvention::default();
+        let start = 2_451_545.0;
+        let end = start + convention.period_days();
+        let start_lon = convention.longitude_at(start).unwrap().degrees();
+        let end_lon = convention.longitude_at(end).unwrap().degrees();
+        let mut delta = (end_lon - start_lon).abs();
+        delta = delta.min(360.0 - delta);
+        assert!(delta < 1e-9, "delta after one period = {delta}");
     }
 }
 

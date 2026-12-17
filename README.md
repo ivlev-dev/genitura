@@ -49,14 +49,15 @@ v0.2/v0.3 — этапы разработки; API доступен под мо�
   нутация IAU 2000B, истинная наклонность, световое время, специально-
   релятивистская аберрация, гео-/топоцентрика WGS84, звёздное время
   ERA/GMST/GAST, средние/истинные узлы Луны, средняя и истинная
-  (оскулирующая) Лилит (`LilithKind::{Mean, True}`), горизонтальные
-  координаты и события горизонта.
+  (оскулирующая) Лилит (`LilithKind::{Mean, True}`), фиктивная Селена
+  (Белая Луна) по явной конвенции (`SelenaConvention`, `selena_position`),
+  горизонтальные координаты и события горизонта.
 - **Зодиак и таблицы:** тропический (`Zodiac::Tropical`), сидерический
   (`Zodiac::Sidereal`, пять айанамш `Lahiri`, `FaganBradley`, `Raman`,
   `Krishnamurti`, `Yukteshwar`) и драконический
   (`Zodiac::Draconic(DraconicNode::MeanNorth | TrueNorth)`, `0° Овна` =
   Северный лунный узел). Единый поворот всех долгот (позиции, узлы, Лилит,
-  углы, границы/мадхья домов, жребии; широты не меняются) выполняет
+  Селена, углы, границы/мадхья домов, жребии; широты не меняются) выполняет
   `zodiac_offset_degrees(ephemeris, moment, zodiac)`: `0` для тропического,
   истинная айанамша для сидерического, долгота Северного узла (среднего по
   средним элементам или истинного по Луне из эфемериды) для драконического.
@@ -68,7 +69,8 @@ v0.2/v0.3 — этапы разработки; API доступен под мо�
   для драконического используйте `angles_with_ephemeris`/`houses_with_ephemeris`
   или `NatalChart` (старые функции возвращают `Error::Input`, поле `zodiac`).
   Средняя/истинная айанамша, халдейские деканы, египетские и птолемеевы
-  термины.
+  термины, Сабианские градусы (только индексация и подключаемый источник
+  текстов; сами тексты не поставляются).
 - **Карта:** 10 систем домов (включая Шрипати), явный fallback, углы
   (`Asc`, `MC`, `DSC`, `IC`, `Vertex`, `AntiVertex`), жребии Счастья и Духа,
   пять мажорных аспектов, `NatalChart` builder/compute/batch, происхождение
@@ -545,11 +547,13 @@ let config = OctantConfig::default()
 let ephemeris = OctantEphemeris::open_with_config("local-data/octant", &config)?;
 ```
 
-Набор точек по умолчанию (`PointSet::default_chart()`) не включает Плутон
-и не включает истинную Лилит: в нём есть только средняя Лилит
+Набор точек по умолчанию (`PointSet::default_chart()`) не включает Плутон,
+истинную Лилит и Селену: в нём есть только средняя Лилит
 (`LilithKind::Mean`). Для Плутона нужны `PointSet::all_bodies()` (или явное
 добавление точки) и конфигурация, содержащая поддерживаемую теорию Плутона,
-иначе сборка карты вернёт `EphemerisError::UnsupportedBody`.
+иначе сборка карты вернёт `EphemerisError::UnsupportedBody`. Селена
+включается только явно через `EphemerisPoint::Selena` (её нет и в
+`PointSet::all_bodies()`, так как это не тело).
 
 ### Лилит: средняя и истинная (оскулирующая)
 
@@ -572,8 +576,8 @@ assert!(chart.position(ChartPoint::Lilith(LilithKind::Mean)).is_some());
 assert!(chart.position(ChartPoint::Lilith(LilithKind::True)).is_some());
 ```
 
-`PointSet` хранит до 16 точек (10 тел + 4 узла + `Mean`/`True` Лилит);
-удалить среднюю Лилит можно через
+`PointSet` хранит до 17 точек (10 тел + 4 узла + `Mean`/`True` Лилит +
+Селена; маска `u32`); удалить среднюю Лилит можно через
 `.without(EphemerisPoint::Lilith(LilithKind::Mean))`.
 
 **Важно о точности:** из-за солнечных возмущений оскулирующий апогей
@@ -586,6 +590,70 @@ ELP2000-82B + VSOP87E против Swiss (Moshier) отклонения дост
 0.03°/сут по скорости). Фактическая таблица и разделение «проверено /
 ограничение ELP2000» — в
 [docs/calibration/v0.1.md](docs/calibration/v0.1.md).
+
+### Селена (Белая Луна): фиктивная точка по явной конвенции
+
+Селена (Белая Луна) — **не астрономический объект**: это символическая точка
+российской астрологической традиции, у которой нет общепринятой эфемериды и
+единой фазы (Swiss Ephemeris, §2.7.6, называет её «hypothetical» с
+«obscure provenance» и периодом 7 лет; школы используют разные периоды и
+опорные долготы). Библиотека не выдаёт её за наблюдение: долгота задаётся
+явной конвенцией `SelenaConvention` — равномерным движением в тропическом
+зодиаке даты:
+
+```text
+longitude(jd_tt) = longitude_at_epoch + 360° · (jd_tt − epoch_jd_tt) / period_days
+```
+
+Прецессия, нутация, световое время, аберрация и топоцентрика к Селене не
+применяются; широта равна `0°`, скорость постоянна (`360 / period_days`),
+движение всегда `Direct`.
+
+- `SelenaConvention::default()` — **условная** конвенция: период 7
+  юлианских лет (`2556.75` сут, ~0.140803°/сут), долгота `242.22°` на
+  `2000-01-01T00:00:00 TT` (`JD 2451544.5`). Это распространённая в
+  русскоязычной практике модель «Селена/Белая Луна» (П. Глоба; описание
+  `seorbel.txt` Swiss Ephemeris в сторонних источниках), но не
+  авторитетный стандарт — параметры можно задать самому:
+  `SelenaConvention::mean_seven_year(epoch_jd_tt, longitude_deg)` или
+  `SelenaConvention::uniform(epoch_jd_tt, longitude_deg, period_days)`.
+  Невалидные параметры (`NaN`/бесконечности, период `<= 0`) отклоняются
+  `Error::Input`.
+- `genitura::selena_position(&moment, &convention) -> Result<DerivedPosition, Error>`
+  (также `genitura::astro::selena_position`) — считает долготу, широту `0°`,
+  скорость и `Motion::Direct`; эфемерида не нужна. Момент проверяется на
+  диапазон `[1600-01-01, 2401-01-01)` TT.
+- В `NatalChart` Селена включается явно: `PointSet::default_chart().with(EphemerisPoint::Selena)`.
+  Конвенция задаётся в `ChartOptions::selena_convention` (по умолчанию
+  `SelenaConvention::default()`) или builder-методом
+  `.selena_convention(...)`. Позиция получает `ChartPoint::Selena`,
+  `PositionOrigin::Derived`, проекцию Tropical/Sidereal/Draconic, дом и
+  участвует в аспектах (как Лилит). Serde `ChartOptions` обратно совместим:
+  отсутствующее поле `selena_convention` читается как default; при
+  десериализации `NatalChart` позиция Селены сверяется с моментом и
+  конвенцией.
+
+### Сабианские градусы: индексация и подключаемые тексты
+
+Тексты Сабианских символов защищены авторским правом и **не вшиты** в
+библиотеку. Реализованы только детерминированная индексация и провайдер
+пользовательских текстов:
+
+- `sabian_degree(longitude: EclipticLongitude) -> SabianDegree` —
+  сквозная нумерация 360 градусов по полуоткрытым интервалам
+  `[n − 1, n)`: `0°00′–0°59′` Овна = Овен 1 / индекс `1`,
+  `29°00′–29°59′` Овна = Овен 30 / индекс `30`, `359°00′–359°59′` Рыб =
+  Рыбы 30 / индекс `360`. Дробная часть не округляет градус вверх.
+- `SabianDegree` (приватные поля, геттеры): `sign()`,
+  `degree_in_sign()` (`0..=29`), `degree_number()` (`1..=30`),
+  `index()` (`1..=360`), `longitude()`. Доступен в корне `genitura`,
+  `prelude`, `genitura::chart` и `genitura::chart::sabian`.
+- `SabianSymbolSource` — трейт `fn symbol(&self, degree: &SabianDegree) -> Option<&str>`;
+  `sabian_symbol(longitude, source)` возвращает текст из вашего источника
+  (файл, таблица, БД). Библиотека не поставляет тексты и не проверяет их
+  содержание; лицензию на тексты обеспечивает пользователь. Для
+  сидерического/драконического зодиака передавайте долготу в выбранном
+  зодиаке.
 
 ## Cargo-фичи
 
@@ -602,13 +670,14 @@ ELP2000-82B + VSOP87E против Swiss (Moshier) отклонения дост
 `Serialize`/`Deserialize` для:
 
 - **core:** `Sign`, `Body`, `Node`, `LilithKind::{Mean, True}`, `ChartAngle`,
-  `LotKind`,
-  `ChartPoint`, `EphemerisPoint`, `Ayanamsha`, `DraconicNode`, `Zodiac`,
+  `LotKind`, `SelenaConvention`,
+  `ChartPoint` (включая `Selena`), `EphemerisPoint` (включая `Selena`),
+  `Ayanamsha`, `DraconicNode`, `Zodiac`,
   `PositionFrame`,
   `Motion`, `HouseSystem`, `HouseFallback`, `HouseOptions`, `HouseNumber`,
   `AspectKind`, `Aspect`, `AspectOptions`, `ClassicalPlanet`, `TermsScheme`,
-  `Decan`, `Term`, `PointSet` (канонический список до 16 точек, включая
-  `LilithKind::True`),
+  `Decan`, `Term`, `PointSet` (канонический список до 17 точек, включая
+  `LilithKind::True` и `Selena`),
   `PointPosition`, `Positions` (канонический порядок, без дубликатов),
   `ChartOptions`, `Observer`, `EclipticLongitude`, `EclipticLatitude`,
   `GeographicLatitude`, `GeographicLongitude`, `AyanamshaValue`, `Houses`,
@@ -617,7 +686,7 @@ ELP2000-82B + VSOP87E против Swiss (Moshier) отклонения дост
 - **time:** `CivilDateTime` (компоненты + наносекунды), `TzId`,
   `FixedOffset`, `TimeZone`, `FoldChoice`, `GapChoice`, `AmbiguityPolicy`,
   `DeltaT`, `TimeResolution` и `Moment`;
-- **chart:** `Angles`, `BirthData`, `NatalChart`;
+- **chart:** `Angles`, `BirthData`, `NatalChart`, `SabianDegree`;
 - **astro:** `ApparentPosition`, `DerivedPosition`, `SiderealTime`,
   `HorizontalPosition`, `HorizonOptions`, `HorizonEvent`,
   `HorizonEventKind`, `WithWarnings<T>`, `Epoch`;
@@ -654,12 +723,15 @@ ELP2000-82B + VSOP87E против Swiss (Moshier) отклонения дост
 конечность и диапазоны углов/координат/ΔT, нормализация `-0.0` и долгот,
 `HouseNumber` в `1..=12`, строгие границы/мадхья `Houses`, `orb >= 0` и
 `separation ∈ [0, 180]` у `Aspect`, канонический порядок и отсутствие
-дубликатов в `Positions`/`PointSet` (до 24 позиций, до 16 точек набора;
-`LilithKind::True` — отдельный бит и элемент списка `PointSet`),
+дубликатов в `Positions`/`PointSet` (до 25 позиций, до 17 точек набора;
+`LilithKind::True` и `Selena` — отдельные биты и элементы списка
+`PointSet`),
 непустые строки `Provenance`, запрет неизвестных вариантов enum, лишних и
-недостающих полей. `NatalChart` с `LilithKind::True` сериализуется и
-десериализуется только при согласованном наборе точек и наличии/отсутствии
-соответствующей позиции. Формат помечен
+недостающих полей. `NatalChart` с `LilithKind::True` и/или `Selena`
+сериализуется и десериализуется только при согласованном наборе точек и
+наличии/отсутствии соответствующей позиции; позиция Селены дополнительно
+сверяется с моментом и `selena_convention` (поле `selena_convention` в
+`ChartOptions` необязательно при чтении старых JSON без него). Формат помечен
 `schema_version: 1` у `Moment`, `BirthData` и `NatalChart`; `Moment`
 сериализуется как `{schema_version, utc_jd, resolution}` (для LMT
 дополнительно сохраняется `ut1_jd` для точного round-trip), а `NatalChart`
@@ -832,10 +904,11 @@ angles, positions, houses, aspects, warnings, provenance}` (поле
   предсказания).
 - Прогнозные карты поддерживают только `PositionFrame::ApparentGeocentric` и
   `PositionFrame::ApparentTopocentric`; иные фреймы дают явную ошибку.
-  Транзитные точки по умолчанию — тела Солнце…Нептун; Плутон, узлы и
-  средняя Лилит включаются явным `PointSet`; истинная Лилит
-  (`LilithKind::True`) в прогнозном слое v0.3 пока не рассчитывается
-  (поддержана в `genitura-chart`/`NatalChart`).
+  Транзитные точки по умолчанию — тела Солнце…Нептун; Плутон, узлы,
+  средняя Лилит и Селена включаются явным `PointSet`; Селена в прогнозных
+  картах использует конвенцию `selena_convention` натальной карты.
+  Истинная Лилит (`LilithKind::True`) в прогнозном слое v0.3 пока не
+  рассчитывается (поддержана в `genitura-chart`/`NatalChart`).
 - Вторичные прогрессии — только классическое «1 день = 1 год» с тропическим
   (по умолчанию) или юлианским годом; произвольные `YearLength` из даш не
   используются. Для `DailyHouses` требуются дома натальной карты.
@@ -851,13 +924,23 @@ angles, positions, houses, aspects, warnings, provenance}` (поле
 
 ### Общие ограничения
 
-- **Не поддерживаются:** Хирон, Селена (нет источников данных/моделей);
+- **Не поддерживаются:** Хирон (нет встроенной таблицы/модели и данных);
   Плутон — только при наличии соответствующего контейнера и явной
   конфигурации/наборе точек; истинная Лилит (`LilithKind::True`) не
   рассчитывается в прогнозном слое v0.3 (в `NatalChart`/`genitura-astro`
   поддержана); минорные аспекты и гармоники; интерпретации, UI/CLI/сервер;
   юлианский календарь на входе (входные даты — только пролептический
   григорианский); `no_std`, WASM, FFI.
+- **Селена — не астрономический объект:** её долгота условна и зависит от
+  выбранной конвенции (`SelenaConvention`); default — 7 юлианских лет и
+  `242.22°` на `2000-01-01T00:00:00 TT` — не является наблюдением и не
+  претендует на «единственно верную» фазу. Численная сверка с внешним
+  оракулом не имеет смысла; проверяются формула, инварианты, проекция и
+  serde.
+- **Сабианские символы:** библиотека **не поставляет тексты** (авторское
+  право); только индексация `sabian_degree` и трейт `SabianSymbolSource`
+  для пользовательского лицензированного источника. Ответственность за
+  лицензию и соответствие текстов градусам — на пользователе.
 - **Ограничение истинной Лилит:** оскулирующий апогей Луны по определению
   колеблется вокруг средней (амплитуда ±30°); численная точность на
   Octant ELP2000-82B ограничена расхождением с Swiss до ~106″ по долготе и
@@ -900,7 +983,9 @@ angles, positions, houses, aspects, warnings, provenance}` (поле
   - первичные дирекции/профекции и другие прогнозные методы по мере
     утверждения.
 - **Юридическая проверка:** эталонные значения Swiss (Q3), условия IMCCE,
-  атрибуция VSOP87/ELP2000-82B, строка copyright в `LICENSE-MIT`.
+  атрибуция VSOP87/ELP2000-82B, строка copyright в `LICENSE-MIT`;
+  Сабианские тексты не входят в поставку (пользователь подключает
+  собственный лицензированный источник через `SabianSymbolSource`).
 - **Калибровка:** расширить сетку 1600–2400 против JPL/Swiss для новых
   слоёв, сверить спорные школьные правила с печатными критическими
   изданиями BPHS/Phaladeepika/Brihat Jataka (см. `docs/conventions/vedic.md`

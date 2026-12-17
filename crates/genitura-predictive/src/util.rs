@@ -3,12 +3,13 @@
 
 use genitura_astro::{
     DerivedPosition, apparent_position, apparent_positions, lilith_position, node_position,
+    selena_position,
 };
 use genitura_chart::{NatalChart, ayanamsha_value, zodiac_offset_degrees};
 use genitura_core::{
     Aspect, AspectKind, AspectOptions, AyanamshaValue, Body, ChartPoint, EclipticLatitude,
     EclipticLongitude, EphemerisPoint, Error, InputError, LilithKind, Motion, Node, Observer,
-    PointSet, PositionFrame, PositionOrigin, Zodiac,
+    PointSet, PositionFrame, PositionOrigin, SelenaConvention, Zodiac,
 };
 use genitura_ephemeris::Ephemeris;
 use genitura_time::Moment;
@@ -219,7 +220,7 @@ pub(crate) fn validate_predictive_positions_serde(
     positions: &[PredictivePosition],
     frame: PositionFrame,
 ) -> Result<(), Error> {
-    const MAX_PREDICTIVE_POSITIONS: usize = 16;
+    const MAX_PREDICTIVE_POSITIONS: usize = 17;
     if positions.len() > MAX_PREDICTIVE_POSITIONS {
         return Err(Error::Input(InputError::InvalidValue {
             field: "predictive_positions",
@@ -258,7 +259,7 @@ pub(crate) fn validate_predictive_positions_serde(
                     }));
                 }
             }
-            ChartPoint::Node(_) | ChartPoint::Lilith(_) => {
+            ChartPoint::Node(_) | ChartPoint::Lilith(_) | ChartPoint::Selena => {
                 if position.origin() != PositionOrigin::Derived || position.distance_au().is_some()
                 {
                     return Err(Error::Input(InputError::InvalidValue {
@@ -427,6 +428,7 @@ pub(crate) fn compute_predictive_positions(
     frame_observer: Option<&Observer>,
     frame_origin: PositionOrigin,
     ayanamsha_deg: f64,
+    selena_convention: SelenaConvention,
 ) -> Result<Vec<PredictivePosition>, Error> {
     let mut positions = Vec::new();
 
@@ -480,6 +482,15 @@ pub(crate) fn compute_predictive_positions(
         )?);
     }
 
+    if points.contains(EphemerisPoint::Selena) {
+        let derived = selena_position(moment, &selena_convention)?;
+        positions.push(position_from_derived(
+            ChartPoint::Selena,
+            derived,
+            ayanamsha_deg,
+        )?);
+    }
+
     Ok(positions)
 }
 
@@ -487,7 +498,7 @@ pub(crate) fn compute_predictive_positions(
 pub(crate) fn point_included_in_aspects(point: ChartPoint, options: &AspectOptions) -> bool {
     match point {
         ChartPoint::Body(_) => true,
-        ChartPoint::Lilith(_) => true,
+        ChartPoint::Lilith(_) | ChartPoint::Selena => true,
         ChartPoint::Node(_) => options.includes_nodes(),
         ChartPoint::Lot(_) => options.includes_lots(),
         ChartPoint::Angle(_) => options.includes_angles(),

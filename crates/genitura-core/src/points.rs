@@ -175,13 +175,16 @@ pub enum ChartPoint {
     Node(Node),
     /// Лилит.
     Lilith(LilithKind),
+    /// Селена (Белая Луна) — фиктивная точка по явной конвенции
+    /// ([`crate::SelenaConvention`]), а не астрономическое тело.
+    Selena,
     /// Угол карты.
     Angle(ChartAngle),
     /// Жребий.
     Lot(LotKind),
 }
 
-/// Подмножество расчётных точек: только тела, узлы и Лилит.
+/// Подмножество расчётных точек: тела, узлы, Лилит и Селена.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -192,20 +195,24 @@ pub enum EphemerisPoint {
     Node(Node),
     /// Лилит.
     Lilith(LilithKind),
+    /// Селена (Белая Луна) — фиктивная точка по явной конвенции.
+    Selena,
 }
 
 impl EphemerisPoint {
-    const LILITH_MEAN_BIT: u16 = Body::COUNT + Node::COUNT;
-    const LILITH_TRUE_BIT: u16 = Self::LILITH_MEAN_BIT + 1;
+    const LILITH_MEAN_BIT: u32 = Body::COUNT as u32 + Node::COUNT as u32;
+    const LILITH_TRUE_BIT: u32 = Self::LILITH_MEAN_BIT + 1;
+    const SELENA_BIT: u32 = Self::LILITH_TRUE_BIT + 1;
 
-    fn bit(self) -> u16 {
+    fn bit(self) -> u32 {
         let index = match self {
-            Self::Body(body) => body.index(),
-            Self::Node(node) => Body::COUNT + node.index(),
+            Self::Body(body) => u32::from(body.index()),
+            Self::Node(node) => u32::from(Body::COUNT) + u32::from(node.index()),
             Self::Lilith(LilithKind::Mean) => Self::LILITH_MEAN_BIT,
             Self::Lilith(LilithKind::True) => Self::LILITH_TRUE_BIT,
+            Self::Selena => Self::SELENA_BIT,
         };
-        1_u16 << index
+        1_u32 << index
     }
 }
 
@@ -215,17 +222,19 @@ impl From<EphemerisPoint> for ChartPoint {
             EphemerisPoint::Body(body) => Self::Body(body),
             EphemerisPoint::Node(node) => Self::Node(node),
             EphemerisPoint::Lilith(kind) => Self::Lilith(kind),
+            EphemerisPoint::Selena => Self::Selena,
         }
     }
 }
 
-/// Набор расчётных точек (`EphemerisPoint`), хранимый как битовая маска.
+/// Набор расчётных точек (`EphemerisPoint`), хранимый как битовая маска
+/// (`u32`; заняты 17 битов: 10 тел + 4 узла + 2 Лилит + Селена).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct PointSet(u16);
+pub struct PointSet(u32);
 
 impl PointSet {
-    /// Sun, Moon, Mercury..Neptune, все четыре узла, Mean Lilith. Без Pluto
-    /// и без True Lilith.
+    /// Sun, Moon, Mercury..Neptune, все четыре узла, Mean Lilith. Без Pluto,
+    /// True Lilith и Селены.
     pub fn default_chart() -> Self {
         let bodies = [
             Body::Sun,
@@ -248,7 +257,7 @@ impl PointSet {
         set.with(EphemerisPoint::Lilith(LilithKind::Mean))
     }
 
-    /// Sun..Pluto (включая Pluto), без узлов и Лилит.
+    /// Sun..Pluto (включая Pluto), без узлов, Лилит и Селены.
     ///
     /// Запрос неподдерживаемого тела — ошибка при построении карты.
     pub fn all_bodies() -> Self {
@@ -300,7 +309,7 @@ pub enum Motion {
 }
 
 #[cfg(feature = "serde")]
-const ALL_EPHEMERIS_POINTS: [EphemerisPoint; 16] = [
+const ALL_EPHEMERIS_POINTS: [EphemerisPoint; 17] = [
     EphemerisPoint::Body(Body::Sun),
     EphemerisPoint::Body(Body::Moon),
     EphemerisPoint::Body(Body::Mercury),
@@ -317,6 +326,7 @@ const ALL_EPHEMERIS_POINTS: [EphemerisPoint; 16] = [
     EphemerisPoint::Node(Node::TrueSouth),
     EphemerisPoint::Lilith(LilithKind::Mean),
     EphemerisPoint::Lilith(LilithKind::True),
+    EphemerisPoint::Selena,
 ];
 
 #[cfg(feature = "serde")]

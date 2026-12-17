@@ -13,9 +13,9 @@
 //! * тонкие обёртки с [`genitura_time::Moment`] для звёздного времени,
 //!   видимых и горизонтальных положений, а также расчёт по явным шкалам
 //!   [`Epoch`] (`JulianDate<Tt>`, `JulianDate<Tdb>`, `JulianDate<Ut1>`);
-//! * средние/истинные узлы Луны, средняя и истинная (оскулирующая) Лилит
-//!   (`DerivedPosition`) и горизонтные события (восходы, закаты,
-//!   кульминации) с `WithWarnings`.
+//! * средние/истинные узлы Луны, средняя и истинная (оскулирующая) Лилит,
+//!   фиктивная Селена по явной конвенции (`DerivedPosition`) и горизонтные
+//!   события (восходы, закаты, кульминации) с `WithWarnings`.
 //!
 //! `unsafe` в крейте запрещён (`forbid(unsafe_code)`).
 //!
@@ -55,7 +55,9 @@ pub use apparent::{
     apparent_position_geocentric, apparent_position_topocentric, apparent_positions,
     apparent_positions_at, apparent_positions_at_into,
 };
-pub use derived::{DerivedPosition, lilith_position, mean_lilith, node_position, true_lilith};
+pub use derived::{
+    DerivedPosition, lilith_position, mean_lilith, node_position, selena_position, true_lilith,
+};
 pub use epoch::Epoch;
 pub use frames::{
     EclipticSphericalDegrees, cartesian_to_spherical_degrees, ecliptic_j2000_to_ecliptic_of_date,

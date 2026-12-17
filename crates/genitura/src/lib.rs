@@ -7,10 +7,12 @@
 //! `TimeZone`/`TzId`/`FixedOffset`, `AmbiguityPolicy`, `Moment`, `DeltaT`),
 //! астрономический слой M3 ([`apparent_position`], [`horizontal_position`],
 //! [`sidereal_time`], [`node_position`], [`mean_lilith`], [`true_lilith`],
-//! [`lilith_position`], [`horizon_events`], [`astro`]), адаптер Octant
+//! [`lilith_position`], [`selena_position`], [`horizon_events`], [`astro`]),
+//! адаптер Octant
 //! ([`octant`], [`OctantEphemeris`] под фичей
 //! `octant`), айанамши ([`ayanamsha_value`], [`mean_ayanamsha_value`]) и
-//! таблицы ([`decan_at`], [`term_at`]) M4, а также углы ([`angles`],
+//! таблицы ([`decan_at`], [`term_at`], [`sabian_degree`], `SabianDegree`,
+//! [`sabian_symbol`]) M4, а также углы ([`angles`],
 //! [`Angles`]), системы домов ([`houses()`]) и сборка карты ([`BirthData`],
 //! [`NatalChart`], [`NatalChartBuilder`]) M5; ведический слой v0.2/v0.3
 //! ([`vedic`]: накшатры/пады, 27- и 28-накшатровая схема с Абхиджит, 16 варг,
@@ -161,12 +163,13 @@ pub use genitura_astro::{
     ApparentPosition, DerivedPosition, HorizonEvent, HorizonEventKind, HorizonOptions,
     HorizontalPosition, SiderealTime, WithWarnings, apparent_position, apparent_positions, armc,
     horizon_events, horizontal_position, lilith_position, local_sidereal_time, mean_lilith,
-    node_position, sidereal_time, true_lilith,
+    node_position, selena_position, sidereal_time, true_lilith,
 };
 pub use genitura_chart::{
-    Angles, BirthData, BirthDataBuilder, NatalChart, NatalChartBuilder, angles,
-    angles_with_ephemeris, ayanamsha_value, decan_at, houses, houses_with_ephemeris,
-    mean_ayanamsha_value, term_at, zodiac_offset_degrees,
+    Angles, BirthData, BirthDataBuilder, NatalChart, NatalChartBuilder, SabianDegree,
+    SabianSymbolSource, angles, angles_with_ephemeris, ayanamsha_value, decan_at, houses,
+    houses_with_ephemeris, mean_ayanamsha_value, sabian_degree, sabian_symbol, term_at,
+    zodiac_offset_degrees,
 };
 pub use genitura_core::*;
 pub use genitura_ephemeris::{Accuracy, BarycentricState, BodyInfo, Ephemeris, ValidityWindow};
@@ -480,11 +483,13 @@ pub mod prelude {
         HouseFallback, HouseNumber, HouseOptions, HouseSystem, Houses, JulianDate, LilithKind,
         LotKind, Moment, Motion, NatalChart, NatalChartBuilder, Node, Observer, PointPosition,
         PointSet, PositionFrame, PositionOrigin, Positions, Provenance, ResolutionKind,
-        SiderealTime, Sign, Tdb, Term, TermsScheme, TimeError, TimeResolution, TimeScale, TimeZone,
-        Tt, TzId, Ut1, Utc, ValidityWindow, Warning, WithWarnings, Zodiac, angles,
-        angles_with_ephemeris, apparent_position, ayanamsha_value, decan_at, horizon_events,
-        horizontal_position, houses, houses_with_ephemeris, lilith_position, mean_ayanamsha_value,
-        mean_lilith, node_position, sidereal_time, term_at, true_lilith, zodiac_offset_degrees,
+        SabianDegree, SabianSymbolSource, SelenaConvention, SiderealTime, Sign, Tdb, Term,
+        TermsScheme, TimeError, TimeResolution, TimeScale, TimeZone, Tt, TzId, Ut1, Utc,
+        ValidityWindow, Warning, WithWarnings, Zodiac, angles, angles_with_ephemeris,
+        apparent_position, ayanamsha_value, decan_at, horizon_events, horizontal_position, houses,
+        houses_with_ephemeris, lilith_position, mean_ayanamsha_value, mean_lilith, node_position,
+        sabian_degree, sabian_symbol, selena_position, sidereal_time, term_at, true_lilith,
+        zodiac_offset_degrees,
     };
     pub use crate::{
         ApplyingState, DirectedChart, PredictivePosition, ProgressedAngleValues, ProgressedAngles,

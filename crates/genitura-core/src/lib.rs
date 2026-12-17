@@ -17,6 +17,7 @@ mod options;
 mod points;
 mod positions;
 mod provenance;
+mod selena;
 mod tables;
 mod time_scale;
 mod units;
@@ -39,6 +40,10 @@ pub use points::{
 };
 pub use positions::{PointPosition, PositionOrigin, Positions};
 pub use provenance::{EphemerisInfo, ModelVersions, Provenance};
+pub use selena::{
+    SELENA_DEFAULT_EPOCH_JD_TT, SELENA_DEFAULT_LONGITUDE_AT_EPOCH_DEG, SELENA_DEFAULT_PERIOD_DAYS,
+    SelenaConvention,
+};
 pub use tables::{ClassicalPlanet, Decan, Term, TermsScheme};
 pub use time_scale::{JulianDate, Tdb, TimeScale, Tt, Ut1, Utc};
 pub use units::{

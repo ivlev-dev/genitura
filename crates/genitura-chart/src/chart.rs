@@ -15,7 +15,10 @@
 //!      при [`PositionFrame::ApparentTopocentric`], иначе геоцентрическое);
 //!    - `Node` — [`genitura_astro::node_position`];
 //!    - `Lilith(kind)` — [`genitura_astro::lilith_position`] (средняя — без
-//!      эфемериды, истинная/оскулирующая — по состоянию Луны из эфемериды).
+//!      эфемериды, истинная/оскулирующая — по состоянию Луны из эфемериды);
+//!    - `Selena` — [`genitura_astro::selena_position`] по явной конвенции
+//!      [`genitura_core::SelenaConvention`] из [`ChartOptions`] (фиктивная
+//!      точка, не астрономический объект; по умолчанию не включена).
 //!
 //!    Тропическая долгота проецируется в выбранный зодиак вычитанием сдвига
 //!    (`normalize(tropical − offset)`); широта, расстояние, скорость и
@@ -23,6 +26,7 @@
 //!    Северный узел, соответствующий [`genitura_core::DraconicNode`], получает
 //!    долготу `0°`, Южный — `180°`. Узлы и Лилит имеют
 //!    [`PositionOrigin::Derived`], тела — гео-/топоцентрический origin.
+//!    Селена — `Derived`, широта `0°`, без расстояния.
 //! 3. Всегда добавляются 6 углов (`Ascendant`, `Midheaven`, `Descendant`,
 //!    `ImumCoeli`, `Vertex`, `AntiVertex` из [`Angles`]) и 2 жребия
 //!    (`Fortune`, `Spirit`). Углы и жребии имеют широту `0°`, без скорости
@@ -47,8 +51,9 @@
 //!
 //! # Аспекты
 //!
-//! Участники: все присутствующие в `Positions` тела (`Body`) и Лилит
-//! (`Lilith`, если присутствует — отдельного флага в [`AspectOptions`] нет);
+//! Участники: все присутствующие в `Positions` тела (`Body`), Лилит
+//! (`Lilith`) и Селена (`Selena`) — если присутствуют (отдельного флага в
+//! [`AspectOptions`] нет);
 //! узлы — только при `includes_nodes`, жребии — при `includes_lots`, углы —
 //! при `includes_angles`. Для каждой пары и каждого вида с заданным орбисом:
 //! `separation = min(|a − b|, 360 − |a − b|)` (в `[0, 180]`), аспект
@@ -66,13 +71,14 @@ use std::fmt;
 
 use genitura_astro::{
     ApparentPosition, DerivedPosition, WithWarnings, apparent_position, horizontal_position,
-    lilith_position, node_position,
+    lilith_position, node_position, selena_position,
 };
 use genitura_core::{
     Aspect, AspectKind, AspectOptions, AyanamshaValue, Body, ChartAngle, ChartOptions, ChartPoint,
     EclipticLatitude, EclipticLongitude, EphemerisPoint, Error, HouseFallback, HouseOptions,
     HouseSystem, Houses, InputError, LilithKind, LotKind, ModelVersions, Node, Observer,
-    PointPosition, PointSet, PositionFrame, PositionOrigin, Positions, Provenance, Warning, Zodiac,
+    PointPosition, PointSet, PositionFrame, PositionOrigin, Positions, Provenance,
+    SelenaConvention, Warning, Zodiac,
 };
 use genitura_data::{DELTA_T_MODEL_ID, TZDB_VERSION};
 use genitura_ephemeris::Ephemeris;
@@ -219,7 +225,7 @@ impl NatalChart {
 
         let (frame_observer, frame_origin) = frame_settings(frame, observer)?;
 
-        let mut positions = Vec::with_capacity(24);
+        let mut positions = Vec::with_capacity(25);
         let mut sun_longitude = None;
         let mut moon_longitude = None;
 
@@ -265,6 +271,16 @@ impl NatalChart {
             let derived = lilith_position(ephemeris, moment, kind)?;
             positions.push(compute_derived_position(
                 ChartPoint::Lilith(kind),
+                derived,
+                ayanamsha_deg,
+                &houses,
+            )?);
+        }
+
+        if point_set.contains(EphemerisPoint::Selena) {
+            let derived = selena_position(moment, &options.get_selena_convention())?;
+            positions.push(compute_derived_position(
+                ChartPoint::Selena,
                 derived,
                 ayanamsha_deg,
                 &houses,
@@ -560,6 +576,13 @@ impl<'a> NatalChartBuilder<'a> {
         self
     }
 
+    /// Задаёт конвенцию фиктивной точки Селена.
+    #[must_use]
+    pub fn selena_convention(mut self, convention: SelenaConvention) -> Self {
+        self.options = self.options.selena_convention(convention);
+        self
+    }
+
     /// Рассчитывает карту ([`NatalChart::compute`]).
     pub fn build(self) -> Result<NatalChart, Error> {
         NatalChart::compute(self.ephemeris, self.birth, &self.options)
@@ -654,7 +677,7 @@ fn compute_derived_position(
 fn point_included_in_aspects(point: ChartPoint, options: &AspectOptions) -> bool {
     match point {
         ChartPoint::Body(_) => true,
-        ChartPoint::Lilith(_) => true,
+        ChartPoint::Lilith(_) | ChartPoint::Selena => true,
         ChartPoint::Node(_) => options.includes_nodes(),
         ChartPoint::Lot(_) => options.includes_lots(),
         ChartPoint::Angle(_) => options.includes_angles(),
@@ -785,7 +808,9 @@ mod tests {
 #[cfg(feature = "serde")]
 const CHART_SCHEMA_VERSION: u32 = 1;
 #[cfg(feature = "serde")]
-const MAX_CHART_ASPECTS: usize = 24 * 23 / 2 * 5;
+const MAX_CHART_POSITIONS: usize = 25;
+#[cfg(feature = "serde")]
+const MAX_CHART_ASPECTS: usize = MAX_CHART_POSITIONS * (MAX_CHART_POSITIONS - 1) / 2 * 5;
 #[cfg(feature = "serde")]
 const MAX_CHART_WARNINGS: usize = 16;
 
@@ -839,8 +864,9 @@ fn validate_chart_positions(
     options: &ChartOptions,
     angles: &Angles,
     houses: &Houses,
+    expected_selena: Option<EclipticLongitude>,
 ) -> Result<(), Error> {
-    if positions.len() > 24 {
+    if positions.len() > MAX_CHART_POSITIONS {
         return Err(invalid_chart("positions", "too many positions"));
     }
     for position in positions.iter() {
@@ -932,6 +958,47 @@ fn validate_chart_positions(
                     "Lilith position does not match point set",
                 ));
             }
+        }
+    }
+    let expected_selena_present = options.get_points().contains(EphemerisPoint::Selena);
+    match (positions.get(ChartPoint::Selena), expected_selena) {
+        (None, _) if !expected_selena_present => {}
+        (Some(position), Some(expected)) => {
+            if !expected_selena_present
+                || position.origin() != PositionOrigin::Derived
+                || position.distance_au().is_some()
+                || position.latitude().degrees() != 0.0
+                || position.motion() != Some(genitura_core::Motion::Direct)
+            {
+                return Err(invalid_chart(
+                    "positions",
+                    "Selena position violates origin, distance, latitude or motion invariants",
+                ));
+            }
+            let speed = options.get_selena_convention().speed_deg_per_day();
+            if !position
+                .longitude_speed_deg_per_day()
+                .is_some_and(|value| (value - speed).abs() <= 1e-9)
+            {
+                return Err(invalid_chart(
+                    "positions",
+                    "Selena speed does not match selena_convention",
+                ));
+            }
+            let mut delta = (position.longitude().degrees() - expected.degrees()).abs();
+            delta = delta.min(360.0 - delta);
+            if delta > 1e-9 {
+                return Err(invalid_chart(
+                    "positions",
+                    "Selena longitude does not match moment and selena_convention",
+                ));
+            }
+        }
+        _ => {
+            return Err(invalid_chart(
+                "positions",
+                "Selena position does not match point set",
+            ));
         }
     }
     let angle_points = [
@@ -1096,7 +1163,14 @@ impl TryFrom<NatalChartRaw> for NatalChart {
                 ));
             }
         }
-        validate_chart_positions(&positions, &options, &angles, &houses)?;
+        let expected_selena = if options.get_points().contains(EphemerisPoint::Selena) {
+            let derived = selena_position(birth.moment(), &options.get_selena_convention())?;
+            let offset_deg = zodiac_offset.map_or(0.0, |offset| offset.degrees());
+            Some(project_longitude(derived.longitude(), offset_deg)?)
+        } else {
+            None
+        };
+        validate_chart_positions(&positions, &options, &angles, &houses, expected_selena)?;
         let expected_aspects = compute_aspects(&positions, options.aspects_options())?;
         let aspects_match = expected_aspects.len() == aspects.len()
             && expected_aspects

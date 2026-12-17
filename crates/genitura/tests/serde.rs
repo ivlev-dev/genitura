@@ -228,6 +228,7 @@ fn core_units_and_simple_enums_roundtrip_and_validate() {
         ChartPoint::Node(Node::MeanSouth),
         ChartPoint::Lilith(LilithKind::Mean),
         ChartPoint::Lilith(LilithKind::True),
+        ChartPoint::Selena,
         ChartPoint::Angle(ChartAngle::Vertex),
         ChartPoint::Lot(LotKind::Fortune),
     ] {
@@ -238,6 +239,7 @@ fn core_units_and_simple_enums_roundtrip_and_validate() {
         EphemerisPoint::Node(Node::TrueNorth),
         EphemerisPoint::Lilith(LilithKind::Mean),
         EphemerisPoint::Lilith(LilithKind::True),
+        EphemerisPoint::Selena,
     ] {
         assert_roundtrip(&value);
     }
@@ -301,8 +303,42 @@ fn core_invariant_types_roundtrip() {
     let custom_points = PointSet::default_chart()
         .without(EphemerisPoint::Node(Node::TrueSouth))
         .with(EphemerisPoint::Body(Body::Pluto))
-        .with(EphemerisPoint::Lilith(LilithKind::True));
+        .with(EphemerisPoint::Lilith(LilithKind::True))
+        .with(EphemerisPoint::Selena);
     assert_roundtrip(&custom_points);
+    assert!(custom_points.contains(EphemerisPoint::Selena));
+    let selena_convention = SelenaConvention::default();
+    assert_roundtrip(&selena_convention);
+    let custom_convention = SelenaConvention::mean_seven_year(2_451_545.0, 10.0).unwrap();
+    assert_roundtrip(&custom_convention);
+    assert_eq!(
+        roundtrip(&custom_convention)
+            .longitude_at(2_451_545.0)
+            .unwrap()
+            .degrees(),
+        10.0
+    );
+    assert_value_err::<SelenaConvention>(&json!({
+        "epoch_jd_tt": 2451545.0,
+        "longitude_at_epoch_deg": 0.0,
+        "period_days": 0.0
+    }));
+    assert_value_err::<SelenaConvention>(&json!({
+        "epoch_jd_tt": 2451545.0,
+        "longitude_at_epoch_deg": 0.0,
+        "period_days": -10.0
+    }));
+    assert_value_err::<SelenaConvention>(&json!({
+        "epoch_jd_tt": "NaN",
+        "longitude_at_epoch_deg": 0.0,
+        "period_days": 2556.75
+    }));
+    assert_value_err::<SelenaConvention>(&json!({
+        "epoch_jd_tt": 2451545.0,
+        "longitude_at_epoch_deg": 0.0,
+        "period_days": 2556.75,
+        "extra": 1
+    }));
     let serialized = serde_json::to_value(PointSet::default_chart()).unwrap();
     assert!(serialized.is_array());
 
@@ -335,8 +371,18 @@ fn core_invariant_types_roundtrip() {
         .house_fallback(HouseFallback::WholeSign)
         .points(PointSet::all_bodies())
         .frame(PositionFrame::ApparentTopocentric)
-        .aspects(AspectOptions::none());
+        .aspects(AspectOptions::none())
+        .selena_convention(SelenaConvention::mean_seven_year(2_451_545.0, 10.0).unwrap());
     assert_roundtrip(&chart_options);
+    // Обратная совместимость: старый JSON без selena_convention получает
+    // условную конвенцию по умолчанию.
+    let mut legacy_options = serde_json::to_value(ChartOptions::default()).unwrap();
+    legacy_options
+        .as_object_mut()
+        .unwrap()
+        .remove("selena_convention");
+    let parsed_legacy: ChartOptions = serde_json::from_value(legacy_options).unwrap();
+    assert_eq!(parsed_legacy, ChartOptions::default());
 
     let obs = observer(55.7558, 37.6173, 150.0);
     assert_roundtrip(&obs);
@@ -469,6 +515,8 @@ fn core_serde_rejects_tampered_json() {
     assert_json_err::<PointSet>(r#"[{"Body":"Sun"},{"Body":"Sun"}]"#);
     assert_json_err::<PointSet>(r#"[{"Body":"Moon"},{"Body":"Sun"}]"#);
     assert_json_err::<PointSet>(r#"[{"Lilith":"True"},{"Lilith":"Mean"}]"#);
+    assert_json_err::<PointSet>(r#"["Selena",{"Body":"Sun"}]"#);
+    assert_json_err::<PointSet>(r#"["Selena","Selena"]"#);
     assert_json_err::<PointSet>(r#"{}"#);
 
     // PointPosition / Positions.
@@ -1259,6 +1307,11 @@ mod chart_serde {
         (directory, ephemeris)
     }
 
+    fn moment_utc(year: i32, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> Moment {
+        let civil_date = CivilDateTime::new(year, month, day, hour, minute, second).unwrap();
+        Moment::from_local(civil_date, TimeZone::Utc, None, AmbiguityPolicy::default()).unwrap()
+    }
+
     fn build_birth(lat: f64, lon: f64, zone: TimeZone) -> BirthData {
         BirthData::builder()
             .local(civil("2024-07-15T12:30:00"), zone)
@@ -1513,5 +1566,109 @@ mod chart_serde {
         let mut value = serde_json::to_value(&transit).unwrap();
         value["ayanamsha"] = json!({"model": "Lahiri", "degrees": 23.5});
         assert_value_err::<TransitChart>(&value);
+    }
+    #[test]
+    fn selena_sabian_and_predictive_serde_roundtrip_and_tamper_checks() {
+        // SabianDegree: round-trip и отклонение несогласованных полей.
+        let sabian = sabian_degree(EclipticLongitude::from_degrees(359.5).unwrap());
+        assert_eq!(sabian.index(), 360);
+        assert_roundtrip(&sabian);
+        let base = serde_json::to_value(sabian).unwrap();
+        let mut tampered = base.clone();
+        tampered["index"] = json!(359);
+        assert_value_err::<SabianDegree>(&tampered);
+        let mut tampered = base.clone();
+        tampered["degree_in_sign"] = json!(30);
+        assert_value_err::<SabianDegree>(&tampered);
+        let mut tampered = base.clone();
+        tampered["sign"] = json!("Aries");
+        assert_value_err::<SabianDegree>(&tampered);
+        let mut tampered = base;
+        tampered["extra"] = json!(1);
+        assert_value_err::<SabianDegree>(&tampered);
+
+        let (_directory, ephemeris) = open_vendor();
+        let birth = build_birth(55.7558, 37.6173, iana("Europe/Moscow"));
+        let points = PointSet::default_chart().with(EphemerisPoint::Selena);
+        let convention = SelenaConvention::mean_seven_year(2_453_500.0, 33.0).unwrap();
+        let chart = NatalChart::builder(&ephemeris, &birth)
+            .points(points)
+            .selena_convention(convention)
+            .build()
+            .unwrap();
+        let restored = roundtrip(&chart);
+        assert_eq!(restored, chart);
+        assert_eq!(restored.options().get_selena_convention(), convention);
+        let selena = restored.position(ChartPoint::Selena).expect("Selena");
+        assert_eq!(selena.origin(), PositionOrigin::Derived);
+        assert_eq!(selena.latitude().degrees(), 0.0);
+
+        let value = serde_json::to_value(&chart).unwrap();
+        assert_eq!(
+            value["options"]["selena_convention"]["period_days"],
+            json!(7.0 * 365.25)
+        );
+        let positions = value["positions"].as_array().unwrap();
+        let selena_index = positions
+            .iter()
+            .position(|position| position["point"] == json!("Selena"))
+            .expect("Selena position present");
+
+        let mut tampered = value.clone();
+        tampered["positions"]
+            .as_array_mut()
+            .unwrap()
+            .remove(selena_index);
+        assert_value_err::<NatalChart>(&tampered);
+        let mut tampered = value.clone();
+        tampered["positions"][selena_index]["longitude"] =
+            json!(positions[selena_index]["longitude"].as_f64().unwrap() + 1.0);
+        assert_value_err::<NatalChart>(&tampered);
+        let mut tampered = value.clone();
+        tampered["positions"][selena_index]["latitude"] = json!(1.0);
+        assert_value_err::<NatalChart>(&tampered);
+        let mut tampered = value.clone();
+        tampered["positions"][selena_index]["origin"] = json!("ApparentGeocentric");
+        assert_value_err::<NatalChart>(&tampered);
+        let mut tampered = value.clone();
+        tampered["positions"][selena_index]["longitude_speed_deg_per_day"] = json!(1.0);
+        assert_value_err::<NatalChart>(&tampered);
+        let mut tampered = value.clone();
+        tampered["options"]["selena_convention"]["longitude_at_epoch_deg"] = json!(34.0);
+        assert_value_err::<NatalChart>(&tampered);
+
+        // Прогнозные карты: транзит с Селеной и дирекции с Селеной из натальной карты.
+        let transit_moment = moment_utc(2024, 7, 15, 12, 30, 0);
+        let transit = transit_chart(
+            &ephemeris,
+            &chart,
+            &transit_moment,
+            None,
+            &TransitOptions::default().points(points),
+        )
+        .unwrap();
+        assert!(transit.position(ChartPoint::Selena).is_some());
+        let restored = roundtrip(&transit);
+        assert_eq!(restored, transit);
+        let selena_transit = transit
+            .position(ChartPoint::Selena)
+            .expect("transit Selena");
+        let expected = selena_position(&transit_moment, &convention).unwrap();
+        let offset = chart.zodiac_offset_degrees().unwrap_or(0.0);
+        let expected_lon = (expected.longitude().degrees() - offset).rem_euclid(360.0);
+        assert!(
+            (selena_transit.longitude().degrees() - expected_lon).abs() < 1e-9,
+            "transit Selena must use natal chart selena_convention"
+        );
+
+        let target = JulianDate::<Utc>::from_jd(
+            chart.moment().utc().to_jd() + 10.0 * ProgressionYearLength::Tropical.days(),
+        )
+        .unwrap();
+        let directed =
+            solar_arc_directions(&chart, &ephemeris, target, &SolarArcOptions::default())
+                .expect("directed chart with Selena");
+        assert!(directed.position(ChartPoint::Selena).is_some());
+        assert_roundtrip(&directed);
     }
 }

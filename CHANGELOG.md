@@ -9,6 +9,67 @@
 Разделы ниже фиксируют этапы v0.2 и v0.3, реализованные и подключённые к
 фасаду; после повышения версии они станут `[0.2.0]` и `[0.3.0]`.
 
+### Добавлено — Селена (Белая Луна) и Сабианские индексы
+
+- **Модель (`genitura-core`):** добавлены `ChartPoint::Selena` и
+  `EphemerisPoint::Selena`, тип `SelenaConvention` с валидируемыми
+  параметрами (`mean_seven_year`, `uniform`, getters, `longitude_at`,
+  `speed_deg_per_day`) и константы `SELENA_DEFAULT_*`. Селена — фиктивная
+  символическая точка, а не астрономический объект; `SelenaConvention`
+  задаёт равномерное движение в тропическом зодиаке даты
+  (`longitude = lon0 + 360°·(jd_tt − epoch)/period_days`, без
+  прецессии/нутации/светового времени/аберрации, широта `0°`). Конвенция по
+  умолчанию **условная**: 7 юлианских лет (`2556.75` сут), `242.22°` на
+  `2000-01-01T00:00:00 TT` (`JD 2451544.5`), как в распространённом
+  описании «Селены/Белой Луны» (П. Глоба; `seorbel.txt` Swiss Ephemeris в
+  сторонних источниках); это не авторитетный стандарт, параметры можно
+  переопределить.
+- **Хранение (`genitura-core`):** `PointSet` расширен с `u16` до `u32`
+  (17 битов: 10 тел + 4 узла + `Mean`/`True` Лилит + Селена); serde
+  сериализует канонический список до 17 точек (`Selena` после Лилит);
+  `PointSet::default_chart()` и `PointSet::all_bodies()` Селену не включают.
+  Лимиты обновлены: `Positions`/`NatalChart` — до 25 позиций (до 1500
+  аспектов), прогнозные валидаторы и `VedicChart` — под 25 позиций и
+  Селену.
+- **Опции (`genitura-core`):** `ChartOptions::selena_convention(...)` и
+  `get_selena_convention()`; в serde JSON поле `selena_convention`
+  необязательно (`#[serde(default)]`) — старые документы получают
+  конвенцию по умолчанию.
+- **Расчёт (`genitura-astro`):**
+  `selena_position(moment: &Moment, convention: &SelenaConvention) -> Result<DerivedPosition, Error>`
+  — проверяет диапазон `[1600-01-01, 2401-01-01)` TT, возвращает долготу по
+  конвенции, широту `0°`, постоянную скорость и `Motion::Direct`; эфемерида
+  не требуется.
+- **Карта (`genitura-chart`):** `NatalChart::compute`, builder
+  (`selena_convention`), `batch` и serde поддерживают
+  `EphemerisPoint::Selena`/`ChartPoint::Selena`: проекция
+  Tropical/Sidereal/Draconic, дом, `PositionOrigin::Derived`, аспекты;
+  serde-валидация сверяет позицию с моментом и конвенцией.
+- **Прогнозный слой (`genitura-predictive`):** транзиты, вторичные
+  прогрессии и дирекции принимают `ChartPoint::Selena`; транзит/прогрессии
+  считают Селену по конвенции из опций натальной карты, дирекции
+  наследуют позицию из натальной карты.
+- **Сабианские градусы (`genitura-chart::sabian`):** `SabianDegree`
+  (приватные поля, геттеры `sign`, `degree_in_sign` 0..=29,
+  `degree_number` 1..=30, `index` 1..=360, `longitude`),
+  `sabian_degree(longitude)`, трейт `SabianSymbolSource` и
+  `sabian_symbol(longitude, source)`. Соглашение: `[n−1, n)` градусов →
+  индекс `n` (`0°00′–0°59′` Овна = Овен 1). Тексты Сабианских символов
+  **не вшиваются** из-за авторских прав — только индексация и подключаемый
+  пользовательский источник. `SabianDegree` поддерживает serde с проверкой
+  согласованности полей.
+- **Фасад (`genitura`):** `selena_position`, `SelenaConvention`,
+  `SabianDegree`, `SabianSymbolSource`, `sabian_degree`, `sabian_symbol`
+  реэкспортированы в корень, `prelude`, `genitura::astro`/`genitura::chart`.
+- **Тесты и документация:** unit-тесты `genitura-core` (`SelenaConvention`),
+  `genitura-astro` (`selena_position`), `genitura-chart` (`sabian`),
+  интеграционные `crates/genitura/tests/selena.rs` (значения конвенции,
+  пользовательская конвенция, зодиаки, дома, аспекты, батч, ошибки) и
+  `tests/sabian.rs` (границы, 360 градусов, провайдер текстов), расширены
+  `tests/serde.rs` (round-trip и подмена JSON для Селены, `SabianDegree`,
+  транзитов/дирекций). Обновлены `README.md`, `NOTICE`,
+  `docs/calibration/v0.1.md`.
+
 ### Исправлено — утечка памяти при десериализации `Provenance`
 
 - **`genitura-core`:** `EphemerisInfo` и `ModelVersions` хранят поля как
@@ -530,9 +591,11 @@
   возвратов, синастрии/композитов и интерпретаций; поддерживаются только
   фреймы `ApparentGeocentric`/`ApparentTopocentric`; соляры/лунары — только
   по видимой геоцентрической тропической долготе.
-- Хирон, истинная Лилит и Селена отсутствуют; Плутон — только с
-  контейнером и явной конфигурацией; данные IMCCE — fetch-only;
-  гарантированный диапазон — `[1600, 2401)` по TT.
+- Хирон не поддерживается (нет встроенной таблицы/модели и данных);
+  Плутон — только с контейнером и явной конфигурацией; данные IMCCE —
+  fetch-only; гарантированный диапазон — `[1600, 2401)` по TT. Истинная
+  Лилит и Селена поддержаны в `NatalChart`/`genitura-astro` (см. разделы
+  выше).
 
 ### Безопасность и данные (v0.2–v0.3)
 

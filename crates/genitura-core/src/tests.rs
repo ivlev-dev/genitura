@@ -208,6 +208,10 @@ fn point_set_default_chart_and_all_bodies() {
         !default_points.contains(EphemerisPoint::Lilith(LilithKind::True)),
         "default chart must keep only Mean Lilith"
     );
+    assert!(
+        !default_points.contains(EphemerisPoint::Selena),
+        "default chart must not include Selena"
+    );
 
     let all_bodies = PointSet::all_bodies();
     for body in [
@@ -227,6 +231,7 @@ fn point_set_default_chart_and_all_bodies() {
     assert!(!all_bodies.contains(EphemerisPoint::Node(Node::MeanNorth)));
     assert!(!all_bodies.contains(EphemerisPoint::Lilith(LilithKind::Mean)));
     assert!(!all_bodies.contains(EphemerisPoint::Lilith(LilithKind::True)));
+    assert!(!all_bodies.contains(EphemerisPoint::Selena));
 
     let with_pluto = default_points.with(EphemerisPoint::Body(Body::Pluto));
     assert!(with_pluto.contains(EphemerisPoint::Body(Body::Pluto)));
@@ -244,6 +249,13 @@ fn point_set_default_chart_and_all_bodies() {
         with_true.without(EphemerisPoint::Lilith(LilithKind::True)),
         default_points
     );
+
+    // Selena занимает отдельный бит (17-й), не конфликтуя с остальными.
+    let with_selena = default_points.with(EphemerisPoint::Selena);
+    assert!(with_selena.contains(EphemerisPoint::Selena));
+    assert!(with_selena.contains(EphemerisPoint::Lilith(LilithKind::Mean)));
+    assert!(!with_selena.contains(EphemerisPoint::Body(Body::Pluto)));
+    assert_eq!(with_selena.without(EphemerisPoint::Selena), default_points);
     assert_eq!(LilithKind::Mean.to_string(), "Mean");
     assert_eq!(LilithKind::True.to_string(), "True");
 }
@@ -266,6 +278,7 @@ fn ephemeris_point_converts_to_chart_point() {
         ChartPoint::from(EphemerisPoint::Lilith(LilithKind::True)),
         ChartPoint::Lilith(LilithKind::True)
     );
+    assert_eq!(ChartPoint::from(EphemerisPoint::Selena), ChartPoint::Selena);
 }
 
 #[test]
@@ -562,21 +575,25 @@ fn chart_options_default_and_builder() {
     assert_eq!(options.get_points(), PointSet::default_chart());
     assert_eq!(options.get_frame(), PositionFrame::ApparentGeocentric);
     assert_eq!(options.aspects_options(), &AspectOptions::major());
+    assert_eq!(options.get_selena_convention(), SelenaConvention::default());
     assert_eq!(ChartOptions::new(), options);
 
+    let custom_convention = SelenaConvention::mean_seven_year(2_451_545.0, 10.0).unwrap();
     let custom = ChartOptions::new()
         .zodiac(Zodiac::Sidereal(Ayanamsha::Lahiri))
         .house_system(HouseSystem::Sripati)
         .house_fallback(HouseFallback::WholeSign)
         .points(PointSet::all_bodies())
         .frame(PositionFrame::ApparentTopocentric)
-        .aspects(AspectOptions::none());
+        .aspects(AspectOptions::none())
+        .selena_convention(custom_convention);
     assert_eq!(custom.get_zodiac(), Zodiac::Sidereal(Ayanamsha::Lahiri));
     assert_eq!(custom.get_house_system(), HouseSystem::Sripati);
     assert_eq!(custom.get_house_fallback(), HouseFallback::WholeSign);
     assert_eq!(custom.get_points(), PointSet::all_bodies());
     assert_eq!(custom.get_frame(), PositionFrame::ApparentTopocentric);
     assert_eq!(custom.aspects_options(), &AspectOptions::none());
+    assert_eq!(custom.get_selena_convention(), custom_convention);
 }
 
 fn position(point: ChartPoint, longitude_degrees: f64, house: u8) -> PointPosition {

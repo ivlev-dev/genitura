@@ -493,7 +493,7 @@ fn build_point(
 #[cfg(feature = "serde")]
 const VEDIC_CHART_SCHEMA_VERSION: u32 = 1;
 #[cfg(feature = "serde")]
-const MAX_VEDIC_POINTS: usize = 23;
+const MAX_VEDIC_POINTS: usize = 25;
 
 #[cfg(feature = "serde")]
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
