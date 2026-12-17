@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+          build-warnings: ""
+          cache: false
+      - run: cargo fmt --all -- --check
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+          build-warnings: ""
+      - name: Clippy (workspace, default features)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Clippy (genitura, serde + parallel)
+        run: >
+          cargo clippy -p genitura --features serde,parallel
+          --all-targets --locked -- -D warnings
+
+  test:
+    name: Test (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: default
+            command: |
+              cargo test --workspace --locked
+          - name: serde
+            command: |
+              cargo test -p genitura --features serde --locked
+              cargo test -p genitura-vedic --features serde --locked
+              cargo test -p genitura-predictive --features serde --locked
+          - name: parallel
+            command: |
+              cargo test -p genitura --features parallel --test parallel_batch --locked
+              cargo test -p genitura --features parallel --locked
+          - name: no-default
+            command: |
+              cargo check -p genitura --no-default-features --features std --locked
+              cargo test -p genitura --no-default-features --features std --tests --locked
+              cargo test -p genitura --no-default-features --features std,serde --test serde --locked
+              cargo test -p genitura --no-default-features --features std,serde --test serde_vedic_predictive --locked
+          - name: force-scalar
+            command: |
+              cargo test -p genitura-kernels --features force-scalar --locked
+              cargo test -p genitura-astro --features force-scalar --locked
+              cargo test -p genitura --features force-scalar --locked
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+          build-warnings: ""
+          cache-key: ${{ matrix.name }}
+      - name: Cargo checks (${{ matrix.name }})
+        run: ${{ matrix.command }}
+
+  msrv:
+    name: MSRV (1.85.0)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: 1.85.0
+          override: true
+          build-warnings: ""
+      - name: Cargo check (MSRV)
+        run: cargo +1.85.0 check --workspace --locked
+
+  docs:
+    name: Docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+          build-warnings: ""
+      - name: Rustdoc (warnings as errors)
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
