@@ -372,6 +372,7 @@ dependencies = [
  "genitura-octant",
  "genitura-time",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

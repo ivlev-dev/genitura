@@ -33,6 +33,7 @@ serde = { workspace = true, optional = true }
 
 [dev-dependencies]
 genitura-octant = { path = "../genitura-octant" }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

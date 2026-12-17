@@ -2,7 +2,7 @@
 //! нормализация углов, расчёт позиций точек и аспектов.
 
 use genitura_astro::{
-    DerivedPosition, apparent_position, apparent_positions, mean_lilith, node_position,
+    DerivedPosition, apparent_position, apparent_positions, lilith_position, node_position,
 };
 use genitura_chart::{NatalChart, ayanamsha_value, zodiac_offset_degrees};
 use genitura_core::{
@@ -33,6 +33,9 @@ pub(crate) const BODIES_IN_ORDER: [Body; 10] = [
     Body::Neptune,
     Body::Pluto,
 ];
+
+/// Виды Лилит в каноническом порядке перечисления [`LilithKind`].
+pub(crate) const LILITH_KINDS_IN_ORDER: [LilithKind; 2] = [LilithKind::Mean, LilithKind::True];
 
 /// Узлы в каноническом порядке перечисления [`Node`].
 pub(crate) const NODES_IN_ORDER: [Node; 4] = [
@@ -216,7 +219,7 @@ pub(crate) fn validate_predictive_positions_serde(
     positions: &[PredictivePosition],
     frame: PositionFrame,
 ) -> Result<(), Error> {
-    const MAX_PREDICTIVE_POSITIONS: usize = 15;
+    const MAX_PREDICTIVE_POSITIONS: usize = 16;
     if positions.len() > MAX_PREDICTIVE_POSITIONS {
         return Err(Error::Input(InputError::InvalidValue {
             field: "predictive_positions",
@@ -412,8 +415,10 @@ fn position_from_derived(
 /// Рассчитывает позиции выбранных точек на момент в выбранном зодиаке.
 ///
 /// Тела считаются пакетно через
-/// [`apparent_positions`](genitura_astro::apparent_positions); узлы и Лилит —
-/// через соответствующие производные функции. Порядок результата —
+/// [`apparent_positions`](genitura_astro::apparent_positions); узлы — через
+/// [`node_position`](genitura_astro::node_position), Лилит выбранного вида
+/// (`Mean`/`True`) — через
+/// [`lilith_position`](genitura_astro::lilith_position). Порядок результата —
 /// канонический порядок [`ChartPoint`].
 pub(crate) fn compute_predictive_positions(
     ephemeris: &dyn Ephemeris,
@@ -463,10 +468,13 @@ pub(crate) fn compute_predictive_positions(
         )?);
     }
 
-    if points.contains(EphemerisPoint::Lilith(LilithKind::Mean)) {
-        let derived = mean_lilith(moment)?;
+    for kind in LILITH_KINDS_IN_ORDER {
+        if !points.contains(EphemerisPoint::Lilith(kind)) {
+            continue;
+        }
+        let derived = lilith_position(ephemeris, moment, kind)?;
         positions.push(position_from_derived(
-            ChartPoint::Lilith(LilithKind::Mean),
+            ChartPoint::Lilith(kind),
             derived,
             ayanamsha_deg,
         )?);

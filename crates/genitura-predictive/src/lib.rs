@@ -1,9 +1,11 @@
 //! Прогнозные западные методы `genitura` (этап v0.3-Western):
-//! транзиты, вторичные прогрессии, солнечные дуги, соляры и лунары.
+//! транзиты, вторичные прогрессии, солнечные дуги, соляры и лунары,
+//! профекции и первичные дирекции.
 //!
 //! Крейт не дублирует астрономию, дома и айанамши: он опирается на готовые
 //! [`NatalChart`](genitura_chart::NatalChart), `apparent_position(s)`,
-//! `node_position`, `mean_lilith`, `angles`, `houses` и `ayanamsha_value`.
+//! `node_position`, `lilith_position` (средняя и истинная/оскулирующая
+//! Лилит), `angles`, `houses` и `ayanamsha_value`.
 //! Все публичные типы имеют приватные поля и геттеры (S-01), проверяют
 //! конечность/диапазоны (S-02), детерминированы, реализуют `Send + Sync` и
 //! не содержат `unsafe`. Ручной `Debug` прогнозных карт редактирует моменты
@@ -20,7 +22,13 @@
 //!   [`DirectedChart`];
 //! * [`returns`] — [`solar_return`], [`solar_return_after`],
 //!   [`lunar_return`], [`ReturnOptions`], [`ReturnChart`],
-//!   [`ReturnKind`] и синонимы [`SolarReturn`], [`LunarReturn`].
+//!   [`ReturnKind`] и синонимы [`SolarReturn`], [`LunarReturn`];
+//! * [`profections`] — [`annual_profection`], [`monthly_profection`],
+//!   [`ProfectionOptions`], [`Profection`], [`ProfectionPeriod`],
+//!   [`ProfectionLevel`], [`sign_lord`];
+//! * [`mod@primary_directions`] — [`primary_directions()`],
+//!   [`PrimaryDirectionOptions`], [`PrimaryDirection`],
+//!   [`PrimaryDirectionMethod`], [`DirectionKey`].
 //!
 //! # Пример
 //!
@@ -49,11 +57,21 @@
 #[cfg(not(feature = "std"))]
 compile_error!("genitura-predictive requires the `std` feature; no_std is not supported in v0.1");
 
+pub mod primary_directions;
+pub mod profections;
 pub mod progressions;
 pub mod returns;
 pub mod transits;
 mod util;
 
+pub use primary_directions::{
+    DirectionKey, PTOLEMY_DEGREES_PER_YEAR, PrimaryDirection, PrimaryDirectionMethod,
+    PrimaryDirectionOptions, primary_directions,
+};
+pub use profections::{
+    Profection, ProfectionLevel, ProfectionOptions, ProfectionPeriod, annual_profection,
+    monthly_profection, sign_lord,
+};
 pub use progressions::{
     DirectedChart, JULIAN_PROGRESSION_YEAR_DAYS, NAIBOD_DEGREES_PER_YEAR, ProgressedAngleValues,
     ProgressedAngles, ProgressedChart, ProgressionOptions, ProgressionYearLength, SolarArcOptions,
@@ -86,5 +104,13 @@ mod tests {
         assert_send_sync::<DirectedChart>();
         assert_send_sync::<ReturnOptions>();
         assert_send_sync::<ReturnChart>();
+        assert_send_sync::<ProfectionOptions>();
+        assert_send_sync::<Profection>();
+        assert_send_sync::<ProfectionPeriod>();
+        assert_send_sync::<ProfectionLevel>();
+        assert_send_sync::<PrimaryDirectionOptions>();
+        assert_send_sync::<PrimaryDirection>();
+        assert_send_sync::<PrimaryDirectionMethod>();
+        assert_send_sync::<DirectionKey>();
     }
 }
