@@ -8,6 +8,8 @@
 use std::fmt;
 
 use genitura_core::{EclipticLongitude, Sign};
+#[cfg(feature = "serde")]
+use genitura_core::{Error, InputError};
 
 use crate::sign_from_index;
 
@@ -21,6 +23,7 @@ pub const NAKSHATRA_COUNT: usize = 27;
 /// Одна из 27 накшатр (каноническое латинское имя).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Nakshatra {
     /// Ашвини.
     Ashvini,
@@ -230,6 +233,7 @@ impl fmt::Display for Nakshatra {
 /// Управитель накшатры в системе Вимшоттари (9 управителей).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum NakshatraLord {
     /// Кету.
     Ketu,
@@ -295,6 +299,7 @@ impl fmt::Display for NakshatraLord {
 /// helper `abhijit_span`) не ломали API.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum NakshatraScheme {
     /// 27 равных накшатр (стандарт Вимшоттари и Йогини).
     #[default]
@@ -303,6 +308,11 @@ pub enum NakshatraScheme {
 
 /// Положение точки в накшатре и паде.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "NakshatraPositionRaw", into = "NakshatraPositionRaw")
+)]
 pub struct NakshatraPosition {
     nakshatra: Nakshatra,
     pada: u8,
@@ -446,6 +456,95 @@ pub fn nakshatra_position_with_scheme(
         degrees_into_nakshatra: offset,
         lord: nakshatra.lord(),
         scheme,
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NakshatraPositionRaw {
+    nakshatra: Nakshatra,
+    pada: u8,
+    pada_sign: Sign,
+    elapsed_fraction: f64,
+    remaining_fraction: f64,
+    degrees_into_nakshatra: f64,
+    lord: NakshatraLord,
+    scheme: NakshatraScheme,
+}
+
+#[cfg(feature = "serde")]
+fn invalid_nakshatra(message: &'static str) -> Error {
+    Error::Input(InputError::InvalidValue {
+        field: "nakshatra_position",
+        message,
+    })
+}
+
+#[cfg(feature = "serde")]
+impl From<NakshatraPosition> for NakshatraPositionRaw {
+    fn from(position: NakshatraPosition) -> Self {
+        Self {
+            nakshatra: position.nakshatra,
+            pada: position.pada,
+            pada_sign: position.pada_sign,
+            elapsed_fraction: position.elapsed_fraction,
+            remaining_fraction: position.remaining_fraction,
+            degrees_into_nakshatra: position.degrees_into_nakshatra,
+            lord: position.lord,
+            scheme: position.scheme,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<NakshatraPositionRaw> for NakshatraPosition {
+    type Error = Error;
+
+    fn try_from(raw: NakshatraPositionRaw) -> Result<Self, Self::Error> {
+        if !matches!(raw.scheme, NakshatraScheme::Nakshatra27) {
+            return Err(invalid_nakshatra("unsupported nakshatra scheme"));
+        }
+        if !(1..=4).contains(&raw.pada) {
+            return Err(invalid_nakshatra("pada must be in 1..=4"));
+        }
+        if raw.lord != raw.nakshatra.lord() {
+            return Err(invalid_nakshatra("lord does not match nakshatra"));
+        }
+        let expected_sign = sign_from_index((4 * raw.nakshatra.index() + (raw.pada - 1)) % 12);
+        if raw.pada_sign != expected_sign {
+            return Err(invalid_nakshatra("pada sign does not match nakshatra/pada"));
+        }
+        let elapsed = raw.elapsed_fraction;
+        let remaining = raw.remaining_fraction;
+        let degrees = raw.degrees_into_nakshatra;
+        if !elapsed.is_finite() || !remaining.is_finite() || !degrees.is_finite() {
+            return Err(invalid_nakshatra("fraction or offset must be finite"));
+        }
+        if !(0.0..=1.0).contains(&elapsed)
+            || !(0.0..=1.0).contains(&remaining)
+            || !(0.0..=NAKSHATRA_SPAN_DEGREES).contains(&degrees)
+        {
+            return Err(invalid_nakshatra("fraction or offset is out of range"));
+        }
+        if (elapsed + remaining - 1.0).abs() > 1e-9 {
+            return Err(invalid_nakshatra("fractions must sum to one"));
+        }
+        if (elapsed - degrees / NAKSHATRA_SPAN_DEGREES).abs() > 1e-9 {
+            return Err(invalid_nakshatra(
+                "elapsed fraction does not match degrees offset",
+            ));
+        }
+        Ok(NakshatraPosition {
+            nakshatra: raw.nakshatra,
+            pada: raw.pada,
+            pada_sign: raw.pada_sign,
+            elapsed_fraction: if elapsed == 0.0 { 0.0 } else { elapsed },
+            remaining_fraction: remaining,
+            degrees_into_nakshatra: if degrees == 0.0 { 0.0 } else { degrees },
+            lord: raw.lord,
+            scheme: raw.scheme,
+        })
     }
 }
 

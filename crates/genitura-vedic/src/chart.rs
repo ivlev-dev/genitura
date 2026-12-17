@@ -22,6 +22,8 @@ use genitura_core::{
 };
 use genitura_time::Moment;
 
+#[cfg(feature = "serde")]
+use crate::drishti::NodeAspectScheme;
 use crate::drishti::{
     Graha, VedicAspectOptions, graha_drishti_signs_for_graha, rashi_drishti_signs,
 };
@@ -35,6 +37,8 @@ use crate::varga::{Varga, VargaOptions, VargaPosition, varga_position_with_optio
 /// расширяема: новые школьные опции v0.2-B/v0.3 будут добавляться сюда без
 /// ломки существующих вызовов.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct VedicOptions {
     nakshatra: NakshatraScheme,
     varga: VargaOptions,
@@ -108,6 +112,11 @@ impl VedicOptions {
 /// Ведическая точка карты: D1-долгота/знак/дом, накшатра, все 16 варг и
 /// вычисленные дришти.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "VedicPointRaw", into = "VedicPointRaw")
+)]
 pub struct VedicPoint {
     point: ChartPoint,
     longitude: EclipticLongitude,
@@ -206,6 +215,11 @@ impl VedicPoint {
 
 /// Ведическое представление сидерической натальной карты.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "VedicChartRaw", into = "VedicChartRaw")
+)]
 pub struct VedicChart {
     options: VedicOptions,
     moment: Moment,
@@ -473,5 +487,237 @@ fn build_point(
         graha,
         graha_drishti,
         rashi_drishti,
+    }
+}
+
+#[cfg(feature = "serde")]
+const VEDIC_CHART_SCHEMA_VERSION: u32 = 1;
+#[cfg(feature = "serde")]
+const MAX_VEDIC_POINTS: usize = 23;
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VedicPointRaw {
+    point: ChartPoint,
+    longitude: EclipticLongitude,
+    sign: Sign,
+    house: HouseNumber,
+    nakshatra: NakshatraPosition,
+    vargas: [VargaPosition; 16],
+    graha: genitura_core::serde_helpers::RequiredOption<Graha>,
+    graha_drishti: [bool; 12],
+    rashi_drishti: genitura_core::serde_helpers::RequiredOption<[bool; 12]>,
+}
+
+#[cfg(feature = "serde")]
+impl From<VedicPoint> for VedicPointRaw {
+    fn from(point: VedicPoint) -> Self {
+        Self {
+            point: point.point,
+            longitude: point.longitude,
+            sign: point.sign,
+            house: point.house,
+            nakshatra: point.nakshatra,
+            vargas: point.vargas,
+            graha: genitura_core::serde_helpers::RequiredOption(point.graha),
+            graha_drishti: point.graha_drishti,
+            rashi_drishti: genitura_core::serde_helpers::RequiredOption(point.rashi_drishti),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<VedicPointRaw> for VedicPoint {
+    type Error = Error;
+
+    fn try_from(raw: VedicPointRaw) -> Result<Self, Self::Error> {
+        let vargas = raw.vargas;
+        for (index, position) in vargas.iter().enumerate() {
+            let expected_varga = Varga::ALL[index];
+            if position.varga() != expected_varga
+                || varga_position_with_options(expected_varga, raw.longitude, position.options())
+                    != *position
+            {
+                return Err(Error::Input(InputError::InvalidValue {
+                    field: "vedic_point.vargas",
+                    message: "varga position does not match longitude and options",
+                }));
+            }
+        }
+        let nakshatra = raw.nakshatra;
+        if nakshatra_position_with_scheme(raw.longitude, nakshatra.scheme()) != nakshatra {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "vedic_point.nakshatra",
+                message: "nakshatra does not match longitude and scheme",
+            }));
+        }
+        let graha = raw.graha.0;
+        if graha != graha_for_point(raw.point) {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "vedic_point.graha",
+                message: "graha does not match chart point",
+            }));
+        }
+        let graha_drishti = raw.graha_drishti;
+        match graha {
+            None => {
+                if graha_drishti != [false; 12] {
+                    return Err(Error::Input(InputError::InvalidValue {
+                        field: "vedic_point.graha_drishti",
+                        message: "non-graha point must not have graha aspects",
+                    }));
+                }
+            }
+            Some(graha) => {
+                let possible = [
+                    NodeAspectScheme::None,
+                    NodeAspectScheme::SeventhOnly,
+                    NodeAspectScheme::JupiterLike5_7_9,
+                    NodeAspectScheme::JupiterLike5_7_9_12,
+                    NodeAspectScheme::SaturnLike3_7_10,
+                ]
+                .iter()
+                .any(|scheme| {
+                    let options = VedicAspectOptions::new().with_node_aspects(*scheme);
+                    graha_drishti_signs_for_graha(graha, raw.sign, options) == graha_drishti
+                });
+                if !possible {
+                    return Err(Error::Input(InputError::InvalidValue {
+                        field: "vedic_point.graha_drishti",
+                        message: "graha aspects do not match graha and sign",
+                    }));
+                }
+            }
+        }
+        let rashi_drishti = raw.rashi_drishti.0;
+        if let Some(mask) = rashi_drishti {
+            if mask != rashi_drishti_signs(raw.sign) {
+                return Err(Error::Input(InputError::InvalidValue {
+                    field: "vedic_point.rashi_drishti",
+                    message: "rashi aspects do not match sign",
+                }));
+            }
+        }
+        Ok(VedicPoint {
+            point: raw.point,
+            longitude: raw.longitude,
+            sign: raw.sign,
+            house: raw.house,
+            nakshatra: raw.nakshatra,
+            vargas,
+            graha,
+            graha_drishti,
+            rashi_drishti,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VedicChartRaw {
+    schema_version: u32,
+    options: VedicOptions,
+    moment: Moment,
+    lagna_longitude: EclipticLongitude,
+    lagna_sign: Sign,
+    lagna_nakshatra: NakshatraPosition,
+    lagna_vargas: [VargaPosition; 16],
+    points: Vec<VedicPoint>,
+}
+
+#[cfg(feature = "serde")]
+impl From<VedicChart> for VedicChartRaw {
+    fn from(chart: VedicChart) -> Self {
+        Self {
+            schema_version: VEDIC_CHART_SCHEMA_VERSION,
+            options: chart.options,
+            moment: chart.moment,
+            lagna_longitude: chart.lagna_longitude,
+            lagna_sign: chart.lagna_sign,
+            lagna_nakshatra: chart.lagna_nakshatra,
+            lagna_vargas: chart.lagna_vargas,
+            points: chart.points,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<VedicChartRaw> for VedicChart {
+    type Error = Error;
+
+    fn try_from(raw: VedicChartRaw) -> Result<Self, Self::Error> {
+        if raw.schema_version != VEDIC_CHART_SCHEMA_VERSION {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "vedic_chart",
+                message: "unsupported schema_version",
+            }));
+        }
+        if raw.points.len() > MAX_VEDIC_POINTS {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "vedic_chart.points",
+                message: "too many points",
+            }));
+        }
+        if raw.lagna_sign != raw.lagna_longitude.sign() {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "vedic_chart.lagna_sign",
+                message: "lagna sign does not match lagna longitude",
+            }));
+        }
+        let expected_lagna_nakshatra =
+            nakshatra_position_with_scheme(raw.lagna_longitude, raw.options.nakshatra());
+        if raw.lagna_nakshatra != expected_lagna_nakshatra {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "vedic_chart.lagna_nakshatra",
+                message: "lagna nakshatra does not match longitude and options",
+            }));
+        }
+        if raw.lagna_vargas != compute_vargas(raw.lagna_longitude, raw.options.varga()) {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "vedic_chart.lagna_vargas",
+                message: "lagna vargas do not match longitude and options",
+            }));
+        }
+        if raw
+            .points
+            .windows(2)
+            .any(|pair| pair[0].point() >= pair[1].point())
+        {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "vedic_chart.points",
+                message: "points must be in canonical order without duplicates",
+            }));
+        }
+        for point in &raw.points {
+            let expected = build_point(
+                point.point(),
+                point.longitude(),
+                raw.lagna_sign,
+                raw.options,
+            );
+            if expected != *point {
+                return Err(Error::Input(InputError::InvalidValue {
+                    field: "vedic_chart.points",
+                    message: "point does not match chart options and lagna",
+                }));
+            }
+            if point.rashi_drishti_signs().is_some() != raw.options.aspects().include_rashi() {
+                return Err(Error::Input(InputError::InvalidValue {
+                    field: "vedic_chart.points",
+                    message: "rashi aspects presence does not match options",
+                }));
+            }
+        }
+        Ok(VedicChart {
+            options: raw.options,
+            moment: raw.moment,
+            lagna_longitude: raw.lagna_longitude,
+            lagna_sign: raw.lagna_sign,
+            lagna_nakshatra: raw.lagna_nakshatra,
+            lagna_vargas: raw.lagna_vargas,
+            points: raw.points,
+        })
     }
 }

@@ -21,6 +21,7 @@ use crate::{sign_from_index, sign_index};
 /// Опорное колесо Сударшана-карты.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SudarshanaWheel {
     /// Внутреннее колесо от знака Лагны (тело).
     Lagna,
@@ -57,6 +58,8 @@ impl SudarshanaWheel {
 
 /// Положение точки D-1 карты в трёх колёсах Сударшана-карты.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct SudarshanaPoint {
     point: ChartPoint,
     sign: Sign,
@@ -109,6 +112,11 @@ impl SudarshanaPoint {
 
 /// Сударшана-карта: три колеса домов и положения всех точек D-1.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "SudarshanaChartRaw", into = "SudarshanaChartRaw")
+)]
 pub struct SudarshanaChart {
     lagna_sign: Sign,
     moon_sign: Sign,
@@ -292,6 +300,77 @@ impl SudarshanaChart {
     /// Итерирует точки Сударшана-карты.
     pub fn iter(&self) -> impl Iterator<Item = &SudarshanaPoint> {
         self.points.iter()
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SudarshanaChartRaw {
+    lagna_sign: Sign,
+    moon_sign: Sign,
+    sun_sign: Sign,
+    wheels: [[Sign; 12]; 3],
+    points: Vec<SudarshanaPoint>,
+}
+
+#[cfg(feature = "serde")]
+impl From<SudarshanaChart> for SudarshanaChartRaw {
+    fn from(chart: SudarshanaChart) -> Self {
+        Self {
+            lagna_sign: chart.lagna_sign,
+            moon_sign: chart.moon_sign,
+            sun_sign: chart.sun_sign,
+            wheels: chart.wheels,
+            points: chart.points,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<SudarshanaChartRaw> for SudarshanaChart {
+    type Error = Error;
+
+    fn try_from(raw: SudarshanaChartRaw) -> Result<Self, Self::Error> {
+        let expected_wheels = [
+            wheel_for(raw.lagna_sign),
+            wheel_for(raw.moon_sign),
+            wheel_for(raw.sun_sign),
+        ];
+        if raw.wheels != expected_wheels {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "sudarshana_chart",
+                message: "wheels do not match reference signs",
+            }));
+        }
+        let mut seen: Vec<ChartPoint> = Vec::with_capacity(raw.points.len());
+        for point in &raw.points {
+            let expected_houses = [
+                house_of(point.sign, raw.lagna_sign),
+                house_of(point.sign, raw.moon_sign),
+                house_of(point.sign, raw.sun_sign),
+            ];
+            if point.houses != expected_houses {
+                return Err(Error::Input(InputError::InvalidValue {
+                    field: "sudarshana_chart",
+                    message: "point houses do not match point sign and wheels",
+                }));
+            }
+            if seen.contains(&point.point) {
+                return Err(Error::Input(InputError::InvalidValue {
+                    field: "sudarshana_chart",
+                    message: "duplicate chart point",
+                }));
+            }
+            seen.push(point.point);
+        }
+        Ok(SudarshanaChart {
+            lagna_sign: raw.lagna_sign,
+            moon_sign: raw.moon_sign,
+            sun_sign: raw.sun_sign,
+            wheels: raw.wheels,
+            points: raw.points,
+        })
     }
 }
 

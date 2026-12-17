@@ -59,6 +59,8 @@ use crate::util::{
     PredictivePosition, compute_point_aspects, compute_predictive_positions, frame_settings,
     natal_body_longitude, normalize_degrees_360, project_longitude, zodiac_ayanamsha,
 };
+#[cfg(feature = "serde")]
+use crate::util::{aspect_kind_order, separation_degrees};
 
 /// Длина среднего тропического года в сутках (365.24219).
 pub const TROPICAL_PROGRESSION_YEAR_DAYS: f64 = 365.242_19;
@@ -70,6 +72,7 @@ pub const NAIBOD_DEGREES_PER_YEAR: f64 = 0.9856;
 /// Длина года для вторичных прогрессий.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ProgressionYearLength {
     /// Средний тропический год: 365.24219 суток (по умолчанию).
     #[default]
@@ -91,6 +94,7 @@ impl ProgressionYearLength {
 /// Способ расчёта углов и домов прогрессированной карты.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ProgressedAngles {
     /// Углы и дома не рассчитываются (по умолчанию).
     #[default]
@@ -106,6 +110,14 @@ pub enum ProgressedAngles {
 
 /// Прогрессированные углы карты (ASC, MC и противоположные точки).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(
+        try_from = "ProgressedAngleValuesRaw",
+        into = "ProgressedAngleValuesRaw"
+    )
+)]
 pub struct ProgressedAngleValues {
     ascendant: EclipticLongitude,
     midheaven: EclipticLongitude,
@@ -153,6 +165,8 @@ impl ProgressedAngleValues {
 ///
 /// Поля приватны; доступны builder-методы и геттеры.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct ProgressionOptions {
     year_length: ProgressionYearLength,
     points: PointSet,
@@ -227,6 +241,11 @@ impl Default for ProgressionOptions {
 ///
 /// Ручной [`Debug`] редактирует прогрессированный момент.
 #[derive(Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "ProgressedChartRaw", into = "ProgressedChartRaw")
+)]
 pub struct ProgressedChart {
     moment: Moment,
     age_years: f64,
@@ -312,6 +331,8 @@ impl ProgressedChart {
 
 /// Опции солнечных дирекций (солнечных дуг).
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct SolarArcOptions {
     year_length: ProgressionYearLength,
     aspects: AspectOptions,
@@ -359,6 +380,11 @@ impl Default for SolarArcOptions {
 ///
 /// Ручной [`Debug`] печатает только счётчики и зодиак.
 #[derive(Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "DirectedChartRaw", into = "DirectedChartRaw")
+)]
 pub struct DirectedChart {
     arc_degrees: f64,
     zodiac: Zodiac,
@@ -607,6 +633,309 @@ pub fn solar_arc_directions_at(
     options: &SolarArcOptions,
 ) -> Result<DirectedChart, Error> {
     solar_arc_directions(natal, ephemeris, target.utc(), options)
+}
+
+#[cfg(feature = "serde")]
+const PROGRESSED_CHART_SCHEMA_VERSION: u32 = 1;
+#[cfg(feature = "serde")]
+const DIRECTED_CHART_SCHEMA_VERSION: u32 = 1;
+#[cfg(feature = "serde")]
+const MAX_PROGRESSED_POSITIONS: usize = 15;
+#[cfg(feature = "serde")]
+const MAX_DIRECTED_POSITIONS: usize = 23;
+#[cfg(feature = "serde")]
+const MAX_DIRECTED_ASPECTS: usize = 23 * 22 / 2 * 5;
+
+#[cfg(feature = "serde")]
+fn invalid_progression(field: &'static str, message: &'static str) -> Error {
+    Error::Input(InputError::InvalidValue { field, message })
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProgressedAngleValuesRaw {
+    ascendant: EclipticLongitude,
+    midheaven: EclipticLongitude,
+    descendant: EclipticLongitude,
+    imum_coeli: EclipticLongitude,
+}
+
+#[cfg(feature = "serde")]
+impl From<ProgressedAngleValues> for ProgressedAngleValuesRaw {
+    fn from(values: ProgressedAngleValues) -> Self {
+        Self {
+            ascendant: values.ascendant,
+            midheaven: values.midheaven,
+            descendant: values.descendant,
+            imum_coeli: values.imum_coeli,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<ProgressedAngleValuesRaw> for ProgressedAngleValues {
+    type Error = Error;
+
+    fn try_from(raw: ProgressedAngleValuesRaw) -> Result<Self, Self::Error> {
+        let expected = ProgressedAngleValues::from_asc_mc(raw.ascendant, raw.midheaven)?;
+        if expected.ascendant() != raw.ascendant
+            || expected.midheaven() != raw.midheaven
+            || expected.descendant() != raw.descendant
+            || expected.imum_coeli() != raw.imum_coeli
+        {
+            return Err(invalid_progression(
+                "progressed_angle_values",
+                "opposite angles do not match ascendant/midheaven",
+            ));
+        }
+        Ok(expected)
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProgressedChartRaw {
+    schema_version: u32,
+    moment: Moment,
+    age_years: f64,
+    zodiac: Zodiac,
+    frame: PositionFrame,
+    ayanamsha: genitura_core::serde_helpers::RequiredOption<AyanamshaValue>,
+    positions: Vec<PredictivePosition>,
+    angles: genitura_core::serde_helpers::RequiredOption<ProgressedAngleValues>,
+    houses: genitura_core::serde_helpers::RequiredOption<Houses>,
+    angles_mode: ProgressedAngles,
+}
+
+#[cfg(feature = "serde")]
+impl From<ProgressedChart> for ProgressedChartRaw {
+    fn from(chart: ProgressedChart) -> Self {
+        Self {
+            schema_version: PROGRESSED_CHART_SCHEMA_VERSION,
+            moment: chart.moment,
+            age_years: chart.age_years,
+            zodiac: chart.zodiac,
+            frame: chart.frame,
+            ayanamsha: genitura_core::serde_helpers::RequiredOption(chart.ayanamsha),
+            positions: chart.positions,
+            angles: genitura_core::serde_helpers::RequiredOption(chart.angles),
+            houses: genitura_core::serde_helpers::RequiredOption(chart.houses),
+            angles_mode: chart.angles_mode,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<ProgressedChartRaw> for ProgressedChart {
+    type Error = Error;
+
+    fn try_from(raw: ProgressedChartRaw) -> Result<Self, Self::Error> {
+        if raw.schema_version != PROGRESSED_CHART_SCHEMA_VERSION {
+            return Err(invalid_progression(
+                "progressed_chart",
+                "unsupported schema_version",
+            ));
+        }
+        if !raw.age_years.is_finite() {
+            return Err(invalid_progression(
+                "progressed_chart.age_years",
+                "age must be finite",
+            ));
+        }
+        let (expected_ayanamsha, _) = zodiac_ayanamsha(raw.zodiac, &raw.moment)?;
+        let ayanamsha = raw.ayanamsha.0;
+        match (ayanamsha, expected_ayanamsha) {
+            (None, None) => {}
+            (Some(actual), Some(expected))
+                if actual.model() == expected.model()
+                    && (actual.degrees() - expected.degrees()).abs() <= 1e-9 => {}
+            _ => {
+                return Err(invalid_progression(
+                    "progressed_chart.ayanamsha",
+                    "ayanamsha does not match zodiac and moment",
+                ));
+            }
+        }
+        if raw.positions.len() > MAX_PROGRESSED_POSITIONS {
+            return Err(invalid_progression(
+                "progressed_chart.positions",
+                "too many positions",
+            ));
+        }
+        crate::util::validate_predictive_positions_serde(&raw.positions, raw.frame)?;
+        let angles = raw.angles.0;
+        let houses = raw.houses.0;
+        match raw.angles_mode {
+            ProgressedAngles::None => {
+                if angles.is_some() || houses.is_some() {
+                    return Err(invalid_progression(
+                        "progressed_chart.angles_mode",
+                        "None mode must not include angles or houses",
+                    ));
+                }
+            }
+            ProgressedAngles::SolarArc | ProgressedAngles::Naibod => {
+                if angles.is_none() || houses.is_some() {
+                    return Err(invalid_progression(
+                        "progressed_chart.angles_mode",
+                        "angle mode requires angles and no houses",
+                    ));
+                }
+            }
+            ProgressedAngles::DailyHouses => {
+                if angles.is_none() || houses.is_none() {
+                    return Err(invalid_progression(
+                        "progressed_chart.angles_mode",
+                        "DailyHouses requires both angles and houses",
+                    ));
+                }
+            }
+        }
+        Ok(ProgressedChart {
+            moment: raw.moment,
+            age_years: raw.age_years,
+            zodiac: raw.zodiac,
+            frame: raw.frame,
+            ayanamsha,
+            positions: raw.positions,
+            angles,
+            houses,
+            angles_mode: raw.angles_mode,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DirectedChartRaw {
+    schema_version: u32,
+    arc_degrees: f64,
+    zodiac: Zodiac,
+    positions: Vec<PredictivePosition>,
+    aspects: Vec<Aspect>,
+}
+
+#[cfg(feature = "serde")]
+impl From<DirectedChart> for DirectedChartRaw {
+    fn from(chart: DirectedChart) -> Self {
+        Self {
+            schema_version: DIRECTED_CHART_SCHEMA_VERSION,
+            arc_degrees: chart.arc_degrees,
+            zodiac: chart.zodiac,
+            positions: chart.positions,
+            aspects: chart.aspects,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<DirectedChartRaw> for DirectedChart {
+    type Error = Error;
+
+    fn try_from(raw: DirectedChartRaw) -> Result<Self, Self::Error> {
+        if raw.schema_version != DIRECTED_CHART_SCHEMA_VERSION {
+            return Err(invalid_progression(
+                "directed_chart",
+                "unsupported schema_version",
+            ));
+        }
+        if !raw.arc_degrees.is_finite() || !(0.0..360.0).contains(&raw.arc_degrees) {
+            return Err(invalid_progression(
+                "directed_chart.arc_degrees",
+                "arc must be finite and in [0, 360)",
+            ));
+        }
+        if raw.positions.len() > MAX_DIRECTED_POSITIONS {
+            return Err(invalid_progression(
+                "directed_chart.positions",
+                "too many positions",
+            ));
+        }
+        for pair in raw.positions.windows(2) {
+            if pair[0].point() >= pair[1].point() {
+                return Err(invalid_progression(
+                    "directed_chart.positions",
+                    "positions must be in canonical order without duplicates",
+                ));
+            }
+        }
+        for position in &raw.positions {
+            if position.origin() != PositionOrigin::Derived
+                || position.distance_au().is_some()
+                || position.longitude_speed_deg_per_day().is_some()
+                || position.motion().is_some()
+            {
+                return Err(invalid_progression(
+                    "directed_chart.positions",
+                    "directed positions must be derived and have no motion data",
+                ));
+            }
+        }
+        if raw.aspects.len() > MAX_DIRECTED_ASPECTS {
+            return Err(invalid_progression(
+                "directed_chart.aspects",
+                "too many aspects",
+            ));
+        }
+        for aspect in &raw.aspects {
+            let Some(first) = raw
+                .positions
+                .iter()
+                .find(|position| position.point() == aspect.first())
+            else {
+                return Err(invalid_progression(
+                    "directed_chart.aspects",
+                    "aspect point is missing from positions",
+                ));
+            };
+            let Some(second) = raw
+                .positions
+                .iter()
+                .find(|position| position.point() == aspect.second())
+            else {
+                return Err(invalid_progression(
+                    "directed_chart.aspects",
+                    "aspect point is missing from positions",
+                ));
+            };
+            let expected_separation = separation_degrees(first.longitude(), second.longitude());
+            if (aspect.separation_degrees() - expected_separation).abs() > 1e-9 {
+                return Err(invalid_progression(
+                    "directed_chart.aspects",
+                    "aspect separation does not match directed positions",
+                ));
+            }
+        }
+        for pair in raw.aspects.windows(2) {
+            let left = &pair[0];
+            let right = &pair[1];
+            let left_key = (left.first(), left.second(), aspect_kind_order(left.kind()));
+            let right_key = (
+                right.first(),
+                right.second(),
+                aspect_kind_order(right.kind()),
+            );
+            if left_key >= right_key {
+                return Err(invalid_progression(
+                    "directed_chart.aspects",
+                    "aspects must be sorted canonically without duplicates",
+                ));
+            }
+        }
+        Ok(DirectedChart {
+            arc_degrees: if raw.arc_degrees == 0.0 {
+                0.0
+            } else {
+                raw.arc_degrees
+            },
+            zodiac: raw.zodiac,
+            positions: raw.positions,
+            aspects: raw.aspects,
+        })
+    }
 }
 
 #[cfg(test)]

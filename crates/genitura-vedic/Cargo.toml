@@ -16,6 +16,12 @@ std = [
     "genitura-time/std",
     "genitura-ephemeris/std",
 ]
+serde = [
+    "dep:serde",
+    "genitura-core/serde",
+    "genitura-time/serde",
+    "genitura-chart/serde",
+]
 
 [dependencies]
 genitura-core = { workspace = true }
@@ -23,6 +29,7 @@ genitura-chart = { workspace = true }
 genitura-astro = { workspace = true }
 genitura-time = { workspace = true }
 genitura-ephemeris = { workspace = true }
+serde = { workspace = true, optional = true }
 
 [lints]
 workspace = true

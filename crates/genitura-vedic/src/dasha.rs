@@ -64,6 +64,7 @@ const YOGINI_TOTAL_YEARS: u16 = 36;
 /// Система отсчёта длины года для возвратных моделей.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SolarYearFrame {
     /// Сидерический (нираяна) солнечный возврат.
     Sidereal,
@@ -74,6 +75,7 @@ pub enum SolarYearFrame {
 /// Средний или истинный солнечный год.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SolarYearMode {
     /// Средний солнечный год.
     Mean,
@@ -88,6 +90,11 @@ pub enum SolarYearMode {
 /// пока возвращают явную ошибку.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "YearLengthRaw", into = "YearLengthRaw")
+)]
 pub enum YearLength {
     /// Фиксированная длина года в сутках (`365.25`, `365.2425`, `360.0`, …).
     FixedDays(f64),
@@ -159,6 +166,7 @@ impl YearLength {
 /// Точка/накшатра, от которой начинается Вимшоттари (`vedic.md` §8.2, §11).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum VimshottariSeed {
     /// Джанма-накшатра Луны (по умолчанию).
     #[default]
@@ -190,6 +198,7 @@ impl VimshottariSeed {
 /// Режим первого периода (`vedic.md` §8.1, §11).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FirstPeriodMode {
     /// Полное дерево, включая часть первого махадаша до рождения (default).
     #[default]
@@ -200,6 +209,11 @@ pub enum FirstPeriodMode {
 
 /// Опции Вимшоттари-даши (`vedic.md` §8.2, §11.1).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "VimshottariOptionsRaw", into = "VimshottariOptionsRaw")
+)]
 pub struct VimshottariOptions {
     seed: VimshottariSeed,
     levels: u8,
@@ -310,6 +324,7 @@ impl VimshottariOptions {
 /// Одна из 8 йогинь (`vedic.md` §8.3).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Yogini {
     /// Мангала (Луна, 1 год).
     Mangala,
@@ -415,6 +430,7 @@ impl fmt::Display for Yogini {
 /// Правило старта Йогини-даши.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum YoginiStartRule {
     /// Классическое `r = (nak_number + 3) mod 8`, `0 → 8` (default).
     #[default]
@@ -426,6 +442,7 @@ pub enum YoginiStartRule {
 /// Трактовка Санкаты.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SankataLords {
     /// Санката управляется Раху (default, BPHS).
     #[default]
@@ -437,6 +454,11 @@ pub enum SankataLords {
 
 /// Опции Йогини-даши (`vedic.md` §8.3).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "YoginiOptionsRaw", into = "YoginiOptionsRaw")
+)]
 pub struct YoginiOptions {
     start_rule: YoginiStartRule,
     sankata_lords: SankataLords,
@@ -549,6 +571,7 @@ impl YoginiOptions {
 /// Правило подсчёта длительности знака в Чара-даше (`vedic.md` §8.4.3).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum CharaDurationRule {
     /// `years = max(1, count - 1)`; собственный знак = 12 (default, K.N. Rao).
     #[default]
@@ -560,6 +583,7 @@ pub enum CharaDurationRule {
 /// Коррекция достоинства управителя (`±1` год).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DignityAdjustment {
     /// Без коррекции (default, K.N. Rao).
     #[default]
@@ -572,6 +596,7 @@ pub enum DignityAdjustment {
 /// Школа выбора соуправителя Скорпиона/Водолея (`vedic.md` §8.4.3).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum CharaCoLordRule {
     /// Детерминированное правило сильнейшего знака BPHS (default, §13):
     /// занятость → число планет → тип знака → больший счёт → экзальтация.
@@ -591,6 +616,7 @@ pub enum CharaCoLordRule {
 /// Школа антардаш Чара-даши.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum CharaAntardashaScheme {
     /// K.N. Rao: 12 равных частей; порядок начинается со следующего знака в
     /// направлении от знака MD, сам знак MD — последний (default).
@@ -606,6 +632,7 @@ pub enum CharaAntardashaScheme {
 /// Правило второго и последующих циклов Чара-даши.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SecondCycleRule {
     /// Повтор тех же длительностей (default).
     #[default]
@@ -618,6 +645,7 @@ pub enum SecondCycleRule {
 /// отдельными полями [`CharaDashaOptions`]).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum CharaScheme {
     /// Школа K.N. Rao (default).
     #[default]
@@ -630,6 +658,11 @@ pub enum CharaScheme {
 
 /// Опции Чара-даши (`vedic.md` §8.4).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "CharaDashaOptionsRaw", into = "CharaDashaOptionsRaw")
+)]
 pub struct CharaDashaOptions {
     scheme: CharaScheme,
     duration_rule: CharaDurationRule,
@@ -799,6 +832,8 @@ impl CharaDashaOptions {
 
 /// Корневой контейнер школьных опций даш (`vedic.md` §11.1).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct DashaOptions {
     year_length: YearLength,
     vimshottari: VimshottariOptions,
@@ -906,6 +941,7 @@ impl DashaOptions {
 /// Управитель периода даши: граха, йогиня или знак.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DashaLord {
     /// Планета (Вимшоттари).
     Graha(Graha),
@@ -965,6 +1001,7 @@ impl fmt::Display for DashaLord {
 /// Причина выбора соуправителя Скорпиона/Водолея в Чара-даше.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum CoLordReason {
     /// Явный выбор (`Explicit`).
     Explicit,
@@ -991,6 +1028,7 @@ pub enum CoLordReason {
 /// Система даш.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DashaSystem {
     /// Вимшоттари.
     Vimshottari,
@@ -1003,6 +1041,7 @@ pub enum DashaSystem {
 /// Seed, от которого построено дерево.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DashaSeed {
     /// Вимшоттари: накшатра и правило seed.
     Vimshottari {
@@ -1027,6 +1066,11 @@ pub enum DashaSeed {
 
 /// Один период дерева даш.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "DashaPeriodRaw", into = "DashaPeriodRaw")
+)]
 pub struct DashaPeriod {
     lord: DashaLord,
     level: u8,
@@ -1123,6 +1167,11 @@ impl DashaPeriod {
 /// Проверки инвариантов дерева даш.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "DashaChecksRaw", into = "DashaChecksRaw")
+)]
 pub struct DashaChecks {
     period_count: usize,
     root_count: usize,
@@ -1208,6 +1257,11 @@ impl DashaChecks {
 
 /// Дерево периодов даши.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "DashaTreeRaw", into = "DashaTreeRaw")
+)]
 pub struct DashaTree {
     system: DashaSystem,
     seed: DashaSeed,
@@ -2333,6 +2387,761 @@ fn chara_dasha_from_lookup(
         false,
         nominal_root_days,
     )
+}
+
+#[cfg(feature = "serde")]
+const DASHA_TREE_SCHEMA_VERSION: u32 = 1;
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+enum YearLengthRaw {
+    FixedDays(f64),
+    SolarReturn {
+        frame: SolarYearFrame,
+        mean_or_true: SolarYearMode,
+    },
+    SolarLongitude360,
+    Tithi360,
+}
+
+#[cfg(feature = "serde")]
+impl From<YearLength> for YearLengthRaw {
+    fn from(value: YearLength) -> Self {
+        match value {
+            YearLength::FixedDays(days) => Self::FixedDays(days),
+            YearLength::SolarReturn {
+                frame,
+                mean_or_true,
+            } => Self::SolarReturn {
+                frame,
+                mean_or_true,
+            },
+            YearLength::SolarLongitude360 => Self::SolarLongitude360,
+            YearLength::Tithi360 => Self::Tithi360,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<YearLengthRaw> for YearLength {
+    type Error = Error;
+
+    fn try_from(raw: YearLengthRaw) -> Result<Self, Self::Error> {
+        match raw {
+            YearLengthRaw::FixedDays(days) => {
+                if !days.is_finite() {
+                    return Err(Error::Input(InputError::NonFinite {
+                        field: "year_length",
+                    }));
+                }
+                if days <= 0.0 {
+                    return Err(Error::Input(InputError::OutOfRange {
+                        field: "year_length",
+                    }));
+                }
+                Ok(YearLength::FixedDays(days))
+            }
+            YearLengthRaw::SolarReturn {
+                frame,
+                mean_or_true,
+            } => Ok(YearLength::SolarReturn {
+                frame,
+                mean_or_true,
+            }),
+            YearLengthRaw::SolarLongitude360 => Ok(YearLength::SolarLongitude360),
+            YearLengthRaw::Tithi360 => Ok(YearLength::Tithi360),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VimshottariOptionsRaw {
+    seed: VimshottariSeed,
+    levels: u8,
+    first_period_mode: FirstPeriodMode,
+    year_length_override: genitura_core::serde_helpers::RequiredOption<YearLength>,
+    cycles: u8,
+}
+
+#[cfg(feature = "serde")]
+impl From<VimshottariOptions> for VimshottariOptionsRaw {
+    fn from(options: VimshottariOptions) -> Self {
+        Self {
+            seed: options.seed,
+            levels: options.levels,
+            first_period_mode: options.first_period_mode,
+            year_length_override: genitura_core::serde_helpers::RequiredOption(
+                options.year_length_override,
+            ),
+            cycles: options.cycles,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<VimshottariOptionsRaw> for VimshottariOptions {
+    type Error = Error;
+
+    fn try_from(raw: VimshottariOptionsRaw) -> Result<Self, Self::Error> {
+        validate_levels(raw.levels, 6)?;
+        validate_cycles(raw.cycles)?;
+        Ok(VimshottariOptions {
+            seed: raw.seed,
+            levels: raw.levels,
+            first_period_mode: raw.first_period_mode,
+            year_length_override: raw.year_length_override.0,
+            cycles: raw.cycles,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct YoginiOptionsRaw {
+    start_rule: YoginiStartRule,
+    sankata_lords: SankataLords,
+    levels: u8,
+    year_length: YearLength,
+    cycles: u8,
+    first_period_mode: FirstPeriodMode,
+}
+
+#[cfg(feature = "serde")]
+impl From<YoginiOptions> for YoginiOptionsRaw {
+    fn from(options: YoginiOptions) -> Self {
+        Self {
+            start_rule: options.start_rule,
+            sankata_lords: options.sankata_lords,
+            levels: options.levels,
+            year_length: options.year_length,
+            cycles: options.cycles,
+            first_period_mode: options.first_period_mode,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<YoginiOptionsRaw> for YoginiOptions {
+    type Error = Error;
+
+    fn try_from(raw: YoginiOptionsRaw) -> Result<Self, Self::Error> {
+        if raw.sankata_lords != SankataLords::Rahu {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "yogini.sankata_lords",
+                message: "split Sankata lords are not supported",
+            }));
+        }
+        validate_levels(raw.levels, 3)?;
+        validate_cycles(raw.cycles)?;
+        Ok(YoginiOptions {
+            start_rule: raw.start_rule,
+            sankata_lords: raw.sankata_lords,
+            levels: raw.levels,
+            year_length: raw.year_length,
+            cycles: raw.cycles,
+            first_period_mode: raw.first_period_mode,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CharaDashaOptionsRaw {
+    scheme: CharaScheme,
+    duration_rule: CharaDurationRule,
+    dignity_adjustment: DignityAdjustment,
+    co_lord_rule: CharaCoLordRule,
+    antardasha_scheme: CharaAntardashaScheme,
+    second_cycle_rule: SecondCycleRule,
+    cycles: u8,
+    levels: u8,
+    year_length: YearLength,
+}
+
+#[cfg(feature = "serde")]
+impl From<CharaDashaOptions> for CharaDashaOptionsRaw {
+    fn from(options: CharaDashaOptions) -> Self {
+        Self {
+            scheme: options.scheme,
+            duration_rule: options.duration_rule,
+            dignity_adjustment: options.dignity_adjustment,
+            co_lord_rule: options.co_lord_rule,
+            antardasha_scheme: options.antardasha_scheme,
+            second_cycle_rule: options.second_cycle_rule,
+            cycles: options.cycles,
+            levels: options.levels,
+            year_length: options.year_length,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<CharaDashaOptionsRaw> for CharaDashaOptions {
+    type Error = Error;
+
+    fn try_from(raw: CharaDashaOptionsRaw) -> Result<Self, Self::Error> {
+        validate_levels(raw.levels, 3)?;
+        validate_cycles(raw.cycles)?;
+        Ok(CharaDashaOptions {
+            scheme: raw.scheme,
+            duration_rule: raw.duration_rule,
+            dignity_adjustment: raw.dignity_adjustment,
+            co_lord_rule: raw.co_lord_rule,
+            antardasha_scheme: raw.antardasha_scheme,
+            second_cycle_rule: raw.second_cycle_rule,
+            cycles: raw.cycles,
+            levels: raw.levels,
+            year_length: raw.year_length,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DashaPeriodRaw {
+    lord: DashaLord,
+    level: u8,
+    start: JulianDate<Utc>,
+    end: JulianDate<Utc>,
+    fraction: f64,
+    children: Vec<DashaPeriod>,
+    co_lord: genitura_core::serde_helpers::RequiredOption<Graha>,
+    co_lord_reason: genitura_core::serde_helpers::RequiredOption<CoLordReason>,
+}
+
+#[cfg(feature = "serde")]
+fn invalid_dasha(field: &'static str, message: &'static str) -> Error {
+    Error::Input(InputError::InvalidValue { field, message })
+}
+
+#[cfg(feature = "serde")]
+fn validate_period_duration_tree(
+    period: &DashaPeriod,
+    original_duration_days: f64,
+    clip_to_birth: bool,
+    anchor_jd: f64,
+) -> Result<(), Error> {
+    if !original_duration_days.is_finite() || original_duration_days <= 0.0 {
+        return Err(invalid_dasha(
+            "dasha_tree.periods",
+            "derived original duration is invalid",
+        ));
+    }
+    let actual = period.duration_days();
+    let unchanged = approx_eq(actual, original_duration_days);
+    let clipped = clip_to_birth
+        && actual <= original_duration_days + DAYS_TOLERANCE
+        && (period.start.to_jd() - anchor_jd).abs() <= 1e-6;
+    if !unchanged && !clipped {
+        return Err(invalid_dasha(
+            "dasha_tree.periods",
+            "period duration does not match fraction and parent duration",
+        ));
+    }
+    for child in &period.children {
+        validate_period_duration_tree(
+            child,
+            original_duration_days * child.fraction,
+            clip_to_birth,
+            anchor_jd,
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "serde")]
+fn validate_period_shape(period: &DashaPeriod, max_levels: u8) -> Result<(), Error> {
+    if period.level < max_levels {
+        if period.children.is_empty() {
+            return Err(invalid_dasha(
+                "dasha_tree.periods",
+                "non-terminal period must have children",
+            ));
+        }
+    } else if !period.children.is_empty() {
+        return Err(invalid_dasha(
+            "dasha_tree.periods",
+            "terminal period must not have children",
+        ));
+    }
+    for child in &period.children {
+        validate_period_shape(child, max_levels)?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "serde")]
+fn validate_serde_period(period: &DashaPeriod) -> Result<(), Error> {
+    if !validate_period_bounds(period, 6) {
+        return Err(invalid_dasha(
+            "dasha_period",
+            "period bounds, level or fraction are invalid",
+        ));
+    }
+    let duration = period.duration_days();
+    if !duration.is_finite() || duration <= 0.0 {
+        return Err(invalid_dasha("dasha_period", "period duration is invalid"));
+    }
+    let co_lord = period.co_lord;
+    let co_lord_reason = period.co_lord_reason;
+    if co_lord.is_some() != co_lord_reason.is_some() {
+        return Err(invalid_dasha(
+            "dasha_period.co_lord",
+            "co-lord and reason must be set together",
+        ));
+    }
+    let is_coruler_sign = matches!(period.lord, DashaLord::Sign(Sign::Scorpio | Sign::Aquarius));
+    if co_lord.is_some() {
+        if !(is_coruler_sign && period.level == 1) {
+            return Err(invalid_dasha(
+                "dasha_period.co_lord",
+                "co-lord is only allowed for root Scorpio/Aquarius periods",
+            ));
+        }
+    } else if is_coruler_sign && period.level == 1 {
+        return Err(invalid_dasha(
+            "dasha_period.co_lord",
+            "root Scorpio/Aquarius period requires a co-lord",
+        ));
+    }
+    for child in &period.children {
+        if child.level != period.level + 1 {
+            return Err(invalid_dasha(
+                "dasha_period.children",
+                "child level must follow parent level",
+            ));
+        }
+    }
+    if !children_cover_parent(period) {
+        return Err(invalid_dasha(
+            "dasha_period.children",
+            "children do not cover parent period continuously",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "serde")]
+impl From<DashaPeriod> for DashaPeriodRaw {
+    fn from(period: DashaPeriod) -> Self {
+        Self {
+            lord: period.lord,
+            level: period.level,
+            start: period.start,
+            end: period.end,
+            fraction: period.fraction,
+            children: period.children,
+            co_lord: genitura_core::serde_helpers::RequiredOption(period.co_lord),
+            co_lord_reason: genitura_core::serde_helpers::RequiredOption(period.co_lord_reason),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<DashaPeriodRaw> for DashaPeriod {
+    type Error = Error;
+
+    fn try_from(raw: DashaPeriodRaw) -> Result<Self, Self::Error> {
+        if raw.level == 0 || raw.level > 6 {
+            return Err(invalid_dasha("dasha_period", "level must be in 1..=6"));
+        }
+        if raw.start >= raw.end {
+            return Err(invalid_dasha("dasha_period", "start must be before end"));
+        }
+        if !raw.fraction.is_finite() || raw.fraction <= 0.0 || raw.fraction > 1.0 {
+            return Err(invalid_dasha(
+                "dasha_period.fraction",
+                "fraction must be in (0, 1]",
+            ));
+        }
+        let period = DashaPeriod {
+            lord: raw.lord,
+            level: raw.level,
+            start: raw.start,
+            end: raw.end,
+            fraction: raw.fraction,
+            children: raw.children,
+            co_lord: raw.co_lord.0,
+            co_lord_reason: raw.co_lord_reason.0,
+        };
+        validate_serde_period(&period)?;
+        Ok(period)
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DashaChecksRaw {
+    period_count: usize,
+    root_count: usize,
+    levels: u8,
+    continuous: bool,
+    children_sum_ok: bool,
+    bounds_valid: bool,
+    root_span_ok: bool,
+    root_total_days: f64,
+    nominal_root_days: f64,
+    clip_prebirth_days: f64,
+    valid: bool,
+}
+
+#[cfg(feature = "serde")]
+impl From<DashaChecks> for DashaChecksRaw {
+    fn from(checks: DashaChecks) -> Self {
+        Self {
+            period_count: checks.period_count,
+            root_count: checks.root_count,
+            levels: checks.levels,
+            continuous: checks.continuous,
+            children_sum_ok: checks.children_sum_ok,
+            bounds_valid: checks.bounds_valid,
+            root_span_ok: checks.root_span_ok,
+            root_total_days: checks.root_total_days,
+            nominal_root_days: checks.nominal_root_days,
+            clip_prebirth_days: checks.clip_prebirth_days,
+            valid: checks.valid,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<DashaChecksRaw> for DashaChecks {
+    type Error = Error;
+
+    fn try_from(raw: DashaChecksRaw) -> Result<Self, Self::Error> {
+        if raw.levels == 0 || raw.levels > 6 {
+            return Err(invalid_dasha("dasha_checks", "levels must be in 1..=6"));
+        }
+        if raw.period_count == 0 || raw.root_count == 0 || raw.root_count > raw.period_count {
+            return Err(invalid_dasha("dasha_checks", "period counts are invalid"));
+        }
+        if !raw.root_total_days.is_finite()
+            || raw.root_total_days <= 0.0
+            || !raw.nominal_root_days.is_finite()
+            || raw.nominal_root_days <= 0.0
+            || !raw.clip_prebirth_days.is_finite()
+            || raw.clip_prebirth_days < 0.0
+        {
+            return Err(invalid_dasha("dasha_checks", "day totals are invalid"));
+        }
+        if !raw.continuous
+            || !raw.children_sum_ok
+            || !raw.bounds_valid
+            || !raw.root_span_ok
+            || !raw.valid
+        {
+            return Err(invalid_dasha(
+                "dasha_checks",
+                "checks must describe a valid tree",
+            ));
+        }
+        if raw.root_total_days > raw.nominal_root_days + DAYS_TOLERANCE {
+            return Err(invalid_dasha(
+                "dasha_checks",
+                "root total exceeds nominal duration",
+            ));
+        }
+        let expected_clip = (raw.nominal_root_days - raw.root_total_days).max(0.0);
+        if !approx_eq(raw.clip_prebirth_days, expected_clip) {
+            return Err(invalid_dasha(
+                "dasha_checks",
+                "clip_prebirth_days does not match totals",
+            ));
+        }
+        Ok(DashaChecks {
+            period_count: raw.period_count,
+            root_count: raw.root_count,
+            levels: raw.levels,
+            continuous: raw.continuous,
+            children_sum_ok: raw.children_sum_ok,
+            bounds_valid: raw.bounds_valid,
+            root_span_ok: raw.root_span_ok,
+            root_total_days: raw.root_total_days,
+            nominal_root_days: raw.nominal_root_days,
+            clip_prebirth_days: raw.clip_prebirth_days,
+            valid: raw.valid,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DashaTreeRaw {
+    schema_version: u32,
+    system: DashaSystem,
+    seed: DashaSeed,
+    options: DashaOptions,
+    year_length: YearLength,
+    year_days: f64,
+    anchor: JulianDate<Utc>,
+    levels: u8,
+    roots: Vec<DashaPeriod>,
+    clip_to_birth: bool,
+    checks: DashaChecks,
+}
+
+#[cfg(feature = "serde")]
+impl From<DashaTree> for DashaTreeRaw {
+    fn from(tree: DashaTree) -> Self {
+        Self {
+            schema_version: DASHA_TREE_SCHEMA_VERSION,
+            system: tree.system,
+            seed: tree.seed,
+            options: tree.options,
+            year_length: tree.year_length,
+            year_days: tree.year_days,
+            anchor: tree.anchor,
+            levels: tree.levels,
+            roots: tree.roots,
+            clip_to_birth: tree.clip_to_birth,
+            checks: tree.checks,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<DashaTreeRaw> for DashaTree {
+    type Error = Error;
+
+    fn try_from(raw: DashaTreeRaw) -> Result<Self, Self::Error> {
+        if raw.schema_version != DASHA_TREE_SCHEMA_VERSION {
+            return Err(invalid_dasha("dasha_tree", "unsupported schema_version"));
+        }
+        match (raw.system, raw.seed) {
+            (DashaSystem::Vimshottari, DashaSeed::Vimshottari { .. })
+            | (DashaSystem::Yogini, DashaSeed::Yogini { .. })
+            | (DashaSystem::Chara, DashaSeed::Chara { .. }) => {}
+            _ => {
+                return Err(invalid_dasha("dasha_tree", "system and seed do not match"));
+            }
+        }
+        let expected_max_levels = match raw.system {
+            DashaSystem::Vimshottari => 6,
+            DashaSystem::Yogini | DashaSystem::Chara => 3,
+        };
+        validate_levels(raw.levels, expected_max_levels)?;
+        if raw.options.year_length != raw.year_length {
+            return Err(invalid_dasha(
+                "dasha_tree.options",
+                "options year length does not match tree year length",
+            ));
+        }
+        let cycles = match raw.system {
+            DashaSystem::Vimshottari => {
+                if raw.options.vimshottari.levels != raw.levels {
+                    return Err(invalid_dasha(
+                        "dasha_tree.options",
+                        "vimshottari levels do not match tree levels",
+                    ));
+                }
+                if let Some(override_length) = raw.options.vimshottari.year_length_override {
+                    if override_length != raw.year_length {
+                        return Err(invalid_dasha(
+                            "dasha_tree.options",
+                            "vimshottari year override does not match tree year length",
+                        ));
+                    }
+                }
+                let clipped =
+                    raw.options.vimshottari.first_period_mode == FirstPeriodMode::ClipAtBirth;
+                if clipped != raw.clip_to_birth {
+                    return Err(invalid_dasha(
+                        "dasha_tree.clip_to_birth",
+                        "clip_to_birth does not match vimshottari options",
+                    ));
+                }
+                raw.options.vimshottari.cycles
+            }
+            DashaSystem::Yogini => {
+                if raw.options.yogini.levels != raw.levels
+                    || raw.options.yogini.year_length != raw.year_length
+                {
+                    return Err(invalid_dasha(
+                        "dasha_tree.options",
+                        "yogini options do not match tree",
+                    ));
+                }
+                let clipped = raw.options.yogini.first_period_mode == FirstPeriodMode::ClipAtBirth;
+                if clipped != raw.clip_to_birth {
+                    return Err(invalid_dasha(
+                        "dasha_tree.clip_to_birth",
+                        "clip_to_birth does not match yogini options",
+                    ));
+                }
+                raw.options.yogini.cycles
+            }
+            DashaSystem::Chara => {
+                if raw.options.chara.levels != raw.levels
+                    || raw.options.chara.year_length != raw.year_length
+                {
+                    return Err(invalid_dasha(
+                        "dasha_tree.options",
+                        "chara options do not match tree",
+                    ));
+                }
+                if raw.clip_to_birth {
+                    return Err(invalid_dasha(
+                        "dasha_tree.clip_to_birth",
+                        "chara dasha does not support clip_to_birth",
+                    ));
+                }
+                raw.options.chara.cycles
+            }
+        };
+        let expected_year_days = raw.year_length.days()?;
+        if !raw.year_days.is_finite()
+            || raw.year_days <= 0.0
+            || (raw.year_days - expected_year_days).abs() > 1e-9
+        {
+            return Err(invalid_dasha(
+                "dasha_tree.year_days",
+                "year_days does not match year_length",
+            ));
+        }
+        if raw.roots.is_empty() {
+            return Err(invalid_dasha("dasha_tree.roots", "tree has no roots"));
+        }
+        let periods_per_cycle: usize = match raw.system {
+            DashaSystem::Vimshottari => 9,
+            DashaSystem::Yogini => 8,
+            DashaSystem::Chara => 12,
+        };
+        let expected_roots = usize::from(cycles) * periods_per_cycle;
+        if raw.roots.len() != expected_roots {
+            return Err(invalid_dasha(
+                "dasha_tree.roots",
+                "root count does not match cycles",
+            ));
+        }
+        if let DashaSeed::Chara { lagna_sign } = raw.seed {
+            if raw.roots[0].lord() != DashaLord::Sign(lagna_sign) {
+                return Err(invalid_dasha(
+                    "dasha_tree.seed",
+                    "first Chara root does not match seed lagna sign",
+                ));
+            }
+        }
+        for root in &raw.roots {
+            if root.level != 1 {
+                return Err(invalid_dasha("dasha_tree.roots", "root level must be 1"));
+            }
+            validate_serde_period(root)?;
+            validate_period_shape(root, raw.levels)?;
+        }
+        let root_total_days: f64 = raw.roots.iter().map(DashaPeriod::duration_days).sum();
+        let nominal_root_days = match raw.system {
+            DashaSystem::Vimshottari => {
+                f64::from(cycles) * f64::from(VIMSHOTTARI_TOTAL_YEARS) * raw.year_days
+            }
+            DashaSystem::Yogini => {
+                f64::from(cycles) * f64::from(YOGINI_TOTAL_YEARS) * raw.year_days
+            }
+            DashaSystem::Chara => root_total_days,
+        };
+        let continuous = siblings_continuous(&raw.roots);
+        let children_sum_ok = raw.roots.iter().all(children_cover_parent);
+        let bounds_valid = raw
+            .roots
+            .iter()
+            .all(|root| root.level == 1 && validate_period_bounds(root, raw.levels));
+        let root_span_ok = if raw.clip_to_birth {
+            root_total_days > 0.0 && root_total_days <= nominal_root_days + DAYS_TOLERANCE
+        } else {
+            approx_eq(root_total_days, nominal_root_days)
+        };
+        let valid = continuous && children_sum_ok && bounds_valid && root_span_ok;
+        let anchor_jd = raw.anchor.to_jd();
+        let nominal_cycle_days = match raw.system {
+            DashaSystem::Vimshottari => f64::from(VIMSHOTTARI_TOTAL_YEARS) * raw.year_days,
+            DashaSystem::Yogini => f64::from(YOGINI_TOTAL_YEARS) * raw.year_days,
+            DashaSystem::Chara => 0.0,
+        };
+        for group_index in 0..usize::from(cycles) {
+            let start = group_index * periods_per_cycle;
+            let group = &raw.roots[start..start + periods_per_cycle];
+            let group_total: f64 = group.iter().map(DashaPeriod::duration_days).sum();
+            let group_fraction: f64 = group.iter().map(DashaPeriod::fraction).sum();
+            if !approx_eq(group_fraction, 1.0) || group_total <= 0.0 {
+                return Err(invalid_dasha(
+                    "dasha_tree.roots",
+                    "cycle fractions or duration are invalid",
+                ));
+            }
+            let cycle_days = if raw.system == DashaSystem::Chara {
+                group_total
+            } else {
+                nominal_cycle_days
+            };
+            for period in group {
+                validate_period_duration_tree(
+                    period,
+                    cycle_days * period.fraction,
+                    raw.clip_to_birth,
+                    anchor_jd,
+                )?;
+            }
+        }
+        if raw.clip_to_birth && (raw.roots[0].start.to_jd() - anchor_jd).abs() > 1e-6 {
+            return Err(invalid_dasha(
+                "dasha_tree.roots",
+                "clipped first root must start at anchor",
+            ));
+        }
+        let expected_checks = DashaChecks {
+            period_count: count_periods(&raw.roots),
+            root_count: raw.roots.len(),
+            levels: raw.levels,
+            continuous,
+            children_sum_ok,
+            bounds_valid,
+            root_span_ok,
+            root_total_days,
+            nominal_root_days,
+            clip_prebirth_days: (nominal_root_days - root_total_days).max(0.0),
+            valid,
+        };
+        let checks = raw.checks;
+        if !valid
+            || checks.levels != expected_checks.levels
+            || checks.period_count != expected_checks.period_count
+            || checks.root_count != expected_checks.root_count
+            || checks.continuous != expected_checks.continuous
+            || checks.children_sum_ok != expected_checks.children_sum_ok
+            || checks.bounds_valid != expected_checks.bounds_valid
+            || checks.root_span_ok != expected_checks.root_span_ok
+            || checks.valid != expected_checks.valid
+            || !approx_eq(checks.root_total_days, expected_checks.root_total_days)
+            || !approx_eq(checks.nominal_root_days, expected_checks.nominal_root_days)
+            || !approx_eq(
+                checks.clip_prebirth_days,
+                expected_checks.clip_prebirth_days,
+            )
+        {
+            return Err(invalid_dasha(
+                "dasha_tree.checks",
+                "stored checks do not match tree invariants",
+            ));
+        }
+        Ok(DashaTree {
+            system: raw.system,
+            seed: raw.seed,
+            options: raw.options,
+            year_length: raw.year_length,
+            year_days: raw.year_days,
+            anchor: raw.anchor,
+            levels: raw.levels,
+            roots: raw.roots,
+            clip_to_birth: raw.clip_to_birth,
+            checks,
+        })
+    }
 }
 
 #[cfg(test)]

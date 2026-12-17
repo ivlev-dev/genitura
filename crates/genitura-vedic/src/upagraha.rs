@@ -64,6 +64,7 @@ const DEGREES_PER_GHATI: f64 = 1.0 / 30.0;
 /// Вар-день (день недели, отсчёт с воскресенья).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Vara {
     /// Воскресенье (Солнце).
     Sunday,
@@ -149,6 +150,7 @@ fn weekday_lord(index: u8) -> Graha {
 /// Одна из 11 упаграх (`vedic.md` §3.1).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Upagraha {
     /// Дхума (солнечная).
     Dhuma,
@@ -244,6 +246,11 @@ impl Upagraha {
 
 /// Пять солнечных упаграх, вычисленных из сидерической долготы Солнца.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "SolarUpagrahasRaw", into = "SolarUpagrahasRaw")
+)]
 pub struct SolarUpagrahas {
     dhuma: EclipticLongitude,
     vyatipata: EclipticLongitude,
@@ -321,6 +328,79 @@ impl SolarUpagrahas {
     }
 }
 
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SolarUpagrahasRaw {
+    dhuma: EclipticLongitude,
+    vyatipata: EclipticLongitude,
+    parivesha: EclipticLongitude,
+    indrachapa: EclipticLongitude,
+    upaketu: EclipticLongitude,
+}
+
+#[cfg(feature = "serde")]
+fn invalid_upagraha(message: &'static str) -> Error {
+    Error::Input(InputError::InvalidValue {
+        field: "upagraha",
+        message,
+    })
+}
+
+#[cfg(feature = "serde")]
+fn circular_degrees_diff(left: f64, right: f64) -> f64 {
+    ((left - right).rem_euclid(360.0)).min(360.0 - (left - right).rem_euclid(360.0))
+}
+
+#[cfg(feature = "serde")]
+fn normalize_angle(angle: f64) -> f64 {
+    let value = angle.rem_euclid(360.0);
+    if value == 0.0 { 0.0 } else { value }
+}
+
+#[cfg(feature = "serde")]
+impl From<SolarUpagrahas> for SolarUpagrahasRaw {
+    fn from(solar: SolarUpagrahas) -> Self {
+        Self {
+            dhuma: solar.dhuma,
+            vyatipata: solar.vyatipata,
+            parivesha: solar.parivesha,
+            indrachapa: solar.indrachapa,
+            upaketu: solar.upaketu,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<SolarUpagrahasRaw> for SolarUpagrahas {
+    type Error = Error;
+
+    fn try_from(raw: SolarUpagrahasRaw) -> Result<Self, Self::Error> {
+        let d = raw.dhuma.degrees();
+        let v = raw.vyatipata.degrees();
+        let p = raw.parivesha.degrees();
+        let i = raw.indrachapa.degrees();
+        let u = raw.upaketu.degrees();
+        let tolerance = 1e-7;
+        if circular_degrees_diff(v, normalize_angle(-d)) > tolerance
+            || circular_degrees_diff(p, normalize_angle(v + 180.0)) > tolerance
+            || circular_degrees_diff(i, normalize_angle(-p)) > tolerance
+            || circular_degrees_diff(u, normalize_angle(d + 196.0 + 40.0 / 60.0)) > tolerance
+        {
+            return Err(invalid_upagraha(
+                "solar upagraha longitudes do not satisfy classical formulas",
+            ));
+        }
+        Ok(SolarUpagrahas {
+            dhuma: raw.dhuma,
+            vyatipata: raw.vyatipata,
+            parivesha: raw.parivesha,
+            indrachapa: raw.indrachapa,
+            upaketu: raw.upaketu,
+        })
+    }
+}
+
 fn add_degrees(longitude: EclipticLongitude, offset_deg: f64) -> EclipticLongitude {
     EclipticLongitude::from_degrees(longitude.degrees() + offset_deg)
         .expect("sum of finite angles is a valid longitude")
@@ -361,6 +441,7 @@ pub fn solar_upagrahas(sun_sidereal_longitude: EclipticLongitude) -> SolarUpagra
 /// высоты без рефракции.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SunriseDefinition {
     /// Видимый верхний край диска: стандартный порог `horizon_events`
     /// (−0.8333°: рефракция ~34′ + полудиаметр ~16′). По умолчанию.
@@ -392,6 +473,7 @@ impl SunriseDefinition {
 /// Граница смены вар-дня (`vedic.md` §3.3, §3.6).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum WeekdayBoundary {
     /// Вар-день начинается с восхода (классическое правило, по умолчанию).
     #[default]
@@ -405,6 +487,7 @@ pub enum WeekdayBoundary {
 /// Какую часть окна выбрать для Гулики/Манди (`vedic.md` §3.3–3.4).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PartForGulika {
     /// Часть Сатурна в таблице управителей (по умолчанию).
     #[default]
@@ -416,6 +499,7 @@ pub enum PartForGulika {
 /// Момент внутри части для кала-велы (`vedic.md` §3.4).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum VelaMoment {
     /// Начало части (BPHS 3.70, по умолчанию для всех кала-вел и Гулики).
     #[default]
@@ -429,6 +513,7 @@ pub enum VelaMoment {
 /// Схема расчёта Манди (`vedic.md` §3.4, §3.6).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MandiScheme {
     /// Отдельная точка: та же часть Сатурна/нирши, но момент задаётся
     /// `mandi_moment` (по умолчанию середина части). По умолчанию.
@@ -445,6 +530,7 @@ pub enum MandiScheme {
 /// Поведение при полярном дне/ночи (`vedic.md` §3.5).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PolarFallback {
     /// Классическое поведение: временные упаграхи недоступны; солнечные
     /// считаются. По умолчанию.
@@ -460,6 +546,11 @@ pub enum PolarFallback {
 /// Поля приватные; используйте [`Default`]/[`UpagrahaOptions::new`] и
 /// `with_*`-сеттеры.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "UpagrahaOptionsRaw", into = "UpagrahaOptionsRaw")
+)]
 pub struct UpagrahaOptions {
     sunrise_definition: SunriseDefinition,
     weekday_boundary: WeekdayBoundary,
@@ -625,6 +716,7 @@ impl UpagrahaOptions {
 /// Причина недоступности временных упаграх (`vedic.md` §3.5, §11.3).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum UpagrahaUnavailable {
     /// В месте рождения нет восхода/заката (полярный день/ночь) или
     /// не удалось найти полный цикл восход → закат → следующий восход.
@@ -646,6 +738,11 @@ impl UpagrahaUnavailable {
 /// Поля приватные; доступны геттеры. Для солнечных упаграх `moment`,
 /// `part_index` и `part_lord` равны `None`.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "UpagrahaPositionRaw", into = "UpagrahaPositionRaw")
+)]
 pub struct UpagrahaPosition {
     upagraha: Upagraha,
     longitude: EclipticLongitude,
@@ -710,6 +807,11 @@ impl UpagrahaPosition {
 
 /// Результат расчёта временных упаграх для явного окна дня/ночи.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "TemporalUpagrahasRaw", into = "TemporalUpagrahasRaw")
+)]
 pub struct TemporalUpagrahas {
     positions: [UpagrahaPosition; 6],
 }
@@ -788,6 +890,11 @@ impl TemporalUpagrahas {
 /// дня, `next_sunrise` — следующий восход; `vara` — эффективный вар-день
 /// (с учётом [`WeekdayBoundary`] и `vara_override`).
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "DayWindowRaw", into = "DayWindowRaw")
+)]
 pub struct DayWindow {
     sunrise: Moment,
     sunset: Moment,
@@ -852,6 +959,11 @@ impl DayWindow {
 /// восход/закат или включён полярный fallback. Для полярного случая
 /// `temporal_unavailable()` возвращает причину.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "UpagrahasRaw", into = "UpagrahasRaw")
+)]
 pub struct Upagrahas {
     positions: [Option<UpagrahaPosition>; 11],
     solar: SolarUpagrahas,
@@ -1424,6 +1536,292 @@ pub fn upagrahas(
     let mut result = Upagrahas::empty(solar, positions, *options);
     result.day_window = Some(window);
     Ok(result)
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpagrahaOptionsRaw {
+    sunrise_definition: SunriseDefinition,
+    weekday_boundary: WeekdayBoundary,
+    vara_override: genitura_core::serde_helpers::RequiredOption<Vara>,
+    part_for_gulika: PartForGulika,
+    other_velas_moment: VelaMoment,
+    gulika_moment: VelaMoment,
+    mandi_moment: VelaMoment,
+    mandi_scheme: MandiScheme,
+    polar_fallback: PolarFallback,
+}
+
+#[cfg(feature = "serde")]
+impl From<UpagrahaOptions> for UpagrahaOptionsRaw {
+    fn from(options: UpagrahaOptions) -> Self {
+        Self {
+            sunrise_definition: options.sunrise_definition,
+            weekday_boundary: options.weekday_boundary,
+            vara_override: genitura_core::serde_helpers::RequiredOption(options.vara_override),
+            part_for_gulika: options.part_for_gulika,
+            other_velas_moment: options.other_velas_moment,
+            gulika_moment: options.gulika_moment,
+            mandi_moment: options.mandi_moment,
+            mandi_scheme: options.mandi_scheme,
+            polar_fallback: options.polar_fallback,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<UpagrahaOptionsRaw> for UpagrahaOptions {
+    type Error = Error;
+
+    fn try_from(raw: UpagrahaOptionsRaw) -> Result<Self, Self::Error> {
+        Ok(UpagrahaOptions {
+            sunrise_definition: raw.sunrise_definition,
+            weekday_boundary: raw.weekday_boundary,
+            vara_override: raw.vara_override.0,
+            part_for_gulika: raw.part_for_gulika,
+            other_velas_moment: raw.other_velas_moment,
+            gulika_moment: raw.gulika_moment,
+            mandi_moment: raw.mandi_moment,
+            mandi_scheme: raw.mandi_scheme,
+            polar_fallback: raw.polar_fallback,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpagrahaPositionRaw {
+    upagraha: Upagraha,
+    longitude: EclipticLongitude,
+    sign: Sign,
+    degree_in_sign: f64,
+    house: HouseNumber,
+    moment: genitura_core::serde_helpers::RequiredOption<Moment>,
+    part_index: genitura_core::serde_helpers::RequiredOption<u8>,
+    part_lord: genitura_core::serde_helpers::RequiredOption<Graha>,
+}
+
+#[cfg(feature = "serde")]
+impl From<UpagrahaPosition> for UpagrahaPositionRaw {
+    fn from(position: UpagrahaPosition) -> Self {
+        Self {
+            upagraha: position.upagraha,
+            longitude: position.longitude,
+            sign: position.sign,
+            degree_in_sign: position.degree_in_sign,
+            house: position.house,
+            moment: genitura_core::serde_helpers::RequiredOption(position.moment),
+            part_index: genitura_core::serde_helpers::RequiredOption(position.part_index),
+            part_lord: genitura_core::serde_helpers::RequiredOption(position.part_lord),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<UpagrahaPositionRaw> for UpagrahaPosition {
+    type Error = Error;
+
+    fn try_from(raw: UpagrahaPositionRaw) -> Result<Self, Self::Error> {
+        if raw.sign != raw.longitude.sign() {
+            return Err(invalid_upagraha("position sign does not match longitude"));
+        }
+        let degree = raw.degree_in_sign;
+        if !degree.is_finite() || !(0.0..30.0).contains(&degree) {
+            return Err(invalid_upagraha("degree_in_sign is out of range"));
+        }
+        if (degree - raw.longitude.degree_in_sign()).abs() > 1e-9 {
+            return Err(invalid_upagraha("position degree does not match longitude"));
+        }
+        let moment = raw.moment.0;
+        let part_index = raw.part_index.0;
+        let part_lord = raw.part_lord.0;
+        if raw.upagraha.is_solar() {
+            if moment.is_some() || part_index.is_some() || part_lord.is_some() {
+                return Err(invalid_upagraha(
+                    "solar upagraha must not have temporal fields",
+                ));
+            }
+        } else {
+            let Some(part_index) = part_index else {
+                return Err(invalid_upagraha("temporal upagraha requires part_index"));
+            };
+            if part_index >= 8 {
+                return Err(invalid_upagraha("temporal part_index must be in 0..8"));
+            }
+            if moment.is_none() {
+                return Err(invalid_upagraha("temporal upagraha requires moment"));
+            }
+        }
+        Ok(UpagrahaPosition {
+            upagraha: raw.upagraha,
+            longitude: raw.longitude,
+            sign: raw.sign,
+            degree_in_sign: if degree == 0.0 { 0.0 } else { degree },
+            house: raw.house,
+            moment,
+            part_index,
+            part_lord,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TemporalUpagrahasRaw {
+    positions: [UpagrahaPosition; 6],
+}
+
+#[cfg(feature = "serde")]
+impl From<TemporalUpagrahas> for TemporalUpagrahasRaw {
+    fn from(temporal: TemporalUpagrahas) -> Self {
+        Self {
+            positions: temporal.positions,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<TemporalUpagrahasRaw> for TemporalUpagrahas {
+    type Error = Error;
+
+    fn try_from(raw: TemporalUpagrahasRaw) -> Result<Self, Self::Error> {
+        for (index, position) in raw.positions.iter().enumerate() {
+            if position.upagraha != TEMPORAL_ORDER[index] {
+                return Err(invalid_upagraha(
+                    "temporal upagrahas are not in canonical order",
+                ));
+            }
+        }
+        Ok(TemporalUpagrahas {
+            positions: raw.positions,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DayWindowRaw {
+    sunrise: Moment,
+    sunset: Moment,
+    next_sunrise: Moment,
+    vara: Vara,
+}
+
+#[cfg(feature = "serde")]
+impl From<DayWindow> for DayWindowRaw {
+    fn from(window: DayWindow) -> Self {
+        Self {
+            sunrise: window.sunrise,
+            sunset: window.sunset,
+            next_sunrise: window.next_sunrise,
+            vara: window.vara,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<DayWindowRaw> for DayWindow {
+    type Error = Error;
+
+    fn try_from(raw: DayWindowRaw) -> Result<Self, Self::Error> {
+        DayWindow::new(raw.sunrise, raw.sunset, raw.next_sunrise, raw.vara)
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpagrahasRaw {
+    positions: [Option<UpagrahaPosition>; 11],
+    solar: SolarUpagrahas,
+    day_window: genitura_core::serde_helpers::RequiredOption<DayWindow>,
+    unavailable: genitura_core::serde_helpers::RequiredOption<UpagrahaUnavailable>,
+    options: UpagrahaOptions,
+}
+
+#[cfg(feature = "serde")]
+impl From<Upagrahas> for UpagrahasRaw {
+    fn from(upagrahas: Upagrahas) -> Self {
+        Self {
+            positions: upagrahas.positions,
+            solar: upagrahas.solar,
+            day_window: genitura_core::serde_helpers::RequiredOption(upagrahas.day_window),
+            unavailable: genitura_core::serde_helpers::RequiredOption(upagrahas.unavailable),
+            options: upagrahas.options,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<UpagrahasRaw> for Upagrahas {
+    type Error = Error;
+
+    fn try_from(raw: UpagrahasRaw) -> Result<Self, Self::Error> {
+        let solar_values = raw.solar.longitudes();
+        for index in 0..5 {
+            let Some(position) = raw.positions[index].as_ref() else {
+                return Err(invalid_upagraha("solar upagraha position is missing"));
+            };
+            if position.upagraha != Upagraha::ALL[index]
+                || position.longitude != solar_values[index]
+            {
+                return Err(invalid_upagraha(
+                    "solar upagraha position does not match solar longitudes",
+                ));
+            }
+        }
+        let day_window = raw.day_window.0;
+        let unavailable = raw.unavailable.0;
+        match (&day_window, unavailable) {
+            (None, Some(UpagrahaUnavailable::NoSunriseOrSunset)) => {
+                if raw.positions.iter().skip(5).any(Option::is_some) {
+                    return Err(invalid_upagraha(
+                        "temporal upagrahas must be absent when unavailable",
+                    ));
+                }
+            }
+            (Some(window), None) => {
+                let rise_jd = window.sunrise.utc().to_jd();
+                let next_jd = window.next_sunrise.utc().to_jd();
+                for (index, slot) in raw.positions.iter().enumerate().skip(5) {
+                    let Some(position) = slot.as_ref() else {
+                        return Err(invalid_upagraha("temporal upagraha position is missing"));
+                    };
+                    if position.upagraha != Upagraha::ALL[index] {
+                        return Err(invalid_upagraha(
+                            "temporal upagraha position does not match canonical order",
+                        ));
+                    }
+                    let moment_jd = position
+                        .moment
+                        .as_ref()
+                        .map(|moment| moment.utc().to_jd())
+                        .ok_or_else(|| invalid_upagraha("temporal upagraha requires moment"))?;
+                    if !(rise_jd..next_jd).contains(&moment_jd) {
+                        return Err(invalid_upagraha(
+                            "temporal upagraha moment is outside day window",
+                        ));
+                    }
+                }
+            }
+            _ => {
+                return Err(invalid_upagraha(
+                    "day window and temporal availability are inconsistent",
+                ));
+            }
+        }
+        Ok(Upagrahas {
+            positions: raw.positions,
+            solar: raw.solar,
+            day_window,
+            unavailable,
+            options: raw.options,
+        })
+    }
 }
 
 #[cfg(test)]

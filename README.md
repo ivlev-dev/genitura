@@ -57,7 +57,8 @@ v0.2/v0.3 — этапы разработки; API доступен под мо�
   пять мажорных аспектов, `NatalChart` builder/compute/batch, происхождение
   и предупреждения. Ручной `Debug` редактирует персональные данные.
   Опциональная фича `serde` добавляет валидирующую сериализацию/десериализацию
-  основных типов (см. «Cargo-фичи»).
+  типов ядра, времени, карты, астрономического, ведического и прогнозного
+  слоёв (см. «Cargo-фичи»).
 - **Ядра:** переносимый скалярный эталон и runtime-dispatch SIMD x86_64
   (AVX2+FMA → SSE4.1 → SSE2 → scalar); `unsafe` изолирован в
   `genitura-kernels/src/x86_64.rs`.
@@ -472,7 +473,7 @@ let ephemeris = OctantEphemeris::open_with_config("local-data/octant", &config)?
 | `simd` | да | Компилирует x86_64 SIMD-ядра и runtime-dispatch (AVX2+FMA → SSE4.1 → SSE2 → scalar). |
 | `force-scalar` | нет | Заставляет наши ядра выбирать scalar; SIMD-код остаётся скомпилированным. Внутренний SIMD Octant при этом не отключается. |
 | `parallel` | нет | Опциональный `rayon` для `NatalChart::batch`: батчи из 64 и более рождений считаются параллельно (`par_iter`), с сохранением порядка результатов и детерминизма; ошибка любого элемента возвращает `Err` без частичного результата. Батчи меньшего размера и сборка без фичи — последовательный путь. Глобальный пул `rayon` не настраивается; `parallel` в Octant не включается. |
-| `serde` | нет | Опциональная `serde` (derive) с валидирующей десериализацией для типов `genitura-core`, `genitura-time`, `genitura-chart` и `genitura-astro`; пробрасывается из фасада в эти крейты. Ошибки, `Ephemeris`/`OctantEphemeris` и типы `genitura-vedic`/`genitura-predictive` не сериализуются (см. ниже). |
+| `serde` | нет | Опциональная `serde` (derive) с валидирующей десериализацией для типов `genitura-core`, `genitura-time`, `genitura-chart`, `genitura-astro`, `genitura-vedic` и `genitura-predictive`; пробрасывается из фасада во все эти крейты. Ошибки и `Ephemeris`/`OctantEphemeris` не сериализуются (см. ниже). |
 
 `serde` — опциональная фича, **не включённая по умолчанию**. Она добавляет
 `Serialize`/`Deserialize` для:
@@ -493,7 +494,32 @@ let ephemeris = OctantEphemeris::open_with_config("local-data/octant", &config)?
 - **chart:** `Angles`, `BirthData`, `NatalChart`;
 - **astro:** `ApparentPosition`, `DerivedPosition`, `SiderealTime`,
   `HorizontalPosition`, `HorizonOptions`, `HorizonEvent`,
-  `HorizonEventKind`, `WithWarnings<T>`, `Epoch`.
+  `HorizonEventKind`, `WithWarnings<T>`, `Epoch`;
+- **vedic:** `Nakshatra`, `NakshatraLord`, `NakshatraScheme`,
+  `NakshatraPosition`, `Varga`, `HoraScheme`, `TrimsamsaScheme`,
+  `ShashtiamsaScheme`, `VargaOptions` (`VargaScheme`), `VargaLongitudeMode`,
+  `VargaPosition`, `Graha`, `NodeAspectScheme`, `VedicAspectOptions`,
+  `ArudhaMode`, `CoLordPolicy`, `ArudhaOptions`, `ArudhaPadas`, `Upagraha`,
+  `Vara`, `SunriseDefinition`, `WeekdayBoundary`, `PartForGulika`,
+  `VelaMoment`, `MandiScheme`, `PolarFallback`, `SolarUpagrahas`,
+  `UpagrahaPosition`, `TemporalUpagrahas`, `DayWindow`, `Upagrahas`,
+  `UpagrahaUnavailable`, `UpagrahaOptions`, `SudarshanaWheel`,
+  `SudarshanaPoint`, `SudarshanaChart`, `VedicPoint`, `VedicOptions`,
+  `VedicChart` (`schema_version: 1`), `YearLength`, `DashaOptions`,
+  `VimshottariOptions`, `YoginiOptions`, `CharaDashaOptions`, `DashaLord`,
+  `Yogini`, `DashaPeriod`, `DashaTree` (`schema_version: 1`), `DashaChecks`,
+  `GocharaOptions`, `GocharaResult` (`schema_version: 1`), `GocharaEntry`,
+  `VedhaCause`, `ViparitaCause`, `Ashtakavarga`, `AshtakavargaPlanet`,
+  `AshtakavargaTables`, `AshtakavargaTradition`, `AshtakavargaOptions`,
+  `AshtakavargaChecks` (`Ashtakavarga` с `schema_version: 1`) и школьные
+  перечисления/опции даш и гочары;
+- **predictive:** `ApplyingState`, `TransitOptions`, `TransitAspect`,
+  `PredictivePosition`, `TransitChart` (`schema_version: 1`),
+  `ProgressionYearLength`, `ProgressedAngles`, `ProgressedAngleValues`,
+  `ProgressionOptions`, `ProgressedChart` (`schema_version: 1`),
+  `SolarArcOptions`, `DirectedChart` (`schema_version: 1`), `ReturnOptions`,
+  `ReturnKind`, `ReturnChart` (`schema_version: 1`, вложенная `NatalChart`
+  проверяется её собственной десериализацией).
 
 Десериализация всегда идёт через валидирующие конструкторы/инварианты:
 конечность и диапазоны углов/координат/ΔT, нормализация `-0.0` и долгот,
@@ -509,18 +535,41 @@ aspects, warnings, provenance}`. При десериализации `NatalChart
 проверяются согласованность зодиака и айанамши (включая пересчёт значения),
 системы домов/fallback и предупреждений, набор и дома позиций, аспекты
 пересчитываются из позиций и опций; подменённый JSON отклоняется.
-`NatalChart`/`BirthData`/`Moment`/`Observer` в JSON — открытые персональные
-данные, не логируйте их; ручной `Debug` по-прежнему редактирует данные.
+В ведическом и прогнозном слоях десериализация также идёт через проверку
+инвариантов: `NakshatraPosition` (пада `1..=4`, знак пады, управитель, доли
+и смещение), `VargaPosition` (согласованность знака/долготы/части и схемы),
+`SolarUpagrahas` (классические формулы по модулю 360°), `UpagrahaPosition` /
+`TemporalUpagrahas` / `Upagrahas` (порядок упаграх, окно `DayWindow`,
+полярный случай без временных упаграх), `SudarshanaChart` (колёса от опор,
+дома точек, отсутствие дублей), `VedicPoint`/`VedicChart` (пересчёт накшатр,
+всех 16 варг, дришти и целознаковых домов по `options` и Лагне, канонический
+порядок точек), `DashaPeriod`/`DashaTree` (`start < end`, уровни, непрерывность
+и покрытие детей, доли/длительности с учётом `ClipAtBirth`, `co_lord` для
+Скорпиона/Водолея, согласованность `checks` и опций), `GocharaResult` (полный
+пересчёт домов/ведхи/випарита-ведхи по знакам и опциям, лимиты бинду),
+`Ashtakavarga` (12-битные маски, PAV→BAV→SAV, контрольные суммы `337`/`386`,
+`45`, `BAV = [48,49,39,54,56,52,39,49]`, согласованность `options`/`checks`),
+а в прогнозном слое — `TransitAspect` (`separation ∈ [0,180]`, `orb >= 0`,
+точный угол вида), `TransitChart`/`ProgressedChart` (айанамша по зодиаку и
+моменту, канонический порядок позиций, origin/полнота позиций по `frame`,
+режим углов/домов), `ProgressedAngleValues` (противоположные углы `+180°`),
+`DirectedChart` (дуга `[0,360)`, derived-позиции, пересчёт разделений и
+сортировка аспектов), `ReturnOptions` (допуск `(0, 3600]` с) и `ReturnChart`
+(отклонение `±180°` и валидированная вложенная `NatalChart`). Неизвестные
+поля и варианты enum, отсутствующие обязательные поля (включая nullable —
+через `RequiredOption`), `NaN`/`Infinity`, неверные размеры массивов
+(12/16/8) и подменённые контрольные суммы отклоняются без паники.
+
+`NatalChart`/`BirthData`/`Moment`/`Observer`, а также `VedicChart` и
+прогнозные карты в JSON — открытые персональные данные, не логируйте их;
+ручной `Debug` по-прежнему редактирует данные.
 
 `parallel` реализован как опциональная фича, **не включённая по умолчанию**;
 при первой инициализации глобального пула `rayon` может читать переменные
 окружения `RAYON_NUM_THREADS`/`RAYON_RS_NUM_CPUS` (см. security S-05 в
 [docs/security/review-0001.md](docs/security/review-0001.md)), но на
 численный результат и порядок слотов это не влияет, а без фичи `parallel`
-эти переменные не читаются. `genitura-vedic` и `genitura-predictive` не
-покрыты `serde` в этой части (их типы не сериализуются) и не добавляют
-новых Cargo-фич и внешних зависимостей (только внутренние крейты
-workspace).
+эти переменные не читаются.
 
 ## Точность, диапазон и ограничения
 
@@ -642,9 +691,9 @@ workspace).
   репозиторий/архив; их загрузка и соблюдение условий — ответственность
   пользователя.
 - **`serde`:** опционален и не включён по умолчанию; реализован для
-  `genitura-core`, `genitura-time`, `genitura-chart` и `genitura-astro`
-  (часть A), но не для `genitura-vedic`/`genitura-predictive`, ошибок и
-  `Ephemeris`; JSON может содержать персональные данные (см. «Cargo-фичи»);
+  `genitura-core`, `genitura-time`, `genitura-chart`, `genitura-astro`,
+  `genitura-vedic` и `genitura-predictive`; ошибки и `Ephemeris` не
+  сериализуются; JSON может содержать персональные данные (см. «Cargo-фичи»);
   **`parallel`:** опционален и не включён по умолчанию (см. «Cargo-фичи»);
   крейты не публикуются в crates.io.
 - **Внешний оракул:** Swiss Ephemeris используется только в тестах как
@@ -654,10 +703,6 @@ workspace).
 
 ## Дорожная карта
 
-- **`serde` (расширение):** покрыть типы `genitura-vedic` и
-  `genitura-predictive` (карты, даши, прогнозные результаты и т. п.)
-  валидирующей десериализацией; базовые типы core/time/chart/astro и
-  `schema_version` уже реализованы.
 - **Fuzz/property-тесты и бенчмарки:** расширить property/fuzz-корпус на
   новые типы-опции и валидаторы (даши, варги, Аштакаварга, возвраты),
   добавить бенчмарки транзитов/прогрессий/возвратов и CI-матрицу фич.

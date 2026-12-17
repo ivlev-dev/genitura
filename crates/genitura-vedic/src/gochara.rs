@@ -50,6 +50,7 @@ const NODE_SUN_LIKE_VEDHA: [u8; 4] = [9, 12, 4, 5];
 /// Опорная точка для домов гочары (`vedic.md` §9.1).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum GocharaReference {
     /// Натальная Луна (D-1) — классический default.
     #[default]
@@ -78,6 +79,7 @@ impl GocharaReference {
 /// Схема транзитов Раху/Кету (`vedic.md` §9.1).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum NodeGocharaScheme {
     /// `3, 6, 11`; ведха `12, 9, 5` (default, современная таблица).
     #[default]
@@ -91,6 +93,7 @@ pub enum NodeGocharaScheme {
 /// Опорный знак для расчёта ведхи (`vedic.md` §9.2).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum VedhaReference {
     /// От той же опоры, что и дома (по умолчанию натальная Луна; §9.2).
     #[default]
@@ -102,6 +105,8 @@ pub enum VedhaReference {
 
 /// Опции гочары (`vedic.md` §9.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct GocharaOptions {
     reference: GocharaReference,
     node_scheme: NodeGocharaScheme,
@@ -214,6 +219,11 @@ impl GocharaOptions {
 
 /// Причина прямой ведхи (блокировки благоприятного транзита).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "VedhaCauseRaw", into = "VedhaCauseRaw")
+)]
 pub struct VedhaCause {
     by: Graha,
     transit_sign: Sign,
@@ -249,6 +259,11 @@ impl VedhaCause {
 
 /// Причина випарита-ведхи (нейтрализации неблагоприятного транзита).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "ViparitaCauseRaw", into = "ViparitaCauseRaw")
+)]
 pub struct ViparitaCause {
     by: Graha,
     transit_sign: Sign,
@@ -291,6 +306,11 @@ impl ViparitaCause {
 
 /// Транзит одной грахи.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "GocharaEntryRaw", into = "GocharaEntryRaw")
+)]
 pub struct GocharaEntry {
     graha: Graha,
     transit_sign: Sign,
@@ -411,6 +431,11 @@ impl GocharaEntry {
 
 /// Результат гочары.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "GocharaResultRaw", into = "GocharaResultRaw")
+)]
 pub struct GocharaResult {
     options: GocharaOptions,
     natal_moon_sign: Sign,
@@ -763,6 +788,339 @@ pub fn gochara_with_ashtakavarga(
     ashtakavarga: &Ashtakavarga,
 ) -> Result<GocharaResult, Error> {
     compute_gochara(transit, natal, options, Some(ashtakavarga))
+}
+
+#[cfg(feature = "serde")]
+const GOCHARA_RESULT_SCHEMA_VERSION: u32 = 1;
+
+#[cfg(feature = "serde")]
+fn invalid_gochara(field: &'static str, message: &'static str) -> Error {
+    Error::Input(InputError::InvalidValue { field, message })
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VedhaCauseRaw {
+    by: Graha,
+    transit_sign: Sign,
+    house: HouseNumber,
+    reference: GocharaReference,
+}
+
+#[cfg(feature = "serde")]
+impl From<VedhaCause> for VedhaCauseRaw {
+    fn from(cause: VedhaCause) -> Self {
+        Self {
+            by: cause.by,
+            transit_sign: cause.transit_sign,
+            house: cause.house,
+            reference: cause.reference,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<VedhaCauseRaw> for VedhaCause {
+    type Error = Error;
+
+    fn try_from(raw: VedhaCauseRaw) -> Result<Self, Self::Error> {
+        if matches!(raw.reference, GocharaReference::Both) {
+            return Err(invalid_gochara(
+                "vedha_cause",
+                "reference must be Moon or Lagna",
+            ));
+        }
+        Ok(VedhaCause {
+            by: raw.by,
+            transit_sign: raw.transit_sign,
+            house: raw.house,
+            reference: raw.reference,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ViparitaCauseRaw {
+    by: Graha,
+    transit_sign: Sign,
+    house: HouseNumber,
+    target_house: HouseNumber,
+    reference: GocharaReference,
+}
+
+#[cfg(feature = "serde")]
+impl From<ViparitaCause> for ViparitaCauseRaw {
+    fn from(cause: ViparitaCause) -> Self {
+        Self {
+            by: cause.by,
+            transit_sign: cause.transit_sign,
+            house: cause.house,
+            target_house: cause.target_house,
+            reference: cause.reference,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<ViparitaCauseRaw> for ViparitaCause {
+    type Error = Error;
+
+    fn try_from(raw: ViparitaCauseRaw) -> Result<Self, Self::Error> {
+        if matches!(raw.reference, GocharaReference::Both) {
+            return Err(invalid_gochara(
+                "viparita_cause",
+                "reference must be Moon or Lagna",
+            ));
+        }
+        Ok(ViparitaCause {
+            by: raw.by,
+            transit_sign: raw.transit_sign,
+            house: raw.house,
+            target_house: raw.target_house,
+            reference: raw.reference,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GocharaEntryRaw {
+    graha: Graha,
+    transit_sign: Sign,
+    house_from_moon: HouseNumber,
+    house_from_lagna: genitura_core::serde_helpers::RequiredOption<HouseNumber>,
+    in_favourable_house: bool,
+    favourable: bool,
+    vedha: Vec<VedhaCause>,
+    viparita: genitura_core::serde_helpers::RequiredOption<ViparitaCause>,
+    bindus: genitura_core::serde_helpers::RequiredOption<u8>,
+    sav_bindus: genitura_core::serde_helpers::RequiredOption<u16>,
+}
+
+#[cfg(feature = "serde")]
+impl From<GocharaEntry> for GocharaEntryRaw {
+    fn from(entry: GocharaEntry) -> Self {
+        Self {
+            graha: entry.graha,
+            transit_sign: entry.transit_sign,
+            house_from_moon: entry.house_from_moon,
+            house_from_lagna: genitura_core::serde_helpers::RequiredOption(entry.house_from_lagna),
+            in_favourable_house: entry.in_favourable_house,
+            favourable: entry.favourable,
+            vedha: entry.vedha,
+            viparita: genitura_core::serde_helpers::RequiredOption(entry.viparita),
+            bindus: genitura_core::serde_helpers::RequiredOption(entry.bindus),
+            sav_bindus: genitura_core::serde_helpers::RequiredOption(entry.sav_bindus),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<GocharaEntryRaw> for GocharaEntry {
+    type Error = Error;
+
+    fn try_from(raw: GocharaEntryRaw) -> Result<Self, Self::Error> {
+        let bindus = raw.bindus.0;
+        let sav_bindus = raw.sav_bindus.0;
+        if let Some(value) = bindus {
+            if raw.graha.is_node() || value > 8 {
+                return Err(invalid_gochara(
+                    "gochara_entry.bindus",
+                    "BAV bindus are only allowed for seven planets in 0..=8",
+                ));
+            }
+            if sav_bindus.is_none() {
+                return Err(invalid_gochara(
+                    "gochara_entry.bindus",
+                    "BAV bindus require SAV bindus",
+                ));
+            }
+        }
+        if let Some(value) = sav_bindus {
+            if value > 64 {
+                return Err(invalid_gochara(
+                    "gochara_entry.sav_bindus",
+                    "SAV bindus are out of range",
+                ));
+            }
+        }
+        let viparita = raw.viparita.0;
+        if raw.in_favourable_house {
+            if viparita.is_some() || raw.favourable != raw.vedha.is_empty() {
+                return Err(invalid_gochara(
+                    "gochara_entry",
+                    "favourable house flags are inconsistent with vedha",
+                ));
+            }
+        } else if raw.favourable && viparita.is_none() {
+            return Err(invalid_gochara(
+                "gochara_entry",
+                "favourable viparita result requires viparita cause",
+            ));
+        }
+        if raw.in_favourable_house && !raw.vedha.is_empty() && raw.favourable {
+            return Err(invalid_gochara(
+                "gochara_entry",
+                "vedha must block favourable result",
+            ));
+        }
+        Ok(GocharaEntry {
+            graha: raw.graha,
+            transit_sign: raw.transit_sign,
+            house_from_moon: raw.house_from_moon,
+            house_from_lagna: raw.house_from_lagna.0,
+            in_favourable_house: raw.in_favourable_house,
+            favourable: raw.favourable,
+            vedha: raw.vedha,
+            viparita,
+            bindus,
+            sav_bindus,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GocharaResultRaw {
+    schema_version: u32,
+    options: GocharaOptions,
+    natal_moon_sign: Sign,
+    natal_lagna_sign: Sign,
+    transits: Vec<GocharaEntry>,
+}
+
+#[cfg(feature = "serde")]
+impl From<GocharaResult> for GocharaResultRaw {
+    fn from(result: GocharaResult) -> Self {
+        Self {
+            schema_version: GOCHARA_RESULT_SCHEMA_VERSION,
+            options: result.options,
+            natal_moon_sign: result.natal_moon_sign,
+            natal_lagna_sign: result.natal_lagna_sign,
+            transits: result.transits,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<GocharaResultRaw> for GocharaResult {
+    type Error = Error;
+
+    fn try_from(raw: GocharaResultRaw) -> Result<Self, Self::Error> {
+        if raw.schema_version != GOCHARA_RESULT_SCHEMA_VERSION {
+            return Err(invalid_gochara(
+                "gochara_result",
+                "unsupported schema_version",
+            ));
+        }
+        let mut transit_signs = [None; 9];
+        let mut active: Vec<Graha> = Graha::ALL[..7].to_vec();
+        if raw.options.node_scheme != NodeGocharaScheme::None {
+            for entry in raw.transits.iter().skip(7) {
+                if !matches!(entry.graha, Graha::Rahu | Graha::Ketu) {
+                    return Err(invalid_gochara(
+                        "gochara_result.transits",
+                        "unexpected graha after seven planets",
+                    ));
+                }
+            }
+            for node in [Graha::Rahu, Graha::Ketu] {
+                if raw.transits.iter().any(|entry| entry.graha == node) {
+                    active.push(node);
+                }
+            }
+        }
+        if raw.transits.len() != active.len() {
+            return Err(invalid_gochara(
+                "gochara_result.transits",
+                "transit count does not match active grahas",
+            ));
+        }
+        for (expected, entry) in active.iter().zip(raw.transits.iter()) {
+            if entry.graha != *expected {
+                return Err(invalid_gochara(
+                    "gochara_result.transits",
+                    "transits are not in canonical graha order",
+                ));
+            }
+            let slot = &mut transit_signs[graha_index(*expected)];
+            if slot.is_some() {
+                return Err(invalid_gochara(
+                    "gochara_result.transits",
+                    "duplicate graha transit",
+                ));
+            }
+            *slot = Some(entry.transit_sign);
+        }
+        for entry in &raw.transits {
+            let (favourites, vedha_partners) = table_for(entry.graha, raw.options.node_scheme)
+                .ok_or_else(|| {
+                    invalid_gochara("gochara_result.transits", "no table for active graha")
+                })?;
+            let mut evaluations = Vec::with_capacity(2);
+            if raw.options.reference.includes_moon() {
+                evaluations.push(evaluate_reference(
+                    entry.graha,
+                    raw.natal_moon_sign,
+                    GocharaReference::Moon,
+                    entry.transit_sign,
+                    &transit_signs,
+                    &active,
+                    favourites,
+                    vedha_partners,
+                    raw.options,
+                ));
+            }
+            if raw.options.reference.includes_lagna() {
+                evaluations.push(evaluate_reference(
+                    entry.graha,
+                    raw.natal_lagna_sign,
+                    GocharaReference::Lagna,
+                    entry.transit_sign,
+                    &transit_signs,
+                    &active,
+                    favourites,
+                    vedha_partners,
+                    raw.options,
+                ));
+            }
+            let expected_in_favourable = evaluations.iter().all(|item| item.raw_favourable);
+            let expected_favourable = evaluations.iter().all(|item| item.favourable);
+            let mut expected_vedha = Vec::new();
+            for evaluation in &evaluations {
+                expected_vedha.extend(evaluation.vedha.iter().copied());
+            }
+            let expected_viparita = evaluations.iter().find_map(|item| item.viparita);
+            let expected_house_from_lagna = if raw.options.reference.includes_lagna() {
+                Some(house_from_signs(raw.natal_lagna_sign, entry.transit_sign))
+            } else {
+                None
+            };
+            if entry.house_from_moon != house_from_signs(raw.natal_moon_sign, entry.transit_sign)
+                || entry.house_from_lagna != expected_house_from_lagna
+                || entry.in_favourable_house != expected_in_favourable
+                || entry.favourable != expected_favourable
+                || entry.vedha != expected_vedha
+                || entry.viparita != expected_viparita
+            {
+                return Err(invalid_gochara(
+                    "gochara_result.transits",
+                    "transit entry does not match chart signs and options",
+                ));
+            }
+        }
+        Ok(GocharaResult {
+            options: raw.options,
+            natal_moon_sign: raw.natal_moon_sign,
+            natal_lagna_sign: raw.natal_lagna_sign,
+            transits: raw.transits,
+        })
+    }
 }
 
 #[cfg(test)]

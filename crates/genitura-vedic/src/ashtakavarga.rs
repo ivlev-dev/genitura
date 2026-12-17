@@ -31,6 +31,7 @@ use crate::sign_index;
 /// (`Sun, Moon, Mars, Mercury, Jupiter, Venus, Saturn, Lagna`).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AshtakavargaPlanet {
     /// Солнце.
     Sun,
@@ -133,6 +134,7 @@ impl AshtakavargaPlanet {
 /// Традиция таблиц Аштакаварги.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AshtakavargaTradition {
     /// Парашара / BPHS, гл. 66 (default).
     #[default]
@@ -205,6 +207,11 @@ const PARASHARA_MASKS: [[u16; 8]; 8] = [
 /// цели. Таблицы валидируются при создании: младшие 12 бит и контрольные
 /// суммы целей (`[48, 49, 39, 54, 56, 52, 39, 49]`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "AshtakavargaTablesRaw", into = "AshtakavargaTablesRaw")
+)]
 pub struct AshtakavargaTables {
     masks: [[u16; 8]; 8],
     tradition: AshtakavargaTradition,
@@ -297,6 +304,8 @@ impl AshtakavargaTables {
 
 /// Опции Аштакаварги (`vedic.md` §10.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct AshtakavargaOptions {
     tables: AshtakavargaTables,
     include_lagna_bav_in_sav: bool,
@@ -375,6 +384,11 @@ impl AshtakavargaOptions {
 /// Контрольные суммы и инварианты результата Аштакаварги.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "AshtakavargaChecksRaw", into = "AshtakavargaChecksRaw")
+)]
 pub struct AshtakavargaChecks {
     bav_totals: [u16; 8],
     sav_total: u16,
@@ -425,6 +439,11 @@ impl AshtakavargaChecks {
 
 /// Результат Аштакаварги: BAV 7 планет, BAV Лагны, PAV и SAV.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "AshtakavargaRaw", into = "AshtakavargaRaw")
+)]
 pub struct Ashtakavarga {
     bav: [[u8; 12]; 7],
     lagna_bav: [u8; 12],
@@ -679,4 +698,280 @@ pub fn ashtakavarga_from_signs(
     }
     resolved[AshtakavargaPlanet::Lagna.index()] = lagna_sign;
     Ok(compute_ashtakavarga(&resolved, *options))
+}
+
+#[cfg(feature = "serde")]
+const ASHTAKAVARGA_SCHEMA_VERSION: u32 = 1;
+
+#[cfg(feature = "serde")]
+fn invalid_ashtakavarga(field: &'static str, message: &'static str) -> Error {
+    Error::Input(InputError::InvalidValue { field, message })
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AshtakavargaTablesRaw {
+    masks: [[u16; 8]; 8],
+    tradition: AshtakavargaTradition,
+}
+
+#[cfg(feature = "serde")]
+impl From<AshtakavargaTables> for AshtakavargaTablesRaw {
+    fn from(tables: AshtakavargaTables) -> Self {
+        Self {
+            masks: tables.masks,
+            tradition: tables.tradition,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<AshtakavargaTablesRaw> for AshtakavargaTables {
+    type Error = Error;
+
+    fn try_from(raw: AshtakavargaTablesRaw) -> Result<Self, Self::Error> {
+        AshtakavargaTables::new(raw.masks, raw.tradition)
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AshtakavargaChecksRaw {
+    bav_totals: [u16; 8],
+    sav_total: u16,
+    sav_without_lagna_total: u16,
+    lagna_contributor_bindus: u16,
+    expected_sav_total: u16,
+    valid: bool,
+}
+
+#[cfg(feature = "serde")]
+impl From<AshtakavargaChecks> for AshtakavargaChecksRaw {
+    fn from(checks: AshtakavargaChecks) -> Self {
+        Self {
+            bav_totals: checks.bav_totals,
+            sav_total: checks.sav_total,
+            sav_without_lagna_total: checks.sav_without_lagna_total,
+            lagna_contributor_bindus: checks.lagna_contributor_bindus,
+            expected_sav_total: checks.expected_sav_total,
+            valid: checks.valid,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<AshtakavargaChecksRaw> for AshtakavargaChecks {
+    type Error = Error;
+
+    fn try_from(raw: AshtakavargaChecksRaw) -> Result<Self, Self::Error> {
+        if raw.bav_totals != ASHTAKAVARGA_BAV_TOTALS {
+            return Err(invalid_ashtakavarga(
+                "ashtakavarga_checks.bav_totals",
+                "BAV totals do not match checksums",
+            ));
+        }
+        if raw.sav_without_lagna_total != ASHTAKAVARGA_SAV_TOTAL {
+            return Err(invalid_ashtakavarga(
+                "ashtakavarga_checks.sav_without_lagna_total",
+                "SAV total without lagna must be 337",
+            ));
+        }
+        if raw.lagna_contributor_bindus != ASHTAKAVARGA_LAGNA_CONTRIBUTIONS {
+            return Err(invalid_ashtakavarga(
+                "ashtakavarga_checks.lagna_contributor_bindus",
+                "lagna contributor checksum must be 45",
+            ));
+        }
+        if raw.expected_sav_total != ASHTAKAVARGA_SAV_TOTAL
+            && raw.expected_sav_total != ASHTAKAVARGA_SAV_WITH_LAGNA_TOTAL
+        {
+            return Err(invalid_ashtakavarga(
+                "ashtakavarga_checks.expected_sav_total",
+                "expected SAV total must be 337 or 386",
+            ));
+        }
+        if raw.sav_total != raw.expected_sav_total {
+            return Err(invalid_ashtakavarga(
+                "ashtakavarga_checks.sav_total",
+                "SAV total does not match expected total",
+            ));
+        }
+        if !raw.valid {
+            return Err(invalid_ashtakavarga(
+                "ashtakavarga_checks.valid",
+                "checks must describe a valid result",
+            ));
+        }
+        Ok(AshtakavargaChecks {
+            bav_totals: raw.bav_totals,
+            sav_total: raw.sav_total,
+            sav_without_lagna_total: raw.sav_without_lagna_total,
+            lagna_contributor_bindus: raw.lagna_contributor_bindus,
+            expected_sav_total: raw.expected_sav_total,
+            valid: raw.valid,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AshtakavargaRaw {
+    schema_version: u32,
+    bav: [[u8; 12]; 7],
+    lagna_bav: [u8; 12],
+    sav: [u16; 12],
+    pav: [[[u8; 12]; 8]; 8],
+    options: AshtakavargaOptions,
+    checks: AshtakavargaChecks,
+}
+
+#[cfg(feature = "serde")]
+impl From<Ashtakavarga> for AshtakavargaRaw {
+    fn from(av: Ashtakavarga) -> Self {
+        Self {
+            schema_version: ASHTAKAVARGA_SCHEMA_VERSION,
+            bav: av.bav,
+            lagna_bav: av.lagna_bav,
+            sav: av.sav,
+            pav: av.pav,
+            options: av.options,
+            checks: av.checks,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<AshtakavargaRaw> for Ashtakavarga {
+    type Error = Error;
+
+    fn try_from(raw: AshtakavargaRaw) -> Result<Self, Self::Error> {
+        if raw.schema_version != ASHTAKAVARGA_SCHEMA_VERSION {
+            return Err(invalid_ashtakavarga(
+                "ashtakavarga",
+                "unsupported schema_version",
+            ));
+        }
+        let tables = raw.options.tables;
+        let masks = tables.masks;
+        for target in 0..8_usize {
+            for contributor in 0..8_usize {
+                let mask = masks[target][contributor];
+                let mut matched = false;
+                for candidate_sign in 0..12_u16 {
+                    let mut ok = true;
+                    for (sign_idx, value) in
+                        raw.pav[target][contributor].iter().copied().enumerate()
+                    {
+                        let relative = (sign_idx as u16 + 12 - candidate_sign) % 12;
+                        let expected_bit = ((mask >> relative) & 1) as u8;
+                        if value != expected_bit {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if ok {
+                        matched = true;
+                        break;
+                    }
+                }
+                if !matched {
+                    return Err(invalid_ashtakavarga(
+                        "ashtakavarga.pav",
+                        "PAV row does not match table masks",
+                    ));
+                }
+            }
+        }
+        for target in 0..8_usize {
+            for sign_idx in 0..12_usize {
+                let mut total: u8 = 0;
+                for row in &raw.pav[target] {
+                    let bit = row[sign_idx];
+                    if bit > 1 {
+                        return Err(invalid_ashtakavarga(
+                            "ashtakavarga.pav",
+                            "PAV entries must be 0 or 1",
+                        ));
+                    }
+                    total += bit;
+                }
+                if target < 7 {
+                    if raw.bav[target][sign_idx] != total {
+                        return Err(invalid_ashtakavarga(
+                            "ashtakavarga.bav",
+                            "BAV does not equal sum of PAV contributors",
+                        ));
+                    }
+                } else if raw.lagna_bav[sign_idx] != total {
+                    return Err(invalid_ashtakavarga(
+                        "ashtakavarga.lagna_bav",
+                        "lagna BAV does not equal sum of PAV contributors",
+                    ));
+                }
+            }
+        }
+        for sign_idx in 0..12_usize {
+            let mut total: u16 = 0;
+            for row in &raw.bav {
+                total += u16::from(row[sign_idx]);
+            }
+            if raw.options.include_lagna_bav_in_sav {
+                total += u16::from(raw.lagna_bav[sign_idx]);
+            }
+            if raw.sav[sign_idx] != total {
+                return Err(invalid_ashtakavarga(
+                    "ashtakavarga.sav",
+                    "SAV does not equal sum of BAV rows",
+                ));
+            }
+        }
+        let mut bav_totals = [0_u16; 8];
+        for (target, total) in bav_totals.iter_mut().enumerate() {
+            let row: &[u8; 12] = if target < 7 {
+                &raw.bav[target]
+            } else {
+                &raw.lagna_bav
+            };
+            *total = row.iter().map(|value| u16::from(*value)).sum();
+        }
+        let sav_without_lagna_total: u16 = bav_totals[..7].iter().sum();
+        let sav_total: u16 = raw.sav.iter().sum();
+        let expected_sav_total = if raw.options.include_lagna_bav_in_sav {
+            ASHTAKAVARGA_SAV_WITH_LAGNA_TOTAL
+        } else {
+            ASHTAKAVARGA_SAV_TOTAL
+        };
+        let lagna_contributor_bindus: u16 = (0..7_usize)
+            .map(|target| u16::from(masks[target][7].count_ones() as u8))
+            .sum();
+        let valid = bav_totals == ASHTAKAVARGA_BAV_TOTALS
+            && sav_without_lagna_total == ASHTAKAVARGA_SAV_TOTAL
+            && sav_total == expected_sav_total
+            && lagna_contributor_bindus == ASHTAKAVARGA_LAGNA_CONTRIBUTIONS;
+        let expected_checks = AshtakavargaChecks {
+            bav_totals,
+            sav_total,
+            sav_without_lagna_total,
+            lagna_contributor_bindus,
+            expected_sav_total,
+            valid,
+        };
+        if !valid || raw.checks != expected_checks {
+            return Err(invalid_ashtakavarga(
+                "ashtakavarga.checks",
+                "stored checks do not match result invariants",
+            ));
+        }
+        Ok(Ashtakavarga {
+            bav: raw.bav,
+            lagna_bav: raw.lagna_bav,
+            sav: raw.sav,
+            pav: raw.pav,
+            options: raw.options,
+            checks: raw.checks,
+        })
+    }
 }

@@ -16,6 +16,7 @@ use crate::sign_index;
 /// джйотиш-схему; [`Graha::from_body`] возвращает `None` для внешних планет.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Graha {
     /// Солнце.
     Sun,
@@ -95,6 +96,7 @@ impl Graha {
 /// смотрят в 7-й»); это соглашение, а не буква BPHS.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum NodeAspectScheme {
     /// Узлы не аспектируют (консервативная традиция).
     None,
@@ -111,6 +113,8 @@ pub enum NodeAspectScheme {
 
 /// Опции ведических дришти.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct VedicAspectOptions {
     node_aspects: NodeAspectScheme,
     include_rashi: bool,

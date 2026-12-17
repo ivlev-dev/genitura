@@ -60,6 +60,11 @@ pub(crate) const ASPECT_KINDS_IN_ORDER: [AspectKind; 5] = [
 /// `Debug` печатает только точку и долготу/широту; результат карты может
 /// рассматриваться как персональные данные при логировании.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "PredictivePositionRaw", into = "PredictivePositionRaw")
+)]
 pub struct PredictivePosition {
     point: ChartPoint,
     longitude: EclipticLongitude,
@@ -154,8 +159,120 @@ impl PredictivePosition {
     }
 }
 
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PredictivePositionRaw {
+    point: ChartPoint,
+    longitude: EclipticLongitude,
+    latitude: EclipticLatitude,
+    distance_au: genitura_core::serde_helpers::RequiredOption<f64>,
+    longitude_speed_deg_per_day: genitura_core::serde_helpers::RequiredOption<f64>,
+    motion: genitura_core::serde_helpers::RequiredOption<Motion>,
+    origin: PositionOrigin,
+}
+
+#[cfg(feature = "serde")]
+impl From<PredictivePosition> for PredictivePositionRaw {
+    fn from(position: PredictivePosition) -> Self {
+        Self {
+            point: position.point,
+            longitude: position.longitude,
+            latitude: position.latitude,
+            distance_au: genitura_core::serde_helpers::RequiredOption(position.distance_au),
+            longitude_speed_deg_per_day: genitura_core::serde_helpers::RequiredOption(
+                position.longitude_speed_deg_per_day,
+            ),
+            motion: genitura_core::serde_helpers::RequiredOption(position.motion),
+            origin: position.origin,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<PredictivePositionRaw> for PredictivePosition {
+    type Error = Error;
+
+    fn try_from(raw: PredictivePositionRaw) -> Result<Self, Self::Error> {
+        PredictivePosition::new(
+            raw.point,
+            raw.longitude,
+            raw.latitude,
+            raw.distance_au.0,
+            raw.longitude_speed_deg_per_day.0,
+            raw.motion.0,
+            raw.origin,
+        )
+    }
+}
+
 fn clear_negative_zero(value: f64) -> f64 {
     if value == 0.0 { 0.0 } else { value }
+}
+
+/// Проверка канонического списка прогнозных позиций для карты в `frame`.
+#[cfg(feature = "serde")]
+pub(crate) fn validate_predictive_positions_serde(
+    positions: &[PredictivePosition],
+    frame: PositionFrame,
+) -> Result<(), Error> {
+    const MAX_PREDICTIVE_POSITIONS: usize = 15;
+    if positions.len() > MAX_PREDICTIVE_POSITIONS {
+        return Err(Error::Input(InputError::InvalidValue {
+            field: "predictive_positions",
+            message: "too many positions",
+        }));
+    }
+    let expected_origin = match frame {
+        PositionFrame::ApparentGeocentric => PositionOrigin::ApparentGeocentric,
+        PositionFrame::ApparentTopocentric => PositionOrigin::ApparentTopocentric,
+        _ => {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "position_frame",
+                message: "unsupported position frame",
+            }));
+        }
+    };
+    for pair in positions.windows(2) {
+        if pair[0].point() >= pair[1].point() {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "predictive_positions",
+                message: "positions must be in canonical order without duplicates",
+            }));
+        }
+    }
+    for position in positions {
+        match position.point() {
+            ChartPoint::Body(_) => {
+                if position.origin() != expected_origin
+                    || position.distance_au().is_none()
+                    || position.longitude_speed_deg_per_day().is_none()
+                    || position.motion().is_none()
+                {
+                    return Err(Error::Input(InputError::InvalidValue {
+                        field: "predictive_positions",
+                        message: "body position does not match frame or is incomplete",
+                    }));
+                }
+            }
+            ChartPoint::Node(_) | ChartPoint::Lilith(_) => {
+                if position.origin() != PositionOrigin::Derived || position.distance_au().is_some()
+                {
+                    return Err(Error::Input(InputError::InvalidValue {
+                        field: "predictive_positions",
+                        message: "derived position has invalid origin or distance",
+                    }));
+                }
+            }
+            _ => {
+                return Err(Error::Input(InputError::InvalidValue {
+                    field: "predictive_positions",
+                    message: "unsupported predictive chart point",
+                }));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Нормализует угол в `[0, 360)`; `-0.0` устраняется.

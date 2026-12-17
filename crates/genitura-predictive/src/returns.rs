@@ -66,6 +66,7 @@ const MAX_ROOT_ITERATIONS: usize = 80;
 /// Вид возврата.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ReturnKind {
     /// Солнечный возврат (соляр).
     Solar,
@@ -78,6 +79,11 @@ pub enum ReturnKind {
 /// Поля приватны; доступны builder-методы и геттеры. `Debug` безопасен:
 /// [`Observer`] и [`ChartOptions`] редактируют/не содержат персональных данных.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "ReturnOptionsRaw", into = "ReturnOptionsRaw")
+)]
 pub struct ReturnOptions {
     observer: Option<Observer>,
     chart_options: Option<ChartOptions>,
@@ -147,6 +153,11 @@ impl Default for ReturnOptions {
 /// [`Debug`] не раскрывает данные рождения: вложенная [`NatalChart`] имеет
 /// редактированный `Debug`.
 #[derive(Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "ReturnChartRaw", into = "ReturnChartRaw")
+)]
 pub struct ReturnChart {
     kind: ReturnKind,
     chart: NatalChart,
@@ -410,6 +421,100 @@ fn build_return_chart(
         chart,
         deviation_arcsec,
     })
+}
+
+#[cfg(feature = "serde")]
+const RETURN_CHART_SCHEMA_VERSION: u32 = 1;
+#[cfg(feature = "serde")]
+const MAX_DEVIATION_ARCSEC: f64 = 648_000.0;
+
+#[cfg(feature = "serde")]
+fn invalid_return(field: &'static str, message: &'static str) -> Error {
+    Error::Input(InputError::InvalidValue { field, message })
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReturnOptionsRaw {
+    observer: genitura_core::serde_helpers::RequiredOption<Observer>,
+    chart_options: genitura_core::serde_helpers::RequiredOption<ChartOptions>,
+    tolerance_seconds: f64,
+}
+
+#[cfg(feature = "serde")]
+impl From<ReturnOptions> for ReturnOptionsRaw {
+    fn from(options: ReturnOptions) -> Self {
+        Self {
+            observer: genitura_core::serde_helpers::RequiredOption(options.observer),
+            chart_options: genitura_core::serde_helpers::RequiredOption(options.chart_options),
+            tolerance_seconds: options.tolerance_seconds,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<ReturnOptionsRaw> for ReturnOptions {
+    type Error = Error;
+
+    fn try_from(raw: ReturnOptionsRaw) -> Result<Self, Self::Error> {
+        let tolerance_seconds = validate_tolerance_seconds(raw.tolerance_seconds)?;
+        Ok(ReturnOptions {
+            observer: raw.observer.0,
+            chart_options: raw.chart_options.0,
+            tolerance_seconds,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReturnChartRaw {
+    schema_version: u32,
+    kind: ReturnKind,
+    chart: NatalChart,
+    deviation_arcsec: f64,
+}
+
+#[cfg(feature = "serde")]
+impl From<ReturnChart> for ReturnChartRaw {
+    fn from(chart: ReturnChart) -> Self {
+        Self {
+            schema_version: RETURN_CHART_SCHEMA_VERSION,
+            kind: chart.kind,
+            chart: chart.chart,
+            deviation_arcsec: chart.deviation_arcsec,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<ReturnChartRaw> for ReturnChart {
+    type Error = Error;
+
+    fn try_from(raw: ReturnChartRaw) -> Result<Self, Self::Error> {
+        if raw.schema_version != RETURN_CHART_SCHEMA_VERSION {
+            return Err(invalid_return("return_chart", "unsupported schema_version"));
+        }
+        if !raw.deviation_arcsec.is_finite()
+            || raw.deviation_arcsec.abs() > MAX_DEVIATION_ARCSEC + 1e-6
+        {
+            return Err(invalid_return(
+                "return_chart.deviation_arcsec",
+                "deviation must be finite and within ±180 degrees",
+            ));
+        }
+        Ok(ReturnChart {
+            kind: raw.kind,
+            chart: raw.chart,
+            deviation_arcsec: if raw.deviation_arcsec == 0.0 {
+                0.0
+            } else {
+                raw.deviation_arcsec
+            },
+        })
+    }
 }
 
 /// Ищет солнечный возврат, ближайший к дню рождения в григорианском году

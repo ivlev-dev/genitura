@@ -172,6 +172,7 @@ dependencies = [
  "genitura-ephemeris",
  "genitura-octant",
  "genitura-time",
+ "serde",
 ]
 
 [[package]]
@@ -202,6 +203,7 @@ dependencies = [
  "genitura-core",
  "genitura-ephemeris",
  "genitura-time",
+ "serde",
 ]
 
 [[package]]

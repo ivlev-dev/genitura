@@ -27,6 +27,8 @@ serde = [
     "genitura-time/serde",
     "genitura-chart/serde",
     "genitura-astro/serde",
+    "genitura-vedic/serde",
+    "genitura-predictive/serde",
 ]
 
 [dependencies]

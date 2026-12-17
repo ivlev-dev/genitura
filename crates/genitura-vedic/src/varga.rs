@@ -22,12 +22,15 @@
 //! как новые варианты `#[non_exhaustive]` перечислений без ломки API).
 
 use genitura_core::{EclipticLongitude, Sign};
+#[cfg(feature = "serde")]
+use genitura_core::{Error, InputError};
 
 use crate::sign_from_index;
 
 /// Одна из 16 варг шодашаварги.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Varga {
     /// D1 — раси (сама карта).
     D1Rasi,
@@ -202,6 +205,7 @@ impl From<Varga> for u8 {
 /// Схема D2 (Hora).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum HoraScheme {
     /// Стандарт Парашары: только Лев (Солнечная хора) и Рак (Лунная хора).
     #[default]
@@ -221,6 +225,7 @@ pub enum HoraScheme {
 /// т. п.).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum TrimsamsaScheme {
     /// Неравные части `5°/5°/8°/7°/5°` по таблице §5.4.
     #[default]
@@ -230,6 +235,7 @@ pub enum TrimsamsaScheme {
 /// Схема D60 (Shashtiamsa).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ShashtiamsaScheme {
     /// Стандарт Парашары: `target = (s + k) mod 12` (вперёд от своего знака).
     #[default]
@@ -244,6 +250,7 @@ pub enum ShashtiamsaScheme {
 /// Режим вычисления «долготы в варге» (§5.7).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum VargaLongitudeMode {
     /// Линейно вперёд внутри части: `varga_deg = q * 30°`
     /// (для D30 — растяжение сегмента на 30°).
@@ -255,6 +262,8 @@ pub enum VargaLongitudeMode {
 ///
 /// Все поля приватные; используйте [`Default`] и `with_*`-сеттеры.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct VargaOptions {
     hora: HoraScheme,
     trimsamsa: TrimsamsaScheme,
@@ -344,6 +353,11 @@ pub type VargaScheme = VargaOptions;
 
 /// Положение точки в варге: знак, долгота внутри знака, часть и схема.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "VargaPositionRaw", into = "VargaPositionRaw")
+)]
 pub struct VargaPosition {
     varga: Varga,
     sign: Sign,
@@ -677,6 +691,101 @@ pub fn varga_position_with_options(
 #[must_use]
 pub fn varga_longitude(varga: Varga, longitude: EclipticLongitude) -> EclipticLongitude {
     varga_position(varga, longitude).longitude()
+}
+
+#[cfg(feature = "serde")]
+fn varga_part_count(varga: Varga) -> u8 {
+    match varga {
+        Varga::D1Rasi => 1,
+        Varga::D2Hora => 2,
+        Varga::D3Drekkana => 3,
+        Varga::D4Chaturthamsa => 4,
+        Varga::D7Saptamsa => 7,
+        Varga::D9Navamsa => 9,
+        Varga::D10Dasamsa => 10,
+        Varga::D12Dwadasamsa => 12,
+        Varga::D16Shodasamsa => 16,
+        Varga::D20Vimsamsa => 20,
+        Varga::D24Chaturvimsamsa => 24,
+        Varga::D27Bhamsa => 27,
+        Varga::D30Trimsamsa => 5,
+        Varga::D40Khavedamsa => 40,
+        Varga::D45Akshavedamsa => 45,
+        Varga::D60Shashtiamsa => 60,
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VargaPositionRaw {
+    varga: Varga,
+    sign: Sign,
+    degree_in_sign: f64,
+    longitude: EclipticLongitude,
+    part_index: u8,
+    part_fraction: f64,
+    options: VargaOptions,
+}
+
+#[cfg(feature = "serde")]
+fn invalid_varga(message: &'static str) -> Error {
+    Error::Input(InputError::InvalidValue {
+        field: "varga_position",
+        message,
+    })
+}
+
+#[cfg(feature = "serde")]
+impl From<VargaPosition> for VargaPositionRaw {
+    fn from(position: VargaPosition) -> Self {
+        Self {
+            varga: position.varga,
+            sign: position.sign,
+            degree_in_sign: position.degree_in_sign,
+            longitude: position.longitude,
+            part_index: position.part_index,
+            part_fraction: position.part_fraction,
+            options: position.options,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<VargaPositionRaw> for VargaPosition {
+    type Error = Error;
+
+    fn try_from(raw: VargaPositionRaw) -> Result<Self, Self::Error> {
+        if raw.sign != raw.longitude.sign() {
+            return Err(invalid_varga("sign does not match longitude"));
+        }
+        let degree = raw.degree_in_sign;
+        let fraction = raw.part_fraction;
+        if !degree.is_finite() || !fraction.is_finite() {
+            return Err(invalid_varga("degree or fraction must be finite"));
+        }
+        if !(0.0..30.0).contains(&degree) || !(0.0..1.0).contains(&fraction) {
+            return Err(invalid_varga("degree or fraction is out of range"));
+        }
+        if (degree - raw.longitude.degree_in_sign()).abs() > 1e-9 {
+            return Err(invalid_varga("degree does not match longitude"));
+        }
+        if raw.part_index >= varga_part_count(raw.varga) {
+            return Err(invalid_varga("part index is out of range"));
+        }
+        if (fraction - degree / 30.0).abs() > 1e-9 {
+            return Err(invalid_varga("part fraction does not match degree"));
+        }
+        Ok(VargaPosition {
+            varga: raw.varga,
+            sign: raw.sign,
+            degree_in_sign: if degree == 0.0 { 0.0 } else { degree },
+            longitude: raw.longitude,
+            part_index: raw.part_index,
+            part_fraction: if fraction == 0.0 { 0.0 } else { fraction },
+            options: raw.options,
+        })
+    }
 }
 
 #[cfg(test)]

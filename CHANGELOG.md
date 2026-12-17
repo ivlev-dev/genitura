@@ -58,7 +58,70 @@
   негативными JSON-кейсами (NaN/Inf/огромные значения, границы, битые
   enum/строки/версии, дубликаты/порядок, подменённые поля и аспекты).
   Обновлён `README.md`; `genitura-vedic`/`genitura-predictive` и ошибки в
-  эту часть не входят.
+  эту часть не входят (вед./прогнозный слой — часть B ниже).
+
+### Добавлено — опциональная фича `serde` (часть B: vedic/predictive)
+
+- **Cargo-фичи и зависимости:** опциональная фича
+  `serde = ["dep:serde", "genitura-core/serde", "genitura-time/serde",
+  "genitura-chart/serde"]` в `genitura-vedic` и `genitura-predictive`;
+  фасад `genitura` пробрасывает свою фичу `serde` в оба крейта. Фича не
+  включена по умолчанию, без неё сборка и тесты не меняются; `serde_json`
+  остаётся только dev-dependency тестов. `#![forbid(unsafe_code)]` сохранён.
+- **`genitura-vedic`:** `Serialize`/`Deserialize` для накшатр и пад
+  (`Nakshatra`, `NakshatraLord`, `NakshatraScheme`, `NakshatraPosition`),
+  варг (`Varga`, `HoraScheme`, `TrimsamsaScheme`, `ShashtiamsaScheme`,
+  `VargaLongitudeMode`, `VargaOptions`/`VargaScheme`, `VargaPosition`),
+  дришти (`Graha`, `NodeAspectScheme`, `VedicAspectOptions`), арудх
+  (`ArudhaMode`, `CoLordPolicy`, `ArudhaOptions`, `ArudhaPadas`), упаграх
+  (`Upagraha`, `Vara`, `SunriseDefinition`, `WeekdayBoundary`,
+  `PartForGulika`, `VelaMoment`, `MandiScheme`, `PolarFallback`,
+  `SolarUpagrahas`, `UpagrahaPosition`, `TemporalUpagrahas`, `DayWindow`,
+  `Upagrahas`, `UpagrahaUnavailable`, `UpagrahaOptions`), Сударшаны
+  (`SudarshanaWheel`, `SudarshanaPoint`, `SudarshanaChart`), `VedicPoint`,
+  `VedicOptions`, `VedicChart` (`schema_version: 1`), даш (`YearLength`,
+  `DashaOptions`, `VimshottariOptions`, `YoginiOptions`,
+  `CharaDashaOptions`, `DashaLord`, `Yogini`, `DashaPeriod`, `DashaTree`
+  с `schema_version: 1`, `DashaChecks` и школьные enum), гочары
+  (`GocharaOptions`, `GocharaResult` с `schema_version: 1`, `GocharaEntry`,
+  `VedhaCause`, `ViparitaCause`, `GocharaReference`, `NodeGocharaScheme`,
+  `VedhaReference`) и Аштакаварги (`AshtakavargaPlanet`,
+  `AshtakavargaTradition`, `AshtakavargaTables`, `AshtakavargaOptions`,
+  `AshtakavargaChecks`, `Ashtakavarga` с `schema_version: 1`).
+  Десериализация проверяет инварианты: пада/знак/управитель/доли
+  `NakshatraPosition`, согласованность `VargaPosition` (`degree`,
+  `longitude`, `part_index`, `part_fraction`), формулы `SolarUpagrahas`,
+  порядок/окно/полярный случай упаграх, колёса и дома `SudarshanaChart`,
+  пересчёт накшатр/16 варг/дришти/домов и канонический порядок
+  `VedicPoint`/`VedicChart`, `start < end`, уровни, покрытие детей,
+  доли/длительности с `ClipAtBirth`, `co_lord` Чара-даши и согласованность
+  `DashaChecks`/`DashaTree`; полный пересчёт гочары (дома, ведха,
+  випарита-ведха, бинду), 12-битные маски, PAV→BAV→SAV и контрольные суммы
+  Аштакаварги (`BAV = [48,49,39,54,56,52,39,49]`, SAV `337`/`386`, вклад
+  Лагны `45`), согласованность `options`/`checks`; неизвестные поля/варианты,
+  пропущенные обязательные nullable-поля и битые массивы отклоняются.
+- **`genitura-predictive`:** `Serialize`/`Deserialize` для `ApplyingState`,
+  `TransitOptions`, `TransitAspect`, `PredictivePosition`, `TransitChart`
+  (`schema_version: 1`), `ProgressionYearLength`, `ProgressedAngles`,
+  `ProgressedAngleValues`, `ProgressionOptions`, `ProgressedChart`
+  (`schema_version: 1`), `SolarArcOptions`, `DirectedChart`
+  (`schema_version: 1`), `ReturnOptions`, `ReturnKind`, `ReturnChart`
+  (`schema_version: 1`; вложенная `NatalChart` использует собственный
+  валидирующий serde). Проверяются `separation ∈ [0,180]`, `orb >= 0`,
+  точный угол вида, айанамша по зодиаку и моменту, канонический порядок и
+  origin/полнота позиций по `frame`, согласованность режима углов/домов,
+  противоположные углы `+180°`, дуга и derived-позиции дирекций, сортировка
+  и пересчёт разделений аспектов, допуск возврата `(0, 3600]` с и
+  отклонение `±180°`; подмена вложенной `NatalChart` отклоняется.
+- **Тесты:** новый интеграционный набор
+  `crates/genitura/tests/serde_vedic_predictive.rs` (под `#[cfg(feature =
+  "serde")]`): round-trip всех ключевых типов, синтетические и реальные
+  (вендорные Octant) карты/даши/гочара/Аштакаварга/транзиты/прогрессии/
+  дирекции/соляр/лунар и негативные JSON-кейсы (версии схем, размеры
+  массивов 12/16, контрольные суммы, битые enum, `NaN`/огромные значения,
+  `start >= end`, дубликаты/порядок, подмена знаков/домов, пропущенные поля,
+  подмена `DashaTree`/`Ashtakavarga`/вложенной `NatalChart`). Обновлены
+  `README.md` и этот журнал.
 
 ### Добавлено в v0.2 — статический Джйотиш (`genitura-vedic`)
 
@@ -190,8 +253,9 @@
 
 ### Ограничения v0.2 / v0.3
 
-- `serde` и `parallel` (rayon) не реализованы; новых Cargo-фич и внешних
-  зависимостей у ведического/прогнозного слоёв нет; крейты не публикуются.
+- `parallel` (rayon) не реализован; опциональная фича `serde` добавлена
+  частью B (`[Unreleased]`); внешних runtime-зависимостей у ведического/
+  прогнозного слоёв нет; крейты не публикуются.
 - `YearLength::{SolarReturn, SolarLongitude360, Tithi360}` возвращают
   `Error::Input` (`year_length`); `CoLordPolicy::Stronger` — ошибку
   `arudha.co_lord_policy`; `ArudhaMode::ExactLongitude` — ошибку

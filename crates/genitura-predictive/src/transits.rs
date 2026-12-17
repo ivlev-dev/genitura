@@ -49,6 +49,7 @@ use crate::util::{
 /// Направление движения транзитного аспекта.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ApplyingState {
     /// Аспект применяющийся: относительное движение уменьшает модуль орбиса.
     Applying,
@@ -64,6 +65,11 @@ pub enum ApplyingState {
 /// Поля приватны; доступны builder-методы и геттеры. `Debug` не содержит
 /// персональных данных.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "TransitOptionsRaw", into = "TransitOptionsRaw")
+)]
 pub struct TransitOptions {
     points: PointSet,
     aspects: AspectOptions,
@@ -133,6 +139,11 @@ impl Default for TransitOptions {
 /// Инварианты: `separation_degrees ∈ [0, 180]`,
 /// `orb_degrees = |separation − exact| >= 0`, все числовые поля конечны.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "TransitAspectRaw", into = "TransitAspectRaw")
+)]
 pub struct TransitAspect {
     transit_point: ChartPoint,
     natal_point: ChartPoint,
@@ -186,6 +197,11 @@ impl TransitAspect {
 /// точек и аспекты к натальным позициям. Ручной [`Debug`] редактирует момент,
 /// чтобы случайное логирование не раскрывало данные пользователя.
 #[derive(Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "TransitChartRaw", into = "TransitChartRaw")
+)]
 pub struct TransitChart {
     moment: Moment,
     zodiac: Zodiac,
@@ -400,6 +416,237 @@ fn compute_transit_aspects(
             .then_with(|| aspect_kind_order(left.kind).cmp(&aspect_kind_order(right.kind)))
     });
     Ok(aspects)
+}
+
+#[cfg(feature = "serde")]
+const TRANSIT_CHART_SCHEMA_VERSION: u32 = 1;
+#[cfg(feature = "serde")]
+const MAX_TRANSIT_ASPECTS: usize = 15 * 23 * 5;
+
+#[cfg(feature = "serde")]
+fn invalid_transit(field: &'static str, message: &'static str) -> Error {
+    Error::Input(InputError::InvalidValue { field, message })
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TransitOptionsRaw {
+    points: PointSet,
+    aspects: AspectOptions,
+    frame: genitura_core::serde_helpers::RequiredOption<PositionFrame>,
+}
+
+#[cfg(feature = "serde")]
+impl From<TransitOptions> for TransitOptionsRaw {
+    fn from(options: TransitOptions) -> Self {
+        Self {
+            points: options.points,
+            aspects: options.aspects,
+            frame: genitura_core::serde_helpers::RequiredOption(options.frame),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<TransitOptionsRaw> for TransitOptions {
+    type Error = Error;
+
+    fn try_from(raw: TransitOptionsRaw) -> Result<Self, Self::Error> {
+        Ok(TransitOptions {
+            points: raw.points,
+            aspects: raw.aspects,
+            frame: raw.frame.0,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TransitAspectRaw {
+    transit_point: ChartPoint,
+    natal_point: ChartPoint,
+    kind: AspectKind,
+    separation_degrees: f64,
+    orb_degrees: f64,
+    exact_degrees: f64,
+    applying: ApplyingState,
+}
+
+#[cfg(feature = "serde")]
+impl From<TransitAspect> for TransitAspectRaw {
+    fn from(aspect: TransitAspect) -> Self {
+        Self {
+            transit_point: aspect.transit_point,
+            natal_point: aspect.natal_point,
+            kind: aspect.kind,
+            separation_degrees: aspect.separation_degrees,
+            orb_degrees: aspect.orb_degrees,
+            exact_degrees: aspect.exact_degrees,
+            applying: aspect.applying,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<TransitAspectRaw> for TransitAspect {
+    type Error = Error;
+
+    fn try_from(raw: TransitAspectRaw) -> Result<Self, Self::Error> {
+        if !raw.separation_degrees.is_finite()
+            || !raw.orb_degrees.is_finite()
+            || !raw.exact_degrees.is_finite()
+        {
+            return Err(invalid_transit(
+                "transit_aspect",
+                "aspect values must be finite",
+            ));
+        }
+        if !(0.0..=180.0).contains(&raw.separation_degrees) {
+            return Err(invalid_transit(
+                "transit_aspect.separation_degrees",
+                "separation must be in [0, 180]",
+            ));
+        }
+        if raw.orb_degrees < 0.0 {
+            return Err(invalid_transit(
+                "transit_aspect.orb_degrees",
+                "orb must be non-negative",
+            ));
+        }
+        let exact = raw.kind.exact_degrees();
+        if raw.exact_degrees != exact {
+            return Err(invalid_transit(
+                "transit_aspect.exact_degrees",
+                "exact angle does not match aspect kind",
+            ));
+        }
+        let expected_orb = (raw.separation_degrees - exact).abs();
+        if (raw.orb_degrees - expected_orb).abs() > 1e-9 {
+            return Err(invalid_transit(
+                "transit_aspect.orb_degrees",
+                "orb does not match separation and aspect kind",
+            ));
+        }
+        Ok(TransitAspect {
+            transit_point: raw.transit_point,
+            natal_point: raw.natal_point,
+            kind: raw.kind,
+            separation_degrees: if raw.separation_degrees == 0.0 {
+                0.0
+            } else {
+                raw.separation_degrees
+            },
+            orb_degrees: if raw.orb_degrees == 0.0 {
+                0.0
+            } else {
+                raw.orb_degrees
+            },
+            exact_degrees: exact,
+            applying: raw.applying,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TransitChartRaw {
+    schema_version: u32,
+    moment: Moment,
+    zodiac: Zodiac,
+    ayanamsha: genitura_core::serde_helpers::RequiredOption<AyanamshaValue>,
+    frame: PositionFrame,
+    positions: Vec<PredictivePosition>,
+    aspects: Vec<TransitAspect>,
+}
+
+#[cfg(feature = "serde")]
+impl From<TransitChart> for TransitChartRaw {
+    fn from(chart: TransitChart) -> Self {
+        Self {
+            schema_version: TRANSIT_CHART_SCHEMA_VERSION,
+            moment: chart.moment,
+            zodiac: chart.zodiac,
+            ayanamsha: genitura_core::serde_helpers::RequiredOption(chart.ayanamsha),
+            frame: chart.frame,
+            positions: chart.positions,
+            aspects: chart.aspects,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<TransitChartRaw> for TransitChart {
+    type Error = Error;
+
+    fn try_from(raw: TransitChartRaw) -> Result<Self, Self::Error> {
+        if raw.schema_version != TRANSIT_CHART_SCHEMA_VERSION {
+            return Err(invalid_transit(
+                "transit_chart",
+                "unsupported schema_version",
+            ));
+        }
+        let (expected_ayanamsha, _) = zodiac_ayanamsha(raw.zodiac, &raw.moment)?;
+        let ayanamsha = raw.ayanamsha.0;
+        match (ayanamsha, expected_ayanamsha) {
+            (None, None) => {}
+            (Some(actual), Some(expected))
+                if actual.model() == expected.model()
+                    && (actual.degrees() - expected.degrees()).abs() <= 1e-9 => {}
+            _ => {
+                return Err(invalid_transit(
+                    "transit_chart.ayanamsha",
+                    "ayanamsha does not match zodiac and moment",
+                ));
+            }
+        }
+        crate::util::validate_predictive_positions_serde(&raw.positions, raw.frame)?;
+        if raw.aspects.len() > MAX_TRANSIT_ASPECTS {
+            return Err(invalid_transit("transit_chart.aspects", "too many aspects"));
+        }
+        for aspect in &raw.aspects {
+            if !raw
+                .positions
+                .iter()
+                .any(|position| position.point() == aspect.transit_point())
+            {
+                return Err(invalid_transit(
+                    "transit_chart.aspects",
+                    "aspect transit point is missing from positions",
+                ));
+            }
+        }
+        for pair in raw.aspects.windows(2) {
+            let left = &pair[0];
+            let right = &pair[1];
+            let left_key = (
+                left.transit_point(),
+                left.natal_point(),
+                aspect_kind_order(left.kind()),
+            );
+            let right_key = (
+                right.transit_point(),
+                right.natal_point(),
+                aspect_kind_order(right.kind()),
+            );
+            if left_key >= right_key {
+                return Err(invalid_transit(
+                    "transit_chart.aspects",
+                    "aspects must be sorted canonically without duplicates",
+                ));
+            }
+        }
+        Ok(TransitChart {
+            moment: raw.moment,
+            zodiac: raw.zodiac,
+            ayanamsha,
+            frame: raw.frame,
+            positions: raw.positions,
+            aspects: raw.aspects,
+        })
+    }
 }
 
 #[cfg(test)]

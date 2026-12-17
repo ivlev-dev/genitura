@@ -21,6 +21,7 @@ use crate::{sign_from_index, sign_index};
 /// Режим расчёта арудха-пад (`vedic.md` §4.4).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ArudhaMode {
     /// Знаковый алгоритм (`vedic.md` §4.1), основной и единственный
     /// реализованный в v0.2.
@@ -34,6 +35,7 @@ pub enum ArudhaMode {
 /// Политика выбора управителя Скорпиона и Водолея (`vedic.md` §4.3).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum CoLordPolicy {
     /// Классические основные управители: Марс для Скорпиона, Сатурн для
     /// Водолея (по умолчанию).
@@ -59,6 +61,8 @@ pub enum CoLordPolicy {
 /// Поля приватные; используйте [`Default`]/[`ArudhaOptions::new`] и
 /// `with_*`-сеттеры.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct ArudhaOptions {
     mode: ArudhaMode,
     co_lord_policy: CoLordPolicy,
@@ -135,6 +139,11 @@ impl ArudhaOptions {
 /// `signs[h - 1]` — знак пады дома `h`; `co_lord_used[h - 1]` — выбранный
 /// управитель для дома, знак которого Скорпион или Водолей (иначе `None`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "ArudhaPadasRaw", into = "ArudhaPadasRaw")
+)]
 pub struct ArudhaPadas {
     signs: [Sign; 12],
     co_lord_used: [Option<Graha>; 12],
@@ -200,6 +209,44 @@ impl ArudhaPadas {
                     .expect("house number is in 1..=12")
             })
             .collect()
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArudhaPadasRaw {
+    signs: [Sign; 12],
+    co_lord_used: [Option<Graha>; 12],
+}
+
+#[cfg(feature = "serde")]
+impl From<ArudhaPadas> for ArudhaPadasRaw {
+    fn from(padas: ArudhaPadas) -> Self {
+        Self {
+            signs: padas.signs,
+            co_lord_used: padas.co_lord_used,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<ArudhaPadasRaw> for ArudhaPadas {
+    type Error = Error;
+
+    fn try_from(raw: ArudhaPadasRaw) -> Result<Self, Self::Error> {
+        let co_lord_count = raw
+            .co_lord_used
+            .iter()
+            .filter(|value| value.is_some())
+            .count();
+        if co_lord_count != 2 {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "arudha_padas",
+                message: "co-lords must be present for exactly Scorpio and Aquarius houses",
+            }));
+        }
+        Ok(Self::new(raw.signs, raw.co_lord_used))
     }
 }
 
