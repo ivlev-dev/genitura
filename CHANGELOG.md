@@ -9,6 +9,64 @@
 Разделы ниже фиксируют этапы v0.2 и v0.3, реализованные и подключённые к
 фасаду; после повышения версии они станут `[0.2.0]` и `[0.3.0]`.
 
+### Добавлено — минорные аспекты, семь герметических жребиев и гелиоцентрические положения
+
+- **Минорные аспекты (`genitura-core`, `genitura-chart`):**
+  `AspectKind` расширен шестью минорными видами: `Semisextile` (30°),
+  `Semisquare` (45°), `Quintile` (72°), `Sesquiquadrate` (135°),
+  `Biquintile` (144°), `Quincunx` (150°); всего 11 видов. Добавлены
+  константы орбисов `DEFAULT_ORB_SEMISEXTILE_DEG = 2.0`,
+  `DEFAULT_ORB_SEMISQUARE_DEG = 2.0`, `DEFAULT_ORB_QUINTILE_DEG = 1.5`,
+  `DEFAULT_ORB_SESQUIQUADRATE_DEG = 2.0`, `DEFAULT_ORB_BIQUINTILE_DEG = 1.5`,
+  `DEFAULT_ORB_QUINCUNX_DEG = 3.0` (реэкспортированы в корень/prelude/core).
+  `AspectOptions` получил профили `minor()` (только 6 минорных) и `all()`
+  (все 11); `default()` и `major()` по-прежнему включают только 5 мажорных,
+  поведение `NatalChart` по умолчанию не изменилось. Serde `AspectOptions`
+  хранит 11 орбисов. Септиль/новиль и другие гармоники не добавлены.
+- **Семь герметических жребиев (`genitura-core`, `genitura-chart`):**
+  `LotKind` расширен до семи жребиев Павла Александринского в каноническом
+  порядке `Fortune`, `Spirit`, `Eros`, `Victory`, `Necessity`, `Courage`,
+  `Nemesis` (`docs/conventions/astronomy.md` §6.5) с формулами дня/ночи.
+  Все семь всегда добавляются в `Positions` `NatalChart` (`Derived`,
+  широта `0°`, без скорости/расстояния/`Motion`); если нужные тела
+  исключены из `PointSet`, их долготы вычисляются отдельно в том же
+  фрейме и зодиаке. Инвариант `Fortune + Spirit ≡ 2·ASC (mod 360°)`.
+  Аспекты к жребиям включаются `AspectOptions::include_lots(true)`
+  (по умолчанию `false`); жребии проецируются в сидерический/драконический
+  зодиак сдвигом зодиака. `NatalChart::lot(lot)` работает для любого из
+  семи. Serde валидирует полноту/порядок жребиев. Лимиты обновлены:
+  `Positions` (serde) и `VedicChart` (serde) — до **30** позиций
+  (`MAX_POSITIONS`, `MAX_VEDIC_POINTS`); `NatalChart` по умолчанию содержит
+  **27** позиций (14 расчётных точек + 6 углов + 7 жребиев), с `True` Лилит
+  и Селеной — 29; `all_bodies()` — 23. Произвольные арабские жребии сверх
+  семи не реализованы.
+- **Гелиоцентрические положения (`genitura-astro`, `genitura`):** новые
+  типы `HeliocentricFrame::{EclipticJ2000, TrueEclipticOfDate}`,
+  `HeliocentricPosition` (долгота, широта, расстояние AU, аналитическая
+  скорость долготы, `Motion`, фрейм) и функции
+  `heliocentric_position`/`heliocentric_positions` (батч дата-мажорно).
+  Вычисляются геометрически как `r_bary(body) − r_bary(Sun)` и
+  `v_bary(body) − v_bary(Sun)` по `Ephemeris::state` (TDB), без светового
+  времени, аберрации и топоцентрики; `Ephemeris::earth_state` не
+  используется. `TrueEclipticOfDate` применяет матрицу frame bias IAU 2006
+  + прецессии P03 + нутации IAU 2000B + истинной наклонности даты (и её
+  производную для скорости). `Motion` — знак производной гелиоцентрической
+  долготы, не геоцентрическая ретроградность. Луна допустима (~1 а.е.),
+  для Солнца — `EphemerisError::UnsupportedBody { body: Body::Sun, .. }`.
+  Экспортированы в корень/prelude фасада и `genitura::astro`; serde
+  проверяет инварианты и согласованность `Motion` со знаком скорости.
+- **Фасад и тесты:** добавлены интеграционные тесты
+  `crates/genitura/tests/extensions_v4.rs` (экспорт корня/prelude,
+  синтетическая гелиоцентрическая геометрия, профили аспектов и константы
+  орбисов, семь жребиев, лимит 30 позиций), `tests/lots.rs`,
+  `tests/minor_aspects.rs`, `tests/heliocentric.rs` (реальные данные
+  Octant + независимый оракул Swiss/Moshier); обновлены
+  `tests/{chart,draconic,lilith,selena,serde}.rs`. Обновлены `README.md`
+  (разделы о минорных аспектах, жребиях, гелиоцентрике, сводная таблица
+  дефолтов/лимитов и ограничения) и
+  `docs/calibration/v0.2-v0.3.md` (фактические сверки гелиоцентрики,
+  ручные формулы/инварианты аспектов и жребиев).
+
 ### Добавлено — шодхана/шодхья-пинда Аштакаварги и движок силы соуправителей
 
 - **Шодхана и пинда (`genitura-vedic`, новый модуль

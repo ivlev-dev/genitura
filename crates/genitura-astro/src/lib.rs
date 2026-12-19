@@ -9,6 +9,8 @@
 //!   топоцентрика WGS84 + GAST, EMB ↔ Earth ↔ Moon;
 //! * видимые гео-/топоцентрические положения в истинной эклиптике даты,
 //!   скорость долготы и ретроградность;
+//! * геометрические гелиоцентрические положения тел (разность барицентрических
+//!   состояний тела и Солнца) в эклиптике J2000 или истинной эклиптике даты;
 //! * горизонтальные координаты (азимут от севера по часовой, высота);
 //! * тонкие обёртки с [`genitura_time::Moment`] для звёздного времени,
 //!   видимых и горизонтальных положений, а также расчёт по явным шкалам
@@ -39,6 +41,7 @@ pub mod apparent;
 pub mod derived;
 pub mod epoch;
 pub mod frames;
+pub mod heliocentric;
 pub mod horizon;
 pub mod horizontal;
 pub mod math;
@@ -65,6 +68,9 @@ pub use frames::{
     ecliptic_j2000_to_mean_equatorial_j2000, ecliptic_j2000_to_true_equatorial_matrix,
     ecliptic_to_equatorial, equatorial_to_ecliptic, mean_equatorial_j2000_to_ecliptic_j2000,
     spherical_degrees_to_cartesian,
+};
+pub use heliocentric::{
+    HeliocentricFrame, HeliocentricPosition, heliocentric_position, heliocentric_positions,
 };
 pub use horizon::{
     DEFAULT_MOON_HORIZON_ALTITUDE_DEG, DEFAULT_SUN_HORIZON_ALTITUDE_DEG, HorizonEvent,

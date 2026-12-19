@@ -1,4 +1,4 @@
-//! Мажорные аспекты и опции их расчёта.
+//! Мажорные и минорные аспекты и опции их расчёта.
 
 use crate::error::{Error, InputError};
 use crate::points::ChartPoint;
@@ -16,8 +16,20 @@ pub const DEFAULT_ORB_SQUARE_DEG: f64 = 7.0;
 pub const DEFAULT_ORB_TRINE_DEG: f64 = 7.0;
 /// Орбис оппозиции по умолчанию (градусы).
 pub const DEFAULT_ORB_OPPOSITION_DEG: f64 = 8.0;
+/// Орбис полусекстиля по умолчанию (градусы).
+pub const DEFAULT_ORB_SEMISEXTILE_DEG: f64 = 2.0;
+/// Орбис полуквадрата по умолчанию (градусы).
+pub const DEFAULT_ORB_SEMISQUARE_DEG: f64 = 2.0;
+/// Орбис квинтиля по умолчанию (градусы).
+pub const DEFAULT_ORB_QUINTILE_DEG: f64 = 1.5;
+/// Орбис полутораквадрата (сесквиквадрата) по умолчанию (градусы).
+pub const DEFAULT_ORB_SESQUIQUADRATE_DEG: f64 = 2.0;
+/// Орбис биквинтиля по умолчанию (градусы).
+pub const DEFAULT_ORB_BIQUINTILE_DEG: f64 = 1.5;
+/// Орбис квинкункса по умолчанию (градусы).
+pub const DEFAULT_ORB_QUINCUNX_DEG: f64 = 3.0;
 
-/// Вид мажорного аспекта.
+/// Вид аспекта (мажорный или минорный).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -32,6 +44,18 @@ pub enum AspectKind {
     Trine,
     /// Оппозиция, 180°.
     Opposition,
+    /// Полусекстиль, 30°.
+    Semisextile,
+    /// Полуквадрат, 45°.
+    Semisquare,
+    /// Квинтиль, 72°.
+    Quintile,
+    /// Полутораквадрат (сесквиквадрат), 135°.
+    Sesquiquadrate,
+    /// Биквинтиль, 144°.
+    Biquintile,
+    /// Квинкункс, 150°.
+    Quincunx,
 }
 
 impl AspectKind {
@@ -43,6 +67,12 @@ impl AspectKind {
             Self::Square => 90.0,
             Self::Trine => 120.0,
             Self::Opposition => 180.0,
+            Self::Semisextile => 30.0,
+            Self::Semisquare => 45.0,
+            Self::Quintile => 72.0,
+            Self::Sesquiquadrate => 135.0,
+            Self::Biquintile => 144.0,
+            Self::Quincunx => 150.0,
         }
     }
 
@@ -53,6 +83,12 @@ impl AspectKind {
             Self::Square => 2,
             Self::Trine => 3,
             Self::Opposition => 4,
+            Self::Semisextile => 5,
+            Self::Semisquare => 6,
+            Self::Quintile => 7,
+            Self::Sesquiquadrate => 8,
+            Self::Biquintile => 9,
+            Self::Quincunx => 10,
         }
     }
 }
@@ -163,7 +199,7 @@ impl Aspect {
     serde(try_from = "AspectOptionsRaw", into = "AspectOptionsRaw")
 )]
 pub struct AspectOptions {
-    orbs: [Option<f64>; 5],
+    orbs: [Option<f64>; 11],
     include_angles: bool,
     include_nodes: bool,
     include_lots: bool,
@@ -179,6 +215,61 @@ impl AspectOptions {
                 Some(DEFAULT_ORB_SQUARE_DEG),
                 Some(DEFAULT_ORB_TRINE_DEG),
                 Some(DEFAULT_ORB_OPPOSITION_DEG),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ],
+            include_angles: false,
+            include_nodes: false,
+            include_lots: false,
+        }
+    }
+
+    /// Шесть минорных аспектов с орбисами по умолчанию.
+    ///
+    /// Включены [`AspectKind::Semisextile`] (2°),
+    /// [`AspectKind::Semisquare`] (2°), [`AspectKind::Quintile`] (1.5°),
+    /// [`AspectKind::Sesquiquadrate`] (2°), [`AspectKind::Biquintile`]
+    /// (1.5°) и [`AspectKind::Quincunx`] (3°). Мажорные аспекты отключены.
+    pub fn minor() -> Self {
+        Self {
+            orbs: [
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(DEFAULT_ORB_SEMISEXTILE_DEG),
+                Some(DEFAULT_ORB_SEMISQUARE_DEG),
+                Some(DEFAULT_ORB_QUINTILE_DEG),
+                Some(DEFAULT_ORB_SESQUIQUADRATE_DEG),
+                Some(DEFAULT_ORB_BIQUINTILE_DEG),
+                Some(DEFAULT_ORB_QUINCUNX_DEG),
+            ],
+            include_angles: false,
+            include_nodes: false,
+            include_lots: false,
+        }
+    }
+
+    /// Все одиннадцать аспектов (мажорные и минорные) с орбисами по умолчанию.
+    pub fn all() -> Self {
+        Self {
+            orbs: [
+                Some(DEFAULT_ORB_CONJUNCTION_DEG),
+                Some(DEFAULT_ORB_SEXTILE_DEG),
+                Some(DEFAULT_ORB_SQUARE_DEG),
+                Some(DEFAULT_ORB_TRINE_DEG),
+                Some(DEFAULT_ORB_OPPOSITION_DEG),
+                Some(DEFAULT_ORB_SEMISEXTILE_DEG),
+                Some(DEFAULT_ORB_SEMISQUARE_DEG),
+                Some(DEFAULT_ORB_QUINTILE_DEG),
+                Some(DEFAULT_ORB_SESQUIQUADRATE_DEG),
+                Some(DEFAULT_ORB_BIQUINTILE_DEG),
+                Some(DEFAULT_ORB_QUINCUNX_DEG),
             ],
             include_angles: false,
             include_nodes: false,
@@ -189,7 +280,7 @@ impl AspectOptions {
     /// Ни одного аспекта.
     pub fn none() -> Self {
         Self {
-            orbs: [None; 5],
+            orbs: [None; 11],
             include_angles: false,
             include_nodes: false,
             include_lots: false,
@@ -261,12 +352,18 @@ impl Default for AspectOptions {
 }
 
 #[cfg(feature = "serde")]
-const ASPECT_KINDS_IN_ORDER: [AspectKind; 5] = [
+const ASPECT_KINDS_IN_ORDER: [AspectKind; 11] = [
     AspectKind::Conjunction,
     AspectKind::Sextile,
     AspectKind::Square,
     AspectKind::Trine,
     AspectKind::Opposition,
+    AspectKind::Semisextile,
+    AspectKind::Semisquare,
+    AspectKind::Quintile,
+    AspectKind::Sesquiquadrate,
+    AspectKind::Biquintile,
+    AspectKind::Quincunx,
 ];
 
 #[cfg(feature = "serde")]
@@ -326,7 +423,7 @@ impl TryFrom<AspectRaw> for Aspect {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AspectOptionsRaw {
-    orbs: [Option<f64>; 5],
+    orbs: [Option<f64>; 11],
     include_angles: bool,
     include_nodes: bool,
     include_lots: bool,

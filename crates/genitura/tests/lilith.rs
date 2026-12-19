@@ -450,8 +450,8 @@ fn chart_supports_mean_and_true_lilith_across_zodiacs() {
             .build()
             .expect("chart with Mean+True Lilith");
         assert_eq!(chart.zodiac(), zodiac);
-        // 9 тел (без Pluto) + 4 узла + 2 Лилит + 6 углов + 2 жребия.
-        assert_eq!(chart.positions().len(), 23);
+        // 9 тел (без Pluto) + 4 узла + 2 Лилит + 6 углов + 7 жребиев.
+        assert_eq!(chart.positions().len(), 28);
         let offset = chart.zodiac_offset_degrees().unwrap_or(0.0);
         if matches!(zodiac, Zodiac::Tropical) {
             assert!(chart.zodiac_offset_degrees().is_none());
@@ -539,8 +539,8 @@ fn chart_supports_mean_and_true_lilith_across_zodiacs() {
             .position(ChartPoint::Lilith(LilithKind::Mean))
             .is_none()
     );
-    // В наборе только True Lilith: 1 Лилит + 6 углов + 2 жребия.
-    assert_eq!(only_true_chart.positions().len(), 9);
+    // В наборе только True Lilith: 1 Лилит + 6 углов + 7 жребиев.
+    assert_eq!(only_true_chart.positions().len(), 14);
 }
 
 #[test]

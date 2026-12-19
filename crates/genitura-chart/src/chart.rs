@@ -28,8 +28,9 @@
 //!    [`PositionOrigin::Derived`], тела — гео-/топоцентрический origin.
 //!    Селена — `Derived`, широта `0°`, без расстояния.
 //! 3. Всегда добавляются 6 углов (`Ascendant`, `Midheaven`, `Descendant`,
-//!    `ImumCoeli`, `Vertex`, `AntiVertex` из [`Angles`]) и 2 жребия
-//!    (`Fortune`, `Spirit`). Углы и жребии имеют широту `0°`, без скорости
+//!    `ImumCoeli`, `Vertex`, `AntiVertex` из [`Angles`]) и 7 герметических
+//!    жребиев (`Fortune`, `Spirit`, `Eros`, `Victory`, `Necessity`,
+//!    `Courage`, `Nemesis`). Углы и жребии имеют широту `0°`, без скорости
 //!    и направления движения, origin [`PositionOrigin::Derived`].
 //! 4. Аспекты считаются по долготам выбранного зодиака с орбисами
 //!    [`AspectOptions`] (см. [`NatalChart::compute`]).
@@ -41,13 +42,23 @@
 //! Секта определяется по знаку геометрической высоты центра Солнца
 //! (`horizontal_position`, топоцентрическая высота без рефракции):
 //! `altitude_deg > 0` — день, `altitude_deg <= 0` — ночь (граница `h = 0`
-//! относится к ночи). Днём
-//! `Fortune = ASC + Moon − Sun`, `Spirit = ASC + Sun − Moon`; ночью формулы
-//! меняются местами. Для [`PositionFrame::ApparentTopocentric`] в жребиях
-//! используются те же топоцентрические долготы Солнца и Луны, что и в
-//! `Positions`; для геоцентрического режима — геоцентрические. Долготы уже
-//! находятся в выбранном зодиаке (вычитание сдвига зодиака линейно и
-//! коммутирует с формулой жребия по модулю 360°).
+//! относится к ночи). Днём:
+//! `Fortune = ASC + Moon − Sun`, `Spirit = ASC + Sun − Moon`,
+//! `Eros = ASC + Venus − Spirit`, `Victory = ASC + Jupiter − Spirit`,
+//! `Necessity = ASC + Fortune − Mercury`, `Courage = ASC + Fortune − Mars`,
+//! `Nemesis = ASC + Fortune − Saturn`. Ночью порядок слагаемых обращается:
+//! `Spirit = ASC + Moon − Sun`, `Fortune = ASC + Sun − Moon`,
+//! `Eros = ASC + Spirit − Venus`, `Victory = ASC + Spirit − Jupiter`,
+//! `Necessity = ASC + Mercury − Fortune`, `Courage = ASC + Mars − Fortune`,
+//! `Nemesis = ASC + Saturn − Fortune` (см. `docs/conventions/astronomy.md`
+//! §6.5). Для [`PositionFrame::ApparentTopocentric`] в жребиях используются
+//! те же топоцентрические долготы тел, что и в `Positions`; для
+//! геоцентрического режима — геоцентрические. Если планета исключена из
+//! [`PointSet`], её долгота для формулы вычисляется отдельно в том же frame и
+//! зодиаке. Долготы уже находятся в выбранном зодиаке (вычитание сдвига
+//! зодиака линейно и коммутирует с формулой жребия по модулю 360°), поэтому
+//! для сидерического/драконического зодиака результат равен тропическому
+//! жребию минус сдвиг.
 //!
 //! # Аспекты
 //!
@@ -116,12 +127,18 @@ const NODES_IN_ORDER: [Node; 4] = [
 
 const LILITH_KINDS_IN_ORDER: [LilithKind; 2] = [LilithKind::Mean, LilithKind::True];
 
-const ASPECT_KINDS_IN_ORDER: [AspectKind; 5] = [
+const ASPECT_KINDS_IN_ORDER: [AspectKind; 11] = [
     AspectKind::Conjunction,
     AspectKind::Sextile,
     AspectKind::Square,
     AspectKind::Trine,
     AspectKind::Opposition,
+    AspectKind::Semisextile,
+    AspectKind::Semisquare,
+    AspectKind::Quintile,
+    AspectKind::Sesquiquadrate,
+    AspectKind::Biquintile,
+    AspectKind::Quincunx,
 ];
 
 /// Натальная карта — неизменяемый результат одного расчёта.
@@ -225,9 +242,14 @@ impl NatalChart {
 
         let (frame_observer, frame_origin) = frame_settings(frame, observer)?;
 
-        let mut positions = Vec::with_capacity(25);
+        let mut positions = Vec::with_capacity(30);
         let mut sun_longitude = None;
         let mut moon_longitude = None;
+        let mut mercury_longitude = None;
+        let mut venus_longitude = None;
+        let mut mars_longitude = None;
+        let mut jupiter_longitude = None;
+        let mut saturn_longitude = None;
 
         for body in BODIES_IN_ORDER {
             if !point_set.contains(EphemerisPoint::Body(body)) {
@@ -243,10 +265,15 @@ impl NatalChart {
                 body,
             )?;
             let longitude = position.longitude();
-            if body == Body::Sun {
-                sun_longitude = Some(longitude);
-            } else if body == Body::Moon {
-                moon_longitude = Some(longitude);
+            match body {
+                Body::Sun => sun_longitude = Some(longitude),
+                Body::Moon => moon_longitude = Some(longitude),
+                Body::Mercury => mercury_longitude = Some(longitude),
+                Body::Venus => venus_longitude = Some(longitude),
+                Body::Mars => mars_longitude = Some(longitude),
+                Body::Jupiter => jupiter_longitude = Some(longitude),
+                Body::Saturn => saturn_longitude = Some(longitude),
+                _ => {}
             }
             positions.push(position);
         }
@@ -307,57 +334,36 @@ impl NatalChart {
             ));
         }
 
-        // Жребии всегда вычисляются и требуют долгот Солнца и Луны; если эти
-        // тела исключены из PointSet, они считаются отдельно в том же frame.
-        let sun_longitude = match sun_longitude {
-            Some(longitude) => longitude,
-            None => compute_body_position(
-                ephemeris,
-                moment,
-                frame_observer,
-                frame_origin,
-                ayanamsha_deg,
-                &houses,
-                Body::Sun,
-            )?
-            .longitude(),
+        // Семь герметических жребиев требуют долгот Солнца, Луны, Меркурия,
+        // Венеры, Марса, Юпитера и Сатурна; если тела исключены из PointSet,
+        // их долготы вычисляются отдельно в том же frame и зодиаке.
+        let resolver = BodyLongitudeResolver {
+            ephemeris,
+            moment,
+            frame_observer,
+            frame_origin,
+            ayanamsha_deg,
+            houses: &houses,
         };
-        let moon_longitude = match moon_longitude {
-            Some(longitude) => longitude,
-            None => compute_body_position(
-                ephemeris,
-                moment,
-                frame_observer,
-                frame_origin,
-                ayanamsha_deg,
-                &houses,
-                Body::Moon,
-            )?
-            .longitude(),
+        let body_longitudes = LotBodyLongitudes {
+            sun: resolver.resolve(sun_longitude, Body::Sun)?.degrees(),
+            moon: resolver.resolve(moon_longitude, Body::Moon)?.degrees(),
+            mercury: resolver
+                .resolve(mercury_longitude, Body::Mercury)?
+                .degrees(),
+            venus: resolver.resolve(venus_longitude, Body::Venus)?.degrees(),
+            mars: resolver.resolve(mars_longitude, Body::Mars)?.degrees(),
+            jupiter: resolver
+                .resolve(jupiter_longitude, Body::Jupiter)?
+                .degrees(),
+            saturn: resolver.resolve(saturn_longitude, Body::Saturn)?.degrees(),
         };
 
         let sun_horizontal = horizontal_position(ephemeris, moment, observer, Body::Sun)?;
         let is_day = sun_horizontal.altitude_deg() > 0.0;
 
-        let ascendant_deg = angles.ascendant().degrees();
-        let sun_deg = sun_longitude.degrees();
-        let moon_deg = moon_longitude.degrees();
-        let (fortune_deg, spirit_deg) = if is_day {
-            (
-                ascendant_deg + moon_deg - sun_deg,
-                ascendant_deg + sun_deg - moon_deg,
-            )
-        } else {
-            (
-                ascendant_deg + sun_deg - moon_deg,
-                ascendant_deg + moon_deg - sun_deg,
-            )
-        };
-        for (lot, degrees) in [
-            (LotKind::Fortune, fortune_deg),
-            (LotKind::Spirit, spirit_deg),
-        ] {
-            let longitude = EclipticLongitude::from_degrees(degrees)?;
+        let lots = compute_hermetic_lots(angles.ascendant().degrees(), is_day, body_longitudes)?;
+        for (lot, longitude) in lots {
             let house = houses.house_of(longitude);
             positions.push(PointPosition::new(
                 ChartPoint::Lot(lot),
@@ -490,7 +496,8 @@ impl NatalChart {
         self.angles.midheaven()
     }
 
-    /// Долгота жребия (`Fortune`/`Spirit`) из [`Positions`].
+    /// Долгота герметического жребия (любого из семи [`LotKind`]) из
+    /// [`Positions`].
     pub fn lot(&self, lot: LotKind) -> EclipticLongitude {
         self.positions
             .get(ChartPoint::Lot(lot))
@@ -629,6 +636,106 @@ fn project_longitude(
     EclipticLongitude::from_degrees(degrees)
 }
 
+struct BodyLongitudeResolver<'a> {
+    ephemeris: &'a dyn Ephemeris,
+    moment: &'a Moment,
+    frame_observer: Option<&'a Observer>,
+    frame_origin: PositionOrigin,
+    ayanamsha_deg: f64,
+    houses: &'a Houses,
+}
+
+impl BodyLongitudeResolver<'_> {
+    fn resolve(
+        &self,
+        cached: Option<EclipticLongitude>,
+        body: Body,
+    ) -> Result<EclipticLongitude, Error> {
+        match cached {
+            Some(longitude) => Ok(longitude),
+            None => Ok(compute_body_position(
+                self.ephemeris,
+                self.moment,
+                self.frame_observer,
+                self.frame_origin,
+                self.ayanamsha_deg,
+                self.houses,
+                body,
+            )?
+            .longitude()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LotBodyLongitudes {
+    sun: f64,
+    moon: f64,
+    mercury: f64,
+    venus: f64,
+    mars: f64,
+    jupiter: f64,
+    saturn: f64,
+}
+
+fn compute_hermetic_lots(
+    ascendant_deg: f64,
+    is_day: bool,
+    bodies: LotBodyLongitudes,
+) -> Result<[(LotKind, EclipticLongitude); 7], Error> {
+    let LotBodyLongitudes {
+        sun,
+        moon,
+        mercury,
+        venus,
+        mars,
+        jupiter,
+        saturn,
+    } = bodies;
+    let fortune = if is_day {
+        ascendant_deg + moon - sun
+    } else {
+        ascendant_deg + sun - moon
+    };
+    let spirit = if is_day {
+        ascendant_deg + sun - moon
+    } else {
+        ascendant_deg + moon - sun
+    };
+    let (eros, victory, necessity, courage, nemesis) = if is_day {
+        (
+            ascendant_deg + venus - spirit,
+            ascendant_deg + jupiter - spirit,
+            ascendant_deg + fortune - mercury,
+            ascendant_deg + fortune - mars,
+            ascendant_deg + fortune - saturn,
+        )
+    } else {
+        (
+            ascendant_deg + spirit - venus,
+            ascendant_deg + spirit - jupiter,
+            ascendant_deg + mercury - fortune,
+            ascendant_deg + mars - fortune,
+            ascendant_deg + saturn - fortune,
+        )
+    };
+    let zero = EclipticLongitude::from_degrees(0.0)?;
+    let mut lots = [(LotKind::Fortune, zero); 7];
+    let degrees = [
+        (LotKind::Fortune, fortune),
+        (LotKind::Spirit, spirit),
+        (LotKind::Eros, eros),
+        (LotKind::Victory, victory),
+        (LotKind::Necessity, necessity),
+        (LotKind::Courage, courage),
+        (LotKind::Nemesis, nemesis),
+    ];
+    for (slot, (lot, degrees)) in lots.iter_mut().zip(degrees) {
+        *slot = (lot, EclipticLongitude::from_degrees(degrees)?);
+    }
+    Ok(lots)
+}
+
 fn compute_body_position(
     ephemeris: &dyn Ephemeris,
     moment: &Moment,
@@ -692,6 +799,12 @@ const fn aspect_kind_order(kind: AspectKind) -> u8 {
         AspectKind::Square => 2,
         AspectKind::Trine => 3,
         AspectKind::Opposition => 4,
+        AspectKind::Semisextile => 5,
+        AspectKind::Semisquare => 6,
+        AspectKind::Quintile => 7,
+        AspectKind::Sesquiquadrate => 8,
+        AspectKind::Biquintile => 9,
+        AspectKind::Quincunx => 10,
         _ => u8::MAX,
     }
 }
@@ -803,14 +916,110 @@ mod tests {
         assert!(aspect_kind_order(AspectKind::Square) < aspect_kind_order(AspectKind::Trine));
         assert!(aspect_kind_order(AspectKind::Trine) < aspect_kind_order(AspectKind::Opposition));
     }
+
+    const ALL_LOTS_IN_ORDER: [LotKind; 7] = [
+        LotKind::Fortune,
+        LotKind::Spirit,
+        LotKind::Eros,
+        LotKind::Victory,
+        LotKind::Necessity,
+        LotKind::Courage,
+        LotKind::Nemesis,
+    ];
+
+    fn sample_lot_bodies() -> LotBodyLongitudes {
+        LotBodyLongitudes {
+            sun: 115.0,
+            moon: 340.0,
+            mercury: 30.0,
+            venus: 50.0,
+            mars: 200.0,
+            jupiter: 250.0,
+            saturn: 10.0,
+        }
+    }
+
+    fn assert_lots_match(
+        lots: &[(LotKind, EclipticLongitude); 7],
+        expected: [(LotKind, f64); 7],
+        context: &str,
+    ) {
+        for (index, (lot, _)) in lots.iter().enumerate() {
+            assert_eq!(*lot, ALL_LOTS_IN_ORDER[index], "{context}: order");
+        }
+        for ((lot, longitude), (expected_lot, expected_degrees)) in lots.iter().zip(expected) {
+            assert_eq!(*lot, expected_lot, "{context}: lot order");
+            let actual = longitude.degrees();
+            assert!(
+                (actual - expected_degrees).abs() < 1e-9,
+                "{context}: {lot:?} actual {actual}, expected {expected_degrees}"
+            );
+            assert!(
+                (0.0..360.0).contains(&actual),
+                "{context}: {lot:?} longitude out of range: {actual}"
+            );
+        }
+    }
+
+    #[test]
+    fn hermetic_lots_match_documented_day_example_and_night_reversal() {
+        // Пример из docs/conventions/astronomy.md §6.5: ASC = 160°,
+        // Sun = 115°, Moon = 340° → Fortune = 25°, Spirit = 295°.
+        let ascendant = 160.0;
+        let bodies = sample_lot_bodies();
+        let day = compute_hermetic_lots(ascendant, true, bodies).expect("day lots");
+        assert_lots_match(
+            &day,
+            [
+                (LotKind::Fortune, 25.0),
+                (LotKind::Spirit, 295.0),
+                (LotKind::Eros, 275.0),
+                (LotKind::Victory, 115.0),
+                (LotKind::Necessity, 155.0),
+                (LotKind::Courage, 345.0),
+                (LotKind::Nemesis, 175.0),
+            ],
+            "day",
+        );
+        assert_eq!(day[0].0, LotKind::Fortune);
+        assert_eq!(day[1].0, LotKind::Spirit);
+        assert!(
+            ((day[0].1.degrees() + day[1].1.degrees() - 2.0 * ascendant).rem_euclid(360.0)).abs()
+                < 1e-9
+        );
+
+        let night = compute_hermetic_lots(ascendant, false, bodies).expect("night lots");
+        assert_lots_match(
+            &night,
+            [
+                (LotKind::Fortune, 295.0),
+                (LotKind::Spirit, 25.0),
+                (LotKind::Eros, 135.0),
+                (LotKind::Victory, 295.0),
+                (LotKind::Necessity, 255.0),
+                (LotKind::Courage, 65.0),
+                (LotKind::Nemesis, 235.0),
+            ],
+            "night",
+        );
+        assert!(
+            ((night[0].1.degrees() + night[1].1.degrees() - 2.0 * ascendant).rem_euclid(360.0))
+                .abs()
+                < 1e-9
+        );
+        // Ночной reversal: Fortune/Spirit меняются местами.
+        assert_eq!(day[0].1, night[1].1);
+        assert_eq!(day[1].1, night[0].1);
+    }
 }
 
 #[cfg(feature = "serde")]
 const CHART_SCHEMA_VERSION: u32 = 1;
+/// 10 тел + 4 узла + 2 Лилит + Селена + 6 углов + 7 жребиев.
 #[cfg(feature = "serde")]
-const MAX_CHART_POSITIONS: usize = 25;
+const MAX_CHART_POSITIONS: usize = 30;
 #[cfg(feature = "serde")]
-const MAX_CHART_ASPECTS: usize = MAX_CHART_POSITIONS * (MAX_CHART_POSITIONS - 1) / 2 * 5;
+const MAX_CHART_ASPECTS: usize = MAX_CHART_POSITIONS * (MAX_CHART_POSITIONS - 1) / 2 * 11;
 #[cfg(feature = "serde")]
 const MAX_CHART_WARNINGS: usize = 16;
 
@@ -1027,7 +1236,15 @@ fn validate_chart_positions(
             ));
         }
     }
-    for lot in [LotKind::Fortune, LotKind::Spirit] {
+    for lot in [
+        LotKind::Fortune,
+        LotKind::Spirit,
+        LotKind::Eros,
+        LotKind::Victory,
+        LotKind::Necessity,
+        LotKind::Courage,
+        LotKind::Nemesis,
+    ] {
         let point = ChartPoint::Lot(lot);
         let position = positions
             .get(point)

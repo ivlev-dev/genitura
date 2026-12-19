@@ -7,7 +7,9 @@
 //! `TimeZone`/`TzId`/`FixedOffset`, `AmbiguityPolicy`, `Moment`, `DeltaT`),
 //! астрономический слой M3 ([`apparent_position`], [`horizontal_position`],
 //! [`sidereal_time`], [`node_position`], [`mean_lilith`], [`true_lilith`],
-//! [`lilith_position`], [`selena_position`], [`horizon_events`], [`astro`]),
+//! [`lilith_position`], [`selena_position`], [`horizon_events`],
+//! [`heliocentric_position`], [`heliocentric_positions`], [`HeliocentricFrame`],
+//! [`HeliocentricPosition`], [`astro`]),
 //! адаптер Octant
 //! ([`octant`], [`OctantEphemeris`] под фичей
 //! `octant`), айанамши ([`ayanamsha_value`], [`mean_ayanamsha_value`]) и
@@ -162,8 +164,9 @@
 compile_error!("genitura requires the `std` feature; no_std is not supported in v0.1");
 
 pub use genitura_astro::{
-    ApparentPosition, DerivedPosition, HorizonEvent, HorizonEventKind, HorizonOptions,
-    HorizontalPosition, SiderealTime, WithWarnings, apparent_position, apparent_positions, armc,
+    ApparentPosition, DerivedPosition, HeliocentricFrame, HeliocentricPosition, HorizonEvent,
+    HorizonEventKind, HorizonOptions, HorizontalPosition, SiderealTime, WithWarnings,
+    apparent_position, apparent_positions, armc, heliocentric_position, heliocentric_positions,
     horizon_events, horizontal_position, lilith_position, local_sidereal_time, mean_lilith,
     node_position, selena_position, sidereal_time, true_lilith,
 };
@@ -498,14 +501,15 @@ pub mod prelude {
         ChartAngle, ChartOptions, ChartPoint, CivilDateTime, ClassicalPlanet, Decan, DeltaT,
         DeltaTSource, DerivedPosition, DraconicNode, EclipticLatitude, EclipticLongitude,
         Ephemeris, EphemerisPoint, Error, FixedOffset, FoldChoice, GapChoice, GeographicLatitude,
-        GeographicLongitude, HorizonEvent, HorizonEventKind, HorizonOptions, HorizontalPosition,
-        HouseFallback, HouseNumber, HouseOptions, HouseSystem, Houses, JulianDate, LilithKind,
-        LotKind, Moment, Motion, NatalChart, NatalChartBuilder, Node, Observer, PointPosition,
-        PointSet, PositionFrame, PositionOrigin, Positions, Provenance, ResolutionKind,
-        SabianDegree, SabianSymbolSource, SelenaConvention, SiderealTime, Sign, Tdb, Term,
-        TermsScheme, TimeError, TimeResolution, TimeScale, TimeZone, Tt, TzId, Ut1, Utc,
-        ValidityWindow, Warning, WithWarnings, Zodiac, angles, angles_with_ephemeris,
-        apparent_position, ayanamsha_value, decan_at, horizon_events, horizontal_position, houses,
+        GeographicLongitude, HeliocentricFrame, HeliocentricPosition, HorizonEvent,
+        HorizonEventKind, HorizonOptions, HorizontalPosition, HouseFallback, HouseNumber,
+        HouseOptions, HouseSystem, Houses, JulianDate, LilithKind, LotKind, Moment, Motion,
+        NatalChart, NatalChartBuilder, Node, Observer, PointPosition, PointSet, PositionFrame,
+        PositionOrigin, Positions, Provenance, ResolutionKind, SabianDegree, SabianSymbolSource,
+        SelenaConvention, SiderealTime, Sign, Tdb, Term, TermsScheme, TimeError, TimeResolution,
+        TimeScale, TimeZone, Tt, TzId, Ut1, Utc, ValidityWindow, Warning, WithWarnings, Zodiac,
+        angles, angles_with_ephemeris, apparent_position, ayanamsha_value, decan_at,
+        heliocentric_position, heliocentric_positions, horizon_events, horizontal_position, houses,
         houses_with_ephemeris, lilith_position, mean_ayanamsha_value, mean_lilith, node_position,
         sabian_degree, sabian_symbol, selena_position, sidereal_time, term_at, true_lilith,
         zodiac_offset_degrees,
@@ -526,6 +530,12 @@ pub mod prelude {
         VimshottariOptions, YearLength, YoginiOptions, ashtakavarga, ashtakavarga_with_shodhana,
         chara_dasha, gochara, shodhana, shodhana_from_chart, shodhya_pinda, shodhya_pindas,
         vimshottari_dasha, yogini_dasha,
+    };
+    pub use crate::{
+        DEFAULT_ORB_BIQUINTILE_DEG, DEFAULT_ORB_CONJUNCTION_DEG, DEFAULT_ORB_OPPOSITION_DEG,
+        DEFAULT_ORB_QUINCUNX_DEG, DEFAULT_ORB_QUINTILE_DEG, DEFAULT_ORB_SEMISEXTILE_DEG,
+        DEFAULT_ORB_SEMISQUARE_DEG, DEFAULT_ORB_SESQUIQUADRATE_DEG, DEFAULT_ORB_SEXTILE_DEG,
+        DEFAULT_ORB_SQUARE_DEG, DEFAULT_ORB_TRINE_DEG,
     };
     #[cfg(feature = "octant")]
     pub use crate::{OctantConfig, OctantEphemeris, PlanetTheory};

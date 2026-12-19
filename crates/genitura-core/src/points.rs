@@ -154,14 +154,32 @@ pub enum ChartAngle {
 }
 
 /// Жребий.
+///
+/// Семь герметических жребиев Павла Александринского (см.
+/// `docs/conventions/astronomy.md` §6.5). Порядок вариантов — канонический
+/// порядок [`ChartPoint::Lot`] в `Ord`/сериализуемых наборах позиций:
+/// `Fortune`, `Spirit`, `Eros`, `Victory`, `Necessity`, `Courage`, `Nemesis`.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum LotKind {
-    /// Жребий Счастья.
+    /// Жребий Счастья (Фортуны): днём `ASC + Moon − Sun`, ночью
+    /// `ASC + Sun − Moon`.
     Fortune,
-    /// Жребий Духа.
+    /// Жребий Духа: днём `ASC + Sun − Moon`, ночью `ASC + Moon − Sun`.
     Spirit,
+    /// Эрос: днём `ASC + Venus − Spirit`, ночью `ASC + Spirit − Venus`.
+    Eros,
+    /// Победа: днём `ASC + Jupiter − Spirit`, ночью `ASC + Spirit − Jupiter`.
+    Victory,
+    /// Необходимость: днём `ASC + Fortune − Mercury`, ночью
+    /// `ASC + Mercury − Fortune`.
+    Necessity,
+    /// Смелость: днём `ASC + Fortune − Mars`, ночью `ASC + Mars − Fortune`.
+    Courage,
+    /// Немезида: днём `ASC + Fortune − Saturn`, ночью
+    /// `ASC + Saturn − Fortune`.
+    Nemesis,
 }
 
 /// Точка карты, доступная в `Positions` и для аспектов.

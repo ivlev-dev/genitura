@@ -17,8 +17,10 @@
 Реализованы и подключены к фасаду три слоя:
 
 - **v0.1 — западное ядро:** время и зоны, ΔT, эфемериды и адаптер Octant,
-  астрономический слой, зодиак (тропический, сидерический, драконический) и
-  айанамши/таблицы, дома, углы, жребии, мажорные аспекты, `NatalChart`.
+  астрономический слой (включая геометрические гелиоцентрические
+  положения), зодиак (тропический, сидерический, драконический) и
+  айанамши/таблицы, дома, углы, семь герметических жребиев, мажорные и
+  шесть минорных аспектов, `NatalChart`.
 - **v0.2 — статический Джйотиш (`genitura::vedic`):** накшатры и пады
   (27-схема и 28-накшатровая схема с Абхиджит), 16 варг (шодашаварга),
   граха- и раши-дришти, `VedicChart` над сидерической картой, арудха-пады
@@ -58,7 +60,9 @@ v0.2/v0.3 — этапы разработки; API доступен под мо�
   ERA/GMST/GAST, средние/истинные узлы Луны, средняя и истинная
   (оскулирующая) Лилит (`LilithKind::{Mean, True}`), фиктивная Селена
   (Белая Луна) по явной конвенции (`SelenaConvention`, `selena_position`),
-  горизонтальные координаты и события горизонта.
+  горизонтальные координаты и события горизонта, геометрические
+  гелиоцентрические положения тел (`heliocentric_position(s)`,
+  `HeliocentricFrame`, `HeliocentricPosition`).
 - **Зодиак и таблицы:** тропический (`Zodiac::Tropical`), сидерический
   (`Zodiac::Sidereal`, пять айанамш `Lahiri`, `FaganBradley`, `Raman`,
   `Krishnamurti`, `Yukteshwar`) и драконический
@@ -79,8 +83,9 @@ v0.2/v0.3 — этапы разработки; API доступен под мо�
   термины, Сабианские градусы (только индексация и подключаемый источник
   текстов; сами тексты не поставляются).
 - **Карта:** 10 систем домов (включая Шрипати), явный fallback, углы
-  (`Asc`, `MC`, `DSC`, `IC`, `Vertex`, `AntiVertex`), жребии Счастья и Духа,
-  пять мажорных аспектов, `NatalChart` builder/compute/batch, происхождение
+  (`Asc`, `MC`, `DSC`, `IC`, `Vertex`, `AntiVertex`), семь герметических
+  жребиев, 5 мажорных и 6 минорных видов аспектов (по умолчанию включены
+  только мажорные), `NatalChart` builder/compute/batch, происхождение
   и предупреждения. Ручной `Debug` редактирует персональные данные.
   Опциональная фича `serde` добавляет валидирующую сериализацию/десериализацию
   типов ядра, времени, карты, астрономического, ведического и прогнозного
@@ -189,6 +194,124 @@ cargo run -p genitura --example sidereal_chart -- local-data/octant
 
 Примеры читают путь первым аргументом или из `GENITURA_DATA_DIR`; это
 соглашение примера, а не библиотеки.
+
+## Расширения западного ядра: минорные аспекты, жребии и гелиоцентрика
+
+Все перечисленные ниже имена доступны в корне `genitura`, в
+`genitura::prelude::*`, а также через профильные модули `genitura::core`,
+`genitura::chart`, `genitura::astro`.
+
+### Минорные аспекты (6 видов)
+
+`AspectKind` дополнен шестью минорными аспектами; всего видов аспектов —
+**11** (5 мажорных + 6 минорных). Орбисы задаются `AspectOptions` по виду
+аспекта; константы орбисов по умолчанию (`DEFAULT_ORB_*_DEG`) доступны в
+корне, `prelude` и `genitura::core`.
+
+| Вид | Угол | Орбис по умолчанию | Константа |
+|---|---:|---:|---|
+| `Conjunction` (мажорный) | 0° | 8° | `DEFAULT_ORB_CONJUNCTION_DEG` |
+| `Sextile` (мажорный) | 60° | 5° | `DEFAULT_ORB_SEXTILE_DEG` |
+| `Square` (мажорный) | 90° | 7° | `DEFAULT_ORB_SQUARE_DEG` |
+| `Trine` (мажорный) | 120° | 7° | `DEFAULT_ORB_TRINE_DEG` |
+| `Opposition` (мажорный) | 180° | 8° | `DEFAULT_ORB_OPPOSITION_DEG` |
+| `Semisextile` | 30° | 2° | `DEFAULT_ORB_SEMISEXTILE_DEG` |
+| `Semisquare` | 45° | 2° | `DEFAULT_ORB_SEMISQUARE_DEG` |
+| `Quintile` | 72° | 1.5° | `DEFAULT_ORB_QUINTILE_DEG` |
+| `Sesquiquadrate` | 135° | 2° | `DEFAULT_ORB_SESQUIQUADRATE_DEG` |
+| `Biquintile` | 144° | 1.5° | `DEFAULT_ORB_BIQUINTILE_DEG` |
+| `Quincunx` | 150° | 3° | `DEFAULT_ORB_QUINCUNX_DEG` |
+
+Профили `AspectOptions`:
+
+- `AspectOptions::default()` и `AspectOptions::major()` — только 5 мажорных
+  (поведение по умолчанию не изменилось: `ChartOptions::default()` и
+  `NatalChart` по-прежнему считают только мажорные аспекты);
+- `AspectOptions::minor()` — только 6 минорных с орбисами по умолчанию;
+- `AspectOptions::all()` — все 11 видов с орбисами по умолчанию;
+- `AspectOptions::none()` — ни одного; `with_aspect(kind, orb)` включает
+  произвольный вид с явным орбисом. Флаги `include_angles`, `include_nodes`,
+  `include_lots` по умолчанию `false` во всех профилях.
+
+Септиль (≈51.43°), новиль (40°) и другие гармоники, кроме перечисленных шести
+минорных аспектов, **не добавлены**. Serde `AspectOptions` хранит массив из
+11 орбисов (формат JSON изменился относительно 5 мажорных).
+
+### Семь герметических жребиев
+
+`LotKind` содержит семь жребиев Павла Александринского в каноническом
+порядке `Fortune`, `Spirit`, `Eros`, `Victory`, `Necessity`, `Courage`,
+`Nemesis` (`docs/conventions/astronomy.md` §6.5). Секта определяется по
+геометрической высоте центра Солнца (`altitude_deg > 0` — день, иначе ночь):
+
+| Жребий | День | Ночь |
+|---|---|---|
+| `Fortune` | `ASC + Moon − Sun` | `ASC + Sun − Moon` |
+| `Spirit` | `ASC + Sun − Moon` | `ASC + Moon − Sun` |
+| `Eros` | `ASC + Venus − Spirit` | `ASC + Spirit − Venus` |
+| `Victory` | `ASC + Jupiter − Spirit` | `ASC + Spirit − Jupiter` |
+| `Necessity` | `ASC + Fortune − Mercury` | `ASC + Mercury − Fortune` |
+| `Courage` | `ASC + Fortune − Mars` | `ASC + Mars − Fortune` |
+| `Nemesis` | `ASC + Fortune − Saturn` | `ASC + Saturn − Fortune` |
+
+- Все семь жребиев **всегда** добавляются в `Positions` `NatalChart`
+  (широта `0°`, `PositionOrigin::Derived`, без расстояния/скорости/`Motion`,
+  дом по куспидам карты), даже если нужные тела исключены из `PointSet`:
+  недостающие долготы вычисляются отдельно в том же фрейме и зодиаке.
+- Инвариант: `Fortune + Spirit ≡ 2 · ASC (mod 360°)`.
+- Долготы в выбранном зодиаке; для сидерического/драконического зодиака
+  жребии равны тропическим минус сдвиг зодиака.
+- Жребии участвуют в аспектах только при `AspectOptions::include_lots(true)`
+  (по умолчанию `false`).
+- Кроме этих семи жребиев, произвольные арабские жребии (реестр из других
+  авторов/школ) не реализованы.
+
+### Гелиоцентрические положения
+
+`heliocentric_position(ephemeris, moment, body, frame) ->
+Result<HeliocentricPosition, Error>` и пакетная
+`heliocentric_positions(ephemeris, moments, bodies, frame) ->
+Result<Vec<HeliocentricPosition>, Error>` (дата-мажорно: индекс
+`moment * bodies.len() + body`, пустые списки дают пустой результат).
+
+- **Геометрия:** `r_helio = r_bary(body) − r_bary(Sun)` и
+  `v_helio = v_bary(body) − v_bary(Sun)` по `Ephemeris::state` на момент TDB;
+  `Ephemeris::earth_state` не требуется. Это чисто **геометрическое**
+  направление из центра Солнца: световое время, аберрация и топоцентрика
+  **не применяются**.
+- **Фреймы:** `HeliocentricFrame::EclipticJ2000` — сырая барицентрическая
+  эклиптика J2000 контракта `Ephemeris`; `HeliocentricFrame::TrueEclipticOfDate`
+  — та же разность векторов, повёрнутая матрицей конвейера (frame bias
+  IAU 2006, прецессия P03, нутация IAU 2000B, истинная наклонность даты;
+  без светового времени и аберрации).
+- **Скорость и `Motion`:** `longitude_speed_deg_per_day()` — аналитическая
+  мгновенная производная долготы по времени из скоростей состояний
+  (для `TrueEclipticOfDate` — с производной матрицы фрейма; у границ
+  диапазона/валидности используется односторонняя разность), поэтому
+  скорость определена и на границах `[1600-01-01, 2401-01-01)` TT.
+  `motion()` — просто знак этой производной (`< 0` → `Retrograde`,
+  иначе `Direct`); это **не** геоцентрическая ретроградность планет.
+- **Тела:** Луна допустима (её барицентрическое состояние минус Солнце даёт
+  гелиоцентрическую Луну на расстоянии около 1 а.е.); для Солнца
+  возвращается `EphemerisError::UnsupportedBody { body: Body::Sun, .. }`;
+  неподдерживаемое движком тело или момент вне окна валидности дают
+  соответствующие ошибки `Ephemeris`.
+- `HeliocentricPosition` имеет геттеры `longitude()`, `latitude()`,
+  `distance_au()`, `longitude_speed_deg_per_day()`, `motion()`, `frame()`;
+  конструктор `new` и serde проверяют конечность, `distance_au > 0` и
+  согласованность `motion` со знаком скорости.
+
+### Дефолты и лимиты западного ядра (сводно)
+
+| Параметр | Значение по умолчанию / лимит |
+|---|---|
+| Расчётные точки `PointSet::default_chart()` | 14: 9 тел (Sun…Neptune, без Pluto) + 4 узла + `Mean` Лилит (без `True` Лилит и Селены) |
+| Позиции `NatalChart` по умолчанию | **27**: 14 расчётных точек + 6 углов + 7 герметических жребиев |
+| `PointSet::all_bodies()` в карте | **23**: 10 тел (включая Pluto) + 6 углов + 7 жребиев |
+| Карта с `True` Лилит и Селеной | **29**: 14 + `True` Лилит + Селена + 6 углов + 7 жребиев |
+| Максимум позиций `Positions` / serde / `VedicChart` | **30** (10 тел + 4 узла + 2 Лилит + Селена + 6 углов + 7 жребиев); `PointSet` — до 17 бит |
+| Виды аспектов | **11**: 5 мажорных + 6 минорных; по умолчанию `major()` (только 5 мажорных), `all()` — 11 |
+| Жребии | 7 всегда в `Positions`; аспекты к ним — только `include_lots(true)` (по умолчанию `false`) |
 
 ## Ведический слой `genitura::vedic` (v0.2–v0.3)
 
@@ -871,9 +994,10 @@ longitude(jd_tt) = longitude_at_epoch + 360° · (jd_tt − epoch_jd_tt) / perio
   `FixedOffset`, `TimeZone`, `FoldChoice`, `GapChoice`, `AmbiguityPolicy`,
   `DeltaT`, `TimeResolution` и `Moment`;
 - **chart:** `Angles`, `BirthData`, `NatalChart`, `SabianDegree`;
-- **astro:** `ApparentPosition`, `DerivedPosition`, `SiderealTime`,
-  `HorizontalPosition`, `HorizonOptions`, `HorizonEvent`,
-  `HorizonEventKind`, `WithWarnings<T>`, `Epoch`;
+- **astro:** `ApparentPosition`, `DerivedPosition`, `HeliocentricFrame`,
+  `HeliocentricPosition`, `SiderealTime`, `HorizontalPosition`,
+  `HorizonOptions`, `HorizonEvent`, `HorizonEventKind`, `WithWarnings<T>`,
+  `Epoch`;
 - **vedic:** `Nakshatra`, `NakshatraLord`, `NakshatraScheme`,
   `NakshatraPosition`, `Varga`, `HoraScheme`, `TrimsamsaScheme`,
   `ShashtiamsaScheme`, `VargaOptions` (`VargaScheme`), `VargaLongitudeMode`,
@@ -915,11 +1039,14 @@ longitude(jd_tt) = longitude_at_epoch + 360° · (jd_tt − epoch_jd_tt) / perio
 конечность и диапазоны углов/координат/ΔT, нормализация `-0.0` и долгот,
 `HouseNumber` в `1..=12`, строгие границы/мадхья `Houses`, `orb >= 0` и
 `separation ∈ [0, 180]` у `Aspect`, канонический порядок и отсутствие
-дубликатов в `Positions`/`PointSet` (до 25 позиций, до 17 точек набора;
+дубликатов в `Positions`/`PointSet` (до 30 позиций, до 17 точек набора;
 `LilithKind::True` и `Selena` — отдельные биты и элементы списка
-`PointSet`),
+`PointSet`; `Positions` вмещает все 30 возможных `ChartPoint`: 10 тел +
+4 узла + 2 Лилит + Селена + 6 углов + 7 жребиев),
 непустые строки `Provenance`, запрет неизвестных вариантов enum, лишних и
-недостающих полей. `NatalChart` с `LilithKind::True` и/или `Selena`
+недостающих полей. `AspectOptions` хранит 11 орбисов (5 мажорных + 6
+минорных), `VedicChart` в serde допускает до 30 точек; `HeliocentricPosition`
+проверяет конечность, `distance_au > 0` и `Motion` по знаку скорости. `NatalChart` с `LilithKind::True` и/или `Selena`
 сериализуется и десериализуется только при согласованном наборе точек и
 наличии/отсутствии соответствующей позиции; позиция Селены дополнительно
 сверяется с моментом и `selena_convention` (поле `selena_convention` в
@@ -1229,13 +1356,23 @@ C FFI-обёртка `genitura-ffi` предназначена только дл
 
 - **Не поддерживаются:** Хирон (решение пользователя; нет `Body::Chiron`,
   модели/таблицы и данных); Плутон — только при наличии соответствующего
-  контейнера и явной конфигурации/наборе точек; минорные аспекты и
-  гармоники; интерпретации, UI/CLI/сервер; юлианский календарь на входе
-  (входные даты — только пролептический григорианский); `no_std`; полная
-  Шадбала/Дрик-бала; Аштакаварга варг; converse-дирекции и аспектные
-  первичные дирекции; тексты Сабианских символов; `genitura-ffi` на
-  WASM/в браузере и публикация крейтов в crates.io (все крейты имеют
-  `publish = false`).
+  контейнера и явной конфигурации/наборе точек; септиль (≈51.43°), новиль
+  (40°) и другие гармоники сверх шести реализованных минорных аспектов;
+  произвольные арабские жребии сверх семи герметических; интерпретации,
+  UI/CLI/сервер; юлианский календарь на входе (входные даты — только
+  пролептический григорианский); `no_std`; полная Шадбала/Дрик-бала;
+  Аштакаварга варг; converse-дирекции и аспектные первичные дирекции;
+  тексты Сабианских символов; `genitura-ffi` на WASM/в браузере и
+  публикация крейтов в crates.io (все крейты имеют `publish = false`).
+- **Гелиоцентрические положения ограничены геометрией:** это разность
+  барицентрических состояний тела и Солнца (`Ephemeris::state`) без
+  светового времени, аберрации и топоцентрики; для `TrueEclipticOfDate`
+  применяется та же матрица прецессии–нутации, что и в геоцентрическом
+  конвейере, но без релятивистских поправок направления. `Motion` —
+  знак производной гелиоцентрической долготы, а не геоцентрическая
+  ретроградность; для Солнца положение не определено
+  (`EphemerisError::UnsupportedBody`); диапазон дат — общий
+  `[1600-01-01, 2401-01-01)` TT.
 - **Селена — не астрономический объект:** её долгота условна и зависит от
   выбранной конвенции (`SelenaConvention`); default — 7 юлианских лет и
   `242.22°` на `2000-01-01T00:00:00 TT` — не является наблюдением и не
@@ -1289,7 +1426,9 @@ C FFI-обёртка `genitura-ffi` предназначена только дл
     пороговая классификация BAV/SAV, дополнительные варианты варг и опции
     упаграх (включая 6:00/18:00 LMT);
   - converse-дирекции и аспектные лучи первичных дирекций, другие
-    планетарные возвраты и прогнозные методы по мере утверждения.
+    планетарные возвраты и прогнозные методы по мере утверждения;
+  - дополнительные гармонические аспекты (септиль/новиль и др.) и
+    произвольный реестр арабских жребиев сверх семи герметических.
 - **Юридическая проверка:** эталонные значения Swiss (Q3), условия IMCCE,
   атрибуция VSOP87/ELP2000-82B, строка copyright в `LICENSE-MIT`;
   Сабианские тексты не входят в поставку (пользователь подключает
@@ -1318,6 +1457,10 @@ cargo test -p genitura --features serde
 # первичные дирекции, истинная Лилит в прогнозах (без GENITURA_TEST_DATA_DIR).
 cargo test -p genitura --test vedic_advanced --test predictive_advanced
 cargo test -p genitura --features serde --test vedic_advanced --test predictive_advanced
+
+# Расширения западного ядра: минорные аспекты, семь жребиев, гелиоцентрика,
+# экспорт фасада (vendor/синтетика, без GENITURA_TEST_DATA_DIR).
+cargo test -p genitura --test minor_aspects --test lots --test heliocentric --test extensions_v4
 
 # FFI и WASM-проверки.
 cargo test -p genitura-ffi
@@ -1353,11 +1496,11 @@ GENITURA_OCTANT_TEST_PLANETARY_DIR="$PWD/local-data/octant" \
 печатают `skipping: ...` и не падают; без
 `GENITURA_OCTANT_TEST_PLANETARY_DIR` пропускаются планетарные тесты
 адаптера. Тесты `genitura-vedic`/`genitura-predictive` и интеграционные
-тесты фасада `vedic_*`, `predictive*`, `selena`, `sabian`, `lilith`
-используют встроенные числовые фикстуры, синтетический `Ephemeris` и/или
-копируют контейнеры из `vendor/octant` во временный каталог; от
-`local-data` они не зависят. FFI-тесты также копируют vendor-данные во
-временный каталог.
+тесты фасада `vedic_*`, `predictive*`, `selena`, `sabian`, `lilith`,
+`lots`, `minor_aspects`, `heliocentric`, `extensions_v4` используют
+встроенные числовые фикстуры, синтетический `Ephemeris` и/или копируют
+контейнеры из `vendor/octant` во временный каталог; от `local-data` они не
+зависят. FFI-тесты также копируют vendor-данные во временный каталог.
 
 Property-тесты фасада (`crates/genitura/tests/properties.rs`) запускают
 `proptest` со случайными входами, фиксированным seed (`RngSeed::Fixed`) и без

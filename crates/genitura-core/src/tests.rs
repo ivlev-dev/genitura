@@ -396,6 +396,37 @@ fn houses_constructor_rejects_broken_invariants() {
     assert!(Houses::new(HouseSystem::EqualAsc, reversed, madhyas).is_err());
 }
 
+const MAJOR_ASPECT_KINDS: [AspectKind; 5] = [
+    AspectKind::Conjunction,
+    AspectKind::Sextile,
+    AspectKind::Square,
+    AspectKind::Trine,
+    AspectKind::Opposition,
+];
+
+const MINOR_ASPECT_KINDS: [AspectKind; 6] = [
+    AspectKind::Semisextile,
+    AspectKind::Semisquare,
+    AspectKind::Quintile,
+    AspectKind::Sesquiquadrate,
+    AspectKind::Biquintile,
+    AspectKind::Quincunx,
+];
+
+const ALL_ASPECT_KINDS: [AspectKind; 11] = [
+    AspectKind::Conjunction,
+    AspectKind::Sextile,
+    AspectKind::Square,
+    AspectKind::Trine,
+    AspectKind::Opposition,
+    AspectKind::Semisextile,
+    AspectKind::Semisquare,
+    AspectKind::Quintile,
+    AspectKind::Sesquiquadrate,
+    AspectKind::Biquintile,
+    AspectKind::Quincunx,
+];
+
 #[test]
 fn aspect_options_major_orbs_and_validation() {
     let options = AspectOptions::default();
@@ -478,6 +509,191 @@ fn aspect_options_major_orbs_and_validation() {
             Err(Error::Input(InputError::NonFinite { .. }))
         ));
     }
+}
+
+#[test]
+fn aspect_kind_exact_degrees_cover_major_and_minor() {
+    let expected = [
+        (AspectKind::Conjunction, 0.0),
+        (AspectKind::Sextile, 60.0),
+        (AspectKind::Square, 90.0),
+        (AspectKind::Trine, 120.0),
+        (AspectKind::Opposition, 180.0),
+        (AspectKind::Semisextile, 30.0),
+        (AspectKind::Semisquare, 45.0),
+        (AspectKind::Quintile, 72.0),
+        (AspectKind::Sesquiquadrate, 135.0),
+        (AspectKind::Biquintile, 144.0),
+        (AspectKind::Quincunx, 150.0),
+    ];
+    assert_eq!(expected.len(), ALL_ASPECT_KINDS.len());
+    for (kind, degrees) in expected {
+        assert_eq!(kind.exact_degrees(), degrees, "{kind:?}");
+    }
+}
+
+#[test]
+fn aspect_options_minor_and_all_profiles() {
+    let major = AspectOptions::major();
+    for kind in MAJOR_ASPECT_KINDS {
+        assert!(major.orb_degrees(kind).is_some(), "{kind:?}");
+    }
+    for kind in MINOR_ASPECT_KINDS {
+        assert_eq!(major.orb_degrees(kind), None, "{kind:?}");
+    }
+    assert_eq!(AspectOptions::default(), major);
+
+    let minor = AspectOptions::minor();
+    for kind in MAJOR_ASPECT_KINDS {
+        assert_eq!(minor.orb_degrees(kind), None, "{kind:?}");
+    }
+    for (kind, orb) in [
+        (AspectKind::Semisextile, DEFAULT_ORB_SEMISEXTILE_DEG),
+        (AspectKind::Semisquare, DEFAULT_ORB_SEMISQUARE_DEG),
+        (AspectKind::Quintile, DEFAULT_ORB_QUINTILE_DEG),
+        (AspectKind::Sesquiquadrate, DEFAULT_ORB_SESQUIQUADRATE_DEG),
+        (AspectKind::Biquintile, DEFAULT_ORB_BIQUINTILE_DEG),
+        (AspectKind::Quincunx, DEFAULT_ORB_QUINCUNX_DEG),
+    ] {
+        assert_eq!(minor.orb_degrees(kind), Some(orb), "{kind:?}");
+    }
+    assert!(!minor.includes_angles());
+    assert!(!minor.includes_nodes());
+    assert!(!minor.includes_lots());
+
+    let all = AspectOptions::all();
+    for (kind, orb) in [
+        (AspectKind::Conjunction, DEFAULT_ORB_CONJUNCTION_DEG),
+        (AspectKind::Sextile, DEFAULT_ORB_SEXTILE_DEG),
+        (AspectKind::Square, DEFAULT_ORB_SQUARE_DEG),
+        (AspectKind::Trine, DEFAULT_ORB_TRINE_DEG),
+        (AspectKind::Opposition, DEFAULT_ORB_OPPOSITION_DEG),
+        (AspectKind::Semisextile, DEFAULT_ORB_SEMISEXTILE_DEG),
+        (AspectKind::Semisquare, DEFAULT_ORB_SEMISQUARE_DEG),
+        (AspectKind::Quintile, DEFAULT_ORB_QUINTILE_DEG),
+        (AspectKind::Sesquiquadrate, DEFAULT_ORB_SESQUIQUADRATE_DEG),
+        (AspectKind::Biquintile, DEFAULT_ORB_BIQUINTILE_DEG),
+        (AspectKind::Quincunx, DEFAULT_ORB_QUINCUNX_DEG),
+    ] {
+        assert_eq!(all.orb_degrees(kind), Some(orb), "{kind:?}");
+    }
+    assert!(!all.includes_angles());
+    assert!(!all.includes_nodes());
+    assert!(!all.includes_lots());
+
+    let none = AspectOptions::none();
+    for kind in ALL_ASPECT_KINDS {
+        assert_eq!(none.orb_degrees(kind), None, "{kind:?}");
+    }
+}
+
+#[test]
+fn aspect_options_with_aspect_supports_every_kind_and_boundaries() {
+    for kind in ALL_ASPECT_KINDS {
+        let custom = AspectOptions::none()
+            .with_aspect(kind, 3.25)
+            .expect("valid orb");
+        assert_eq!(custom.orb_degrees(kind), Some(3.25), "{kind:?}");
+        for other in ALL_ASPECT_KINDS {
+            if other != kind {
+                assert_eq!(custom.orb_degrees(other), None, "{kind:?} vs {other:?}");
+            }
+        }
+
+        let zero = AspectOptions::none()
+            .with_aspect(kind, -0.0)
+            .expect("zero orb is valid");
+        assert_eq!(zero.orb_degrees(kind), Some(0.0), "{kind:?}");
+
+        let max = AspectOptions::none()
+            .with_aspect(kind, 180.0)
+            .expect("180 degree orb is valid");
+        assert_eq!(max.orb_degrees(kind), Some(180.0), "{kind:?}");
+
+        for invalid in [-0.1, 180.1, 1e308] {
+            assert!(
+                matches!(
+                    AspectOptions::none().with_aspect(kind, invalid),
+                    Err(Error::Input(InputError::OutOfRange { .. }))
+                ),
+                "{kind:?} with {invalid}"
+            );
+        }
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(
+                matches!(
+                    AspectOptions::none().with_aspect(kind, invalid),
+                    Err(Error::Input(InputError::NonFinite { .. }))
+                ),
+                "{kind:?} with {invalid}"
+            );
+        }
+    }
+
+    let flags = AspectOptions::minor()
+        .include_angles(true)
+        .include_nodes(true)
+        .include_lots(true);
+    assert!(flags.includes_angles());
+    assert!(flags.includes_nodes());
+    assert!(flags.includes_lots());
+}
+
+#[test]
+fn aspect_accepts_minor_kinds_with_exact_and_orb_values() {
+    let first = ChartPoint::Body(Body::Sun);
+    let second = ChartPoint::Body(Body::Moon);
+    for kind in MINOR_ASPECT_KINDS {
+        let exact = kind.exact_degrees();
+        let exact_aspect =
+            Aspect::new(second, first, kind, exact).expect("exact minor aspect is valid");
+        assert_eq!(exact_aspect.kind(), kind);
+        assert_eq!(exact_aspect.first(), first);
+        assert_eq!(exact_aspect.second(), second);
+        assert_eq!(exact_aspect.exact_degrees(), exact);
+        assert_eq!(exact_aspect.separation_degrees(), exact);
+        assert_eq!(exact_aspect.orb_degrees(), 0.0);
+
+        let shifted = exact + 2.5;
+        let orb_aspect = Aspect::new(first, second, kind, shifted).expect("valid separation");
+        assert_eq!(orb_aspect.exact_degrees(), exact);
+        assert!((orb_aspect.orb_degrees() - 2.5).abs() < 1e-12, "{kind:?}");
+    }
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn aspect_kind_and_options_serde_roundtrip() {
+    for kind in ALL_ASPECT_KINDS {
+        let json = serde_json::to_string(&kind).expect("serialize AspectKind");
+        assert_eq!(json, format!("\"{kind:?}\""));
+        let decoded: AspectKind = serde_json::from_str(&json).expect("deserialize AspectKind");
+        assert_eq!(decoded, kind);
+    }
+    for options in [
+        AspectOptions::major(),
+        AspectOptions::minor(),
+        AspectOptions::all(),
+        AspectOptions::none(),
+        AspectOptions::minor()
+            .with_aspect(AspectKind::Quincunx, 4.0)
+            .expect("valid custom orb")
+            .include_angles(true)
+            .include_nodes(true)
+            .include_lots(true),
+    ] {
+        let json = serde_json::to_string(&options).expect("serialize AspectOptions");
+        let decoded: AspectOptions =
+            serde_json::from_str(&json).expect("deserialize AspectOptions");
+        assert_eq!(decoded, options);
+    }
+    let invalid = serde_json::json!({
+        "orbs": [null, null, null, null, null, null, null, null, null, null, -1.0],
+        "include_angles": false,
+        "include_nodes": false,
+        "include_lots": false,
+    });
+    assert!(serde_json::from_value::<AspectOptions>(invalid).is_err());
 }
 
 #[test]

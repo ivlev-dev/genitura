@@ -174,8 +174,17 @@ fn core_units_and_simple_enums_roundtrip_and_validate() {
     for value in [ChartAngle::Ascendant, ChartAngle::AntiVertex] {
         assert_roundtrip(&value);
     }
-    for value in [LotKind::Fortune, LotKind::Spirit] {
+    for value in [
+        LotKind::Fortune,
+        LotKind::Spirit,
+        LotKind::Eros,
+        LotKind::Victory,
+        LotKind::Necessity,
+        LotKind::Courage,
+        LotKind::Nemesis,
+    ] {
         assert_roundtrip(&value);
+        assert_roundtrip(&ChartPoint::Lot(value));
     }
     for value in [Ayanamsha::FaganBradley, Ayanamsha::Yukteshwar] {
         assert_roundtrip(&value);
@@ -257,7 +266,7 @@ fn core_units_and_simple_enums_roundtrip_and_validate() {
     assert_json_err::<Zodiac>(r#"{"Draconic":"Unknown"}"#);
     assert_json_err::<DraconicNode>(r#""Bogus""#);
     assert_json_err::<HouseSystem>(r#""Magic""#);
-    assert_json_err::<AspectKind>(r#""Quincunx""#);
+    assert_json_err::<AspectKind>(r#""Septile""#);
     assert_json_err::<PositionOrigin>(r#""Bogus""#);
     assert_json_err::<DeltaTSource>(r#""Bogus""#);
     assert_json_err::<Motion>(r#""Stationary""#);
@@ -469,7 +478,7 @@ fn core_serde_rejects_tampered_json() {
     value["second"] = value["first"].clone();
     assert_value_err::<Aspect>(&value);
     let mut value = base.clone();
-    value["kind"] = json!("Quincunx");
+    value["kind"] = json!("Septile");
     assert_value_err::<Aspect>(&value);
     let mut value = base.clone();
     value["extra"] = json!(1);

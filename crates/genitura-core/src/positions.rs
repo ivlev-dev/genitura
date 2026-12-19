@@ -247,8 +247,9 @@ impl TryFrom<PointPositionRaw> for PointPosition {
     }
 }
 
+/// 10 тел + 4 узла + 2 Лилит + Селена + 6 углов + 7 жребиев.
 #[cfg(feature = "serde")]
-const MAX_POSITIONS: usize = 25;
+const MAX_POSITIONS: usize = 30;
 
 #[cfg(feature = "serde")]
 impl<'de> serde::Deserialize<'de> for Positions {

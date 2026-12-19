@@ -242,8 +242,8 @@ fn natal_chart_supports_selena_across_zodiacs_houses_aspects_and_batch() {
             .aspects(AspectOptions::none())
             .build()
             .expect("chart with Selena");
-        // 9 тел (без Pluto) + 4 узла + Mean Lilith + Selena + 6 углов + 2 жребия.
-        assert_eq!(chart.positions().len(), 23, "{zodiac:?}");
+        // 9 тел (без Pluto) + 4 узла + Mean Lilith + Selena + 6 углов + 7 жребиев.
+        assert_eq!(chart.positions().len(), 28, "{zodiac:?}");
         let offset = chart.zodiac_offset_degrees().unwrap_or(0.0);
         let position = chart
             .position(ChartPoint::Selena)

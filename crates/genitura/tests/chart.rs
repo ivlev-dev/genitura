@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use genitura::prelude::*;
 use genitura::{EphemerisError, HouseError, HouseUndefinedReason};
 
-const ALL_POINTS: [ChartPoint; 22] = [
+const ALL_POINTS: [ChartPoint; 27] = [
     ChartPoint::Body(Body::Sun),
     ChartPoint::Body(Body::Moon),
     ChartPoint::Body(Body::Mercury),
@@ -31,6 +31,11 @@ const ALL_POINTS: [ChartPoint; 22] = [
     ChartPoint::Angle(ChartAngle::AntiVertex),
     ChartPoint::Lot(LotKind::Fortune),
     ChartPoint::Lot(LotKind::Spirit),
+    ChartPoint::Lot(LotKind::Eros),
+    ChartPoint::Lot(LotKind::Victory),
+    ChartPoint::Lot(LotKind::Necessity),
+    ChartPoint::Lot(LotKind::Courage),
+    ChartPoint::Lot(LotKind::Nemesis),
 ];
 
 const ALL_EPHEMERIS_POINTS: [EphemerisPoint; 15] = [
@@ -228,7 +233,7 @@ fn vendor_chart_default_positions_houses_lots_and_provenance() {
     assert_eq!(chart.zodiac(), Zodiac::Tropical);
     assert_eq!(chart.ayanamsha(), None);
     assert!(chart.warnings().is_empty(), "{:?}", chart.warnings());
-    assert_eq!(chart.positions().len(), 22);
+    assert_eq!(chart.positions().len(), 27);
 
     for point in ALL_POINTS {
         assert!(
@@ -284,6 +289,11 @@ fn vendor_chart_default_positions_houses_lots_and_provenance() {
         ChartPoint::Angle(ChartAngle::AntiVertex),
         ChartPoint::Lot(LotKind::Fortune),
         ChartPoint::Lot(LotKind::Spirit),
+        ChartPoint::Lot(LotKind::Eros),
+        ChartPoint::Lot(LotKind::Victory),
+        ChartPoint::Lot(LotKind::Necessity),
+        ChartPoint::Lot(LotKind::Courage),
+        ChartPoint::Lot(LotKind::Nemesis),
     ] {
         let position = chart.position(point).expect("angle/lot position");
         assert_eq!(position.latitude().degrees(), 0.0, "{point:?}");
@@ -509,7 +519,7 @@ fn vendor_sidereal_projection_and_builder_methods() {
             .position(ChartPoint::Lilith(LilithKind::Mean))
             .is_none()
     );
-    assert_eq!(built.positions().len(), 20);
+    assert_eq!(built.positions().len(), 25);
 
     // Asc/MC всегда из Angles, а не из границ Whole Sign.
     let whole_sign_angles =
@@ -537,7 +547,7 @@ fn vendor_sidereal_projection_and_builder_methods() {
     assert!(via_options.aspects().is_empty());
     assert!(via_options.position(ChartPoint::Body(Body::Sun)).is_some());
     assert!(via_options.position(ChartPoint::Body(Body::Moon)).is_none());
-    assert_eq!(via_options.positions().len(), 9);
+    assert_eq!(via_options.positions().len(), 14);
 }
 
 #[test]
@@ -701,7 +711,7 @@ fn vendor_unsupported_pluto_and_aspect_rules() {
     );
     let all_chart =
         NatalChart::compute(&ephemeris, &birth, &all_options).expect("all aspects chart");
-    assert_eq!(all_chart.aspects().len(), 1155);
+    assert_eq!(all_chart.aspects().len(), 1755);
     let categories: HashSet<&str> = all_chart
         .aspects()
         .iter()
@@ -1023,7 +1033,7 @@ fn real_data_greenwich_and_pluto() {
         &ChartOptions::new().points(PointSet::all_bodies()),
     )
     .expect("all bodies with Pluto");
-    assert_eq!(all_bodies.positions().len(), 18);
+    assert_eq!(all_bodies.positions().len(), 23);
     let pluto = all_bodies
         .position(ChartPoint::Body(Body::Pluto))
         .expect("Pluto position");

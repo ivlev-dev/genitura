@@ -657,9 +657,9 @@ const DIRECTED_CHART_SCHEMA_VERSION: u32 = 1;
 #[cfg(feature = "serde")]
 const MAX_PROGRESSED_POSITIONS: usize = 17;
 #[cfg(feature = "serde")]
-const MAX_DIRECTED_POSITIONS: usize = 25;
+const MAX_DIRECTED_POSITIONS: usize = 30;
 #[cfg(feature = "serde")]
-const MAX_DIRECTED_ASPECTS: usize = 25 * 24 / 2 * 5;
+const MAX_DIRECTED_ASPECTS: usize = 30 * 29 / 2 * 11;
 
 #[cfg(feature = "serde")]
 fn invalid_progression(field: &'static str, message: &'static str) -> Error {

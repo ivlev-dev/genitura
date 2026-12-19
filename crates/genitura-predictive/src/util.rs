@@ -46,13 +46,19 @@ pub(crate) const NODES_IN_ORDER: [Node; 4] = [
     Node::TrueSouth,
 ];
 
-/// Мажорные аспекты в каноническом порядке перечисления [`AspectKind`].
-pub(crate) const ASPECT_KINDS_IN_ORDER: [AspectKind; 5] = [
+/// Аспекты (мажорные и минорные) в каноническом порядке перечисления [`AspectKind`].
+pub(crate) const ASPECT_KINDS_IN_ORDER: [AspectKind; 11] = [
     AspectKind::Conjunction,
     AspectKind::Sextile,
     AspectKind::Square,
     AspectKind::Trine,
     AspectKind::Opposition,
+    AspectKind::Semisextile,
+    AspectKind::Semisquare,
+    AspectKind::Quintile,
+    AspectKind::Sesquiquadrate,
+    AspectKind::Biquintile,
+    AspectKind::Quincunx,
 ];
 
 /// Позиция прогнозной точки в выбранном зодиаке.
@@ -514,6 +520,12 @@ pub(crate) const fn aspect_kind_order(kind: AspectKind) -> u8 {
         AspectKind::Square => 2,
         AspectKind::Trine => 3,
         AspectKind::Opposition => 4,
+        AspectKind::Semisextile => 5,
+        AspectKind::Semisquare => 6,
+        AspectKind::Quintile => 7,
+        AspectKind::Sesquiquadrate => 8,
+        AspectKind::Biquintile => 9,
+        AspectKind::Quincunx => 10,
         _ => u8::MAX,
     }
 }

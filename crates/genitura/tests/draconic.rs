@@ -320,7 +320,15 @@ fn draconic_chart_is_uniform_rotation_by_north_node() {
         }
 
         // Жребии линейны по долготам, значит тоже повёрнуты на −offset.
-        for lot in [LotKind::Fortune, LotKind::Spirit] {
+        for lot in [
+            LotKind::Fortune,
+            LotKind::Spirit,
+            LotKind::Eros,
+            LotKind::Victory,
+            LotKind::Necessity,
+            LotKind::Courage,
+            LotKind::Nemesis,
+        ] {
             assert_angle_close(
                 chart.lot(lot).degrees(),
                 norm360(tropical.lot(lot).degrees() - offset),
