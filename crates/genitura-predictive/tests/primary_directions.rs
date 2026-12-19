@@ -419,4 +419,245 @@ fn primary_direction_serde_roundtrip_and_validation() {
         serde_json::to_value(PrimaryDirectionMethod::PlacidusSemiArc).expect("method json"),
         serde_json::json!("PlacidusSemiArc")
     );
+
+    // Новые опции (converse + аспектные лучи + орбис) и поля результата.
+    let extended_options = options
+        .clone()
+        .direction_mode(genitura_predictive::DirectionMode::Both)
+        .aspects(vec![
+            genitura_predictive::DirectionAspect::Opposition,
+            genitura_predictive::DirectionAspect::Square,
+        ])
+        .expect("aspects")
+        .max_orb_degrees(Some(12.5))
+        .expect("orb");
+    let extended_value = serde_json::to_value(&extended_options).expect("extended json");
+    let extended_back: PrimaryDirectionOptions =
+        serde_json::from_value(extended_value.clone()).expect("extended roundtrip");
+    assert_eq!(extended_back, extended_options);
+    assert_eq!(
+        serde_json::to_value(genitura_predictive::DirectionMode::Both).expect("mode json"),
+        serde_json::json!("Both")
+    );
+    assert_eq!(
+        serde_json::to_value(genitura_predictive::DirectionAspect::Trine).expect("aspect json"),
+        serde_json::json!("Trine")
+    );
+
+    let extended_directions =
+        primary_directions(&natal, &extended_options).expect("extended directions");
+    let ray_direction = extended_directions
+        .iter()
+        .find(|direction| {
+            direction.aspect() == genitura_predictive::DirectionAspect::Square
+                && direction.direction_mode() == genitura_predictive::DirectionMode::Converse
+        })
+        .expect("square converse direction");
+    let ray_value = serde_json::to_value(ray_direction).expect("ray direction json");
+    let ray_back: PrimaryDirection =
+        serde_json::from_value(ray_value.clone()).expect("ray direction roundtrip");
+    assert_eq!(&ray_back, ray_direction);
+    let mut bad = ray_value.clone();
+    bad["aspect"] = serde_json::json!("Septile");
+    assert!(serde_json::from_value::<PrimaryDirection>(bad).is_err());
+    let mut bad = ray_value.clone();
+    bad["ray_degrees"] = serde_json::json!(60.0);
+    assert!(serde_json::from_value::<PrimaryDirection>(bad).is_err());
+    let mut bad = ray_value;
+    bad["direction_mode"] = serde_json::json!("Bogus");
+    assert!(serde_json::from_value::<PrimaryDirection>(bad).is_err());
+
+    for (key, bad_value) in [
+        ("max_orb_degrees", serde_json::json!(-1.0)),
+        ("max_orb_degrees", serde_json::json!(180.1)),
+        ("max_orb_degrees", serde_json::json!("NaN")),
+        ("aspects", serde_json::json!([])),
+        ("aspects", serde_json::json!(["Square", "Square"])),
+        ("aspects", serde_json::json!(["Novile"])),
+        ("direction_mode", serde_json::json!("Bogus")),
+    ] {
+        let mut bad = extended_value.clone();
+        bad[key] = bad_value;
+        assert!(
+            serde_json::from_value::<PrimaryDirectionOptions>(bad).is_err(),
+            "invalid {key} must fail"
+        );
+    }
+}
+
+#[test]
+fn converse_and_both_directions_are_complementary() {
+    let (_dir, ephemeris) = open_vendor();
+    let natal = build_natal(
+        &ephemeris,
+        "1990-06-15T12:00:00",
+        51.5,
+        0.0,
+        ChartOptions::new(),
+    );
+    let base = PrimaryDirectionOptions::default()
+        .key(DirectionKey::Ptolemy)
+        .max_age_years(361.0)
+        .expect("max age");
+    let direct = primary_directions(&natal, &base).expect("direct directions");
+    assert_eq!(direct.len(), 14);
+    assert!(direct.iter().all(|direction| {
+        direction.direction_mode() == genitura_predictive::DirectionMode::Direct
+            && direction.aspect() == genitura_predictive::DirectionAspect::Conjunction
+            && direction.ray_degrees() == 0.0
+    }));
+
+    let converse_options = base
+        .clone()
+        .direction_mode(genitura_predictive::DirectionMode::Converse);
+    let converse = primary_directions(&natal, &converse_options).expect("converse directions");
+    assert_eq!(converse.len(), direct.len());
+    for direction in &converse {
+        assert_eq!(
+            direction.direction_mode(),
+            genitura_predictive::DirectionMode::Converse
+        );
+        let direct_match = direct
+            .iter()
+            .find(|candidate| {
+                candidate.promissor() == direction.promissor()
+                    && candidate.significator() == direction.significator()
+                    && candidate.aspect() == direction.aspect()
+                    && candidate.ray_degrees() == direction.ray_degrees()
+            })
+            .expect("converse matches a direct direction");
+        let expected = if direct_match.arc_degrees() == 0.0 {
+            0.0
+        } else {
+            360.0 - direct_match.arc_degrees()
+        };
+        assert_close(
+            direction.arc_degrees(),
+            expected,
+            1e-9,
+            "converse arc complements direct arc",
+        );
+        if direct_match.arc_degrees() > 0.0 {
+            assert_close(
+                direction.arc_degrees() + direct_match.arc_degrees(),
+                360.0,
+                1e-9,
+                "direct + converse = 360",
+            );
+        }
+    }
+
+    let both_options = base
+        .clone()
+        .direction_mode(genitura_predictive::DirectionMode::Both);
+    let both = primary_directions(&natal, &both_options).expect("both directions");
+    assert_eq!(both.len(), direct.len() + converse.len());
+    for expected in direct.iter().chain(converse.iter()) {
+        assert!(
+            both.iter().any(|candidate| candidate == expected),
+            "Both must contain direct and converse entries"
+        );
+    }
+}
+
+#[test]
+fn aspect_rays_include_both_symmetric_rays_and_orb_filter_is_monotone() {
+    let (_dir, ephemeris) = open_vendor();
+    let natal = build_natal(
+        &ephemeris,
+        "1990-06-15T12:00:00",
+        51.5,
+        0.0,
+        ChartOptions::new(),
+    );
+    let base = PrimaryDirectionOptions::default()
+        .key(DirectionKey::Ptolemy)
+        .max_age_years(361.0)
+        .expect("max age");
+
+    // Солнце к двум углам для четырёх аспектных лучей:
+    // секстиль/квадрат/трин дают по два луча, оппозиция — один.
+    let aspects = vec![
+        genitura_predictive::DirectionAspect::Sextile,
+        genitura_predictive::DirectionAspect::Square,
+        genitura_predictive::DirectionAspect::Trine,
+        genitura_predictive::DirectionAspect::Opposition,
+    ];
+    let ray_options = base
+        .clone()
+        .promissors(vec![ChartPoint::Body(Body::Sun)])
+        .expect("promissors")
+        .aspects(aspects)
+        .expect("aspects");
+    let rays = primary_directions(&natal, &ray_options).expect("ray directions");
+    assert_eq!(rays.len(), 2 * (2 + 2 + 2 + 1));
+    for direction in &rays {
+        assert_ne!(
+            direction.aspect(),
+            genitura_predictive::DirectionAspect::Conjunction
+        );
+        match direction.aspect() {
+            genitura_predictive::DirectionAspect::Opposition => {
+                assert_eq!(direction.ray_degrees(), 180.0);
+            }
+            genitura_predictive::DirectionAspect::Sextile
+            | genitura_predictive::DirectionAspect::Square
+            | genitura_predictive::DirectionAspect::Trine => {
+                assert_close(
+                    direction.ray_degrees().abs(),
+                    direction.aspect().exact_degrees(),
+                    1e-12,
+                    "ray magnitude matches aspect",
+                );
+            }
+            _ => panic!("unexpected conjunction in ray-only options"),
+        }
+    }
+    for aspect in [
+        genitura_predictive::DirectionAspect::Sextile,
+        genitura_predictive::DirectionAspect::Square,
+        genitura_predictive::DirectionAspect::Trine,
+    ] {
+        assert!(rays.iter().any(|direction| direction.aspect() == aspect
+            && direction.ray_degrees() == aspect.exact_degrees()));
+        assert!(rays.iter().any(|direction| direction.aspect() == aspect
+            && direction.ray_degrees() == -aspect.exact_degrees()));
+    }
+
+    let mixed = base
+        .clone()
+        .direction_mode(genitura_predictive::DirectionMode::Direct)
+        .aspects(vec![
+            genitura_predictive::DirectionAspect::Conjunction,
+            genitura_predictive::DirectionAspect::Square,
+            genitura_predictive::DirectionAspect::Opposition,
+        ])
+        .expect("mixed aspects");
+    let unfiltered = primary_directions(&natal, &mixed).expect("unfiltered");
+    assert_eq!(unfiltered.len(), 2 * 7 * (1 + 2 + 1));
+    let full_orb = primary_directions(
+        &natal,
+        &mixed
+            .clone()
+            .max_orb_degrees(Some(180.0))
+            .expect("valid full orb"),
+    )
+    .expect("full orb");
+    assert_eq!(full_orb.len(), unfiltered.len());
+    for direction in &full_orb {
+        assert!(unfiltered.contains(direction));
+    }
+    let zero_orb = primary_directions(
+        &natal,
+        &mixed
+            .clone()
+            .max_orb_degrees(Some(0.0))
+            .expect("valid zero orb"),
+    )
+    .expect("zero orb");
+    assert!(zero_orb.len() <= unfiltered.len());
+    for direction in &zero_orb {
+        assert!(unfiltered.contains(direction));
+    }
+    assert!(mixed.clone().max_orb_degrees(Some(-0.001)).is_err());
 }

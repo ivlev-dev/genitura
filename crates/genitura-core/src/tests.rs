@@ -413,7 +413,9 @@ const MINOR_ASPECT_KINDS: [AspectKind; 6] = [
     AspectKind::Quincunx,
 ];
 
-const ALL_ASPECT_KINDS: [AspectKind; 11] = [
+const HARMONIC_ASPECT_KINDS: [AspectKind; 2] = [AspectKind::Septile, AspectKind::Novile];
+
+const ALL_ASPECT_KINDS: [AspectKind; 13] = [
     AspectKind::Conjunction,
     AspectKind::Sextile,
     AspectKind::Square,
@@ -425,6 +427,8 @@ const ALL_ASPECT_KINDS: [AspectKind; 11] = [
     AspectKind::Sesquiquadrate,
     AspectKind::Biquintile,
     AspectKind::Quincunx,
+    AspectKind::Septile,
+    AspectKind::Novile,
 ];
 
 #[test]
@@ -459,6 +463,9 @@ fn aspect_options_major_orbs_and_validation() {
     assert_eq!(AspectKind::Square.exact_degrees(), 90.0);
     assert_eq!(AspectKind::Trine.exact_degrees(), 120.0);
     assert_eq!(AspectKind::Opposition.exact_degrees(), 180.0);
+    assert!((AspectKind::Septile.exact_degrees() - 360.0 / 7.0).abs() < 1e-12);
+    assert_eq!(AspectKind::Septile.exact_degrees(), 360.0 / 7.0);
+    assert_eq!(AspectKind::Novile.exact_degrees(), 40.0);
 
     let custom = options
         .clone()
@@ -525,6 +532,8 @@ fn aspect_kind_exact_degrees_cover_major_and_minor() {
         (AspectKind::Sesquiquadrate, 135.0),
         (AspectKind::Biquintile, 144.0),
         (AspectKind::Quincunx, 150.0),
+        (AspectKind::Septile, 360.0 / 7.0),
+        (AspectKind::Novile, 40.0),
     ];
     assert_eq!(expected.len(), ALL_ASPECT_KINDS.len());
     for (kind, degrees) in expected {
@@ -538,7 +547,7 @@ fn aspect_options_minor_and_all_profiles() {
     for kind in MAJOR_ASPECT_KINDS {
         assert!(major.orb_degrees(kind).is_some(), "{kind:?}");
     }
-    for kind in MINOR_ASPECT_KINDS {
+    for kind in MINOR_ASPECT_KINDS.into_iter().chain(HARMONIC_ASPECT_KINDS) {
         assert_eq!(major.orb_degrees(kind), None, "{kind:?}");
     }
     assert_eq!(AspectOptions::default(), major);
@@ -556,6 +565,9 @@ fn aspect_options_minor_and_all_profiles() {
         (AspectKind::Quincunx, DEFAULT_ORB_QUINCUNX_DEG),
     ] {
         assert_eq!(minor.orb_degrees(kind), Some(orb), "{kind:?}");
+    }
+    for kind in HARMONIC_ASPECT_KINDS {
+        assert_eq!(minor.orb_degrees(kind), None, "{kind:?}");
     }
     assert!(!minor.includes_angles());
     assert!(!minor.includes_nodes());
@@ -577,9 +589,48 @@ fn aspect_options_minor_and_all_profiles() {
     ] {
         assert_eq!(all.orb_degrees(kind), Some(orb), "{kind:?}");
     }
+    for kind in HARMONIC_ASPECT_KINDS {
+        assert_eq!(all.orb_degrees(kind), None, "{kind:?}");
+    }
     assert!(!all.includes_angles());
     assert!(!all.includes_nodes());
     assert!(!all.includes_lots());
+
+    let harmonics = AspectOptions::harmonics();
+    for kind in MAJOR_ASPECT_KINDS.into_iter().chain(MINOR_ASPECT_KINDS) {
+        assert_eq!(harmonics.orb_degrees(kind), None, "{kind:?}");
+    }
+    for (kind, orb) in [
+        (AspectKind::Septile, DEFAULT_ORB_SEPTILE_DEG),
+        (AspectKind::Novile, DEFAULT_ORB_NOVILE_DEG),
+    ] {
+        assert_eq!(harmonics.orb_degrees(kind), Some(orb), "{kind:?}");
+    }
+    assert!(!harmonics.includes_angles());
+    assert!(!harmonics.includes_nodes());
+    assert!(!harmonics.includes_lots());
+
+    let complete = AspectOptions::complete();
+    for (kind, orb) in [
+        (AspectKind::Conjunction, DEFAULT_ORB_CONJUNCTION_DEG),
+        (AspectKind::Sextile, DEFAULT_ORB_SEXTILE_DEG),
+        (AspectKind::Square, DEFAULT_ORB_SQUARE_DEG),
+        (AspectKind::Trine, DEFAULT_ORB_TRINE_DEG),
+        (AspectKind::Opposition, DEFAULT_ORB_OPPOSITION_DEG),
+        (AspectKind::Semisextile, DEFAULT_ORB_SEMISEXTILE_DEG),
+        (AspectKind::Semisquare, DEFAULT_ORB_SEMISQUARE_DEG),
+        (AspectKind::Quintile, DEFAULT_ORB_QUINTILE_DEG),
+        (AspectKind::Sesquiquadrate, DEFAULT_ORB_SESQUIQUADRATE_DEG),
+        (AspectKind::Biquintile, DEFAULT_ORB_BIQUINTILE_DEG),
+        (AspectKind::Quincunx, DEFAULT_ORB_QUINCUNX_DEG),
+        (AspectKind::Septile, DEFAULT_ORB_SEPTILE_DEG),
+        (AspectKind::Novile, DEFAULT_ORB_NOVILE_DEG),
+    ] {
+        assert_eq!(complete.orb_degrees(kind), Some(orb), "{kind:?}");
+    }
+    for kind in ALL_ASPECT_KINDS {
+        assert!(complete.orb_degrees(kind).is_some(), "{kind:?}");
+    }
 
     let none = AspectOptions::none();
     for kind in ALL_ASPECT_KINDS {
@@ -674,6 +725,8 @@ fn aspect_kind_and_options_serde_roundtrip() {
         AspectOptions::major(),
         AspectOptions::minor(),
         AspectOptions::all(),
+        AspectOptions::harmonics(),
+        AspectOptions::complete(),
         AspectOptions::none(),
         AspectOptions::minor()
             .with_aspect(AspectKind::Quincunx, 4.0)
@@ -688,7 +741,7 @@ fn aspect_kind_and_options_serde_roundtrip() {
         assert_eq!(decoded, options);
     }
     let invalid = serde_json::json!({
-        "orbs": [null, null, null, null, null, null, null, null, null, null, -1.0],
+        "orbs": [null, null, null, null, null, null, null, null, null, null, null, null, -1.0],
         "include_angles": false,
         "include_nodes": false,
         "include_lots": false,

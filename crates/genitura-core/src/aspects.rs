@@ -1,4 +1,4 @@
-//! Мажорные и минорные аспекты и опции их расчёта.
+//! Мажорные, минорные и гармонические аспекты и опции их расчёта.
 
 use crate::error::{Error, InputError};
 use crate::points::ChartPoint;
@@ -28,8 +28,20 @@ pub const DEFAULT_ORB_SESQUIQUADRATE_DEG: f64 = 2.0;
 pub const DEFAULT_ORB_BIQUINTILE_DEG: f64 = 1.5;
 /// Орбис квинкункса по умолчанию (градусы).
 pub const DEFAULT_ORB_QUINCUNX_DEG: f64 = 3.0;
+/// Орбис септиля (`360/7° ≈ 51.4286°`) по умолчанию (градусы).
+///
+/// Соглашение проекта для гармонических аспектов (группа 7): `1.5°`;
+/// в [`AspectOptions::all`] и [`AspectOptions::minor`] септиль не входит,
+/// включайте [`AspectOptions::harmonics`] или [`AspectOptions::complete`].
+pub const DEFAULT_ORB_SEPTILE_DEG: f64 = 1.5;
+/// Орбис новиля (`40°`, группа 9) по умолчанию (градусы).
+///
+/// Соглашение проекта для гармонических аспектов (группа 9): `1.5°`;
+/// в [`AspectOptions::all`] и [`AspectOptions::minor`] новиль не входит,
+/// включайте [`AspectOptions::harmonics`] или [`AspectOptions::complete`].
+pub const DEFAULT_ORB_NOVILE_DEG: f64 = 1.5;
 
-/// Вид аспекта (мажорный или минорный).
+/// Вид аспекта (мажорный, минорный или гармонический).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -56,6 +68,10 @@ pub enum AspectKind {
     Biquintile,
     /// Квинкункс, 150°.
     Quincunx,
+    /// Септиль, `360/7° ≈ 51.42857142857143°` (гармоника 7).
+    Septile,
+    /// Новиль (нониль), 40° (гармоника 9).
+    Novile,
 }
 
 impl AspectKind {
@@ -73,6 +89,8 @@ impl AspectKind {
             Self::Sesquiquadrate => 135.0,
             Self::Biquintile => 144.0,
             Self::Quincunx => 150.0,
+            Self::Septile => 360.0 / 7.0,
+            Self::Novile => 40.0,
         }
     }
 
@@ -89,6 +107,8 @@ impl AspectKind {
             Self::Sesquiquadrate => 8,
             Self::Biquintile => 9,
             Self::Quincunx => 10,
+            Self::Septile => 11,
+            Self::Novile => 12,
         }
     }
 }
@@ -199,7 +219,7 @@ impl Aspect {
     serde(try_from = "AspectOptionsRaw", into = "AspectOptionsRaw")
 )]
 pub struct AspectOptions {
-    orbs: [Option<f64>; 11],
+    orbs: [Option<f64>; 13],
     include_angles: bool,
     include_nodes: bool,
     include_lots: bool,
@@ -215,6 +235,8 @@ impl AspectOptions {
                 Some(DEFAULT_ORB_SQUARE_DEG),
                 Some(DEFAULT_ORB_TRINE_DEG),
                 Some(DEFAULT_ORB_OPPOSITION_DEG),
+                None,
+                None,
                 None,
                 None,
                 None,
@@ -248,6 +270,8 @@ impl AspectOptions {
                 Some(DEFAULT_ORB_SESQUIQUADRATE_DEG),
                 Some(DEFAULT_ORB_BIQUINTILE_DEG),
                 Some(DEFAULT_ORB_QUINCUNX_DEG),
+                None,
+                None,
             ],
             include_angles: false,
             include_nodes: false,
@@ -270,6 +294,8 @@ impl AspectOptions {
                 Some(DEFAULT_ORB_SESQUIQUADRATE_DEG),
                 Some(DEFAULT_ORB_BIQUINTILE_DEG),
                 Some(DEFAULT_ORB_QUINCUNX_DEG),
+                None,
+                None,
             ],
             include_angles: false,
             include_nodes: false,
@@ -277,10 +303,50 @@ impl AspectOptions {
         }
     }
 
+    /// Два гармонических аспекта с орбисами по умолчанию.
+    ///
+    /// Включены [`AspectKind::Septile`] (1.5°) и [`AspectKind::Novile`]
+    /// (1.5°); мажорные и классические минорные аспекты отключены.
+    pub fn harmonics() -> Self {
+        Self {
+            orbs: [
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(DEFAULT_ORB_SEPTILE_DEG),
+                Some(DEFAULT_ORB_NOVILE_DEG),
+            ],
+            include_angles: false,
+            include_nodes: false,
+            include_lots: false,
+        }
+    }
+
+    /// Все тринадцать аспектов с орбисами по умолчанию.
+    ///
+    /// Мажорные и классические минорные аспекты (как в
+    /// [`AspectOptions::all`]) плюс [`AspectKind::Septile`] (1.5°) и
+    /// [`AspectKind::Novile`] (1.5°).
+    pub fn complete() -> Self {
+        Self::all()
+            .with_aspect(AspectKind::Septile, DEFAULT_ORB_SEPTILE_DEG)
+            .expect("default septile orb is valid")
+            .with_aspect(AspectKind::Novile, DEFAULT_ORB_NOVILE_DEG)
+            .expect("default novile orb is valid")
+    }
+
     /// Ни одного аспекта.
     pub fn none() -> Self {
         Self {
-            orbs: [None; 11],
+            orbs: [None; 13],
             include_angles: false,
             include_nodes: false,
             include_lots: false,
@@ -352,7 +418,7 @@ impl Default for AspectOptions {
 }
 
 #[cfg(feature = "serde")]
-const ASPECT_KINDS_IN_ORDER: [AspectKind; 11] = [
+const ASPECT_KINDS_IN_ORDER: [AspectKind; 13] = [
     AspectKind::Conjunction,
     AspectKind::Sextile,
     AspectKind::Square,
@@ -364,6 +430,8 @@ const ASPECT_KINDS_IN_ORDER: [AspectKind; 11] = [
     AspectKind::Sesquiquadrate,
     AspectKind::Biquintile,
     AspectKind::Quincunx,
+    AspectKind::Septile,
+    AspectKind::Novile,
 ];
 
 #[cfg(feature = "serde")]
@@ -423,7 +491,7 @@ impl TryFrom<AspectRaw> for Aspect {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AspectOptionsRaw {
-    orbs: [Option<f64>; 11],
+    orbs: [Option<f64>; 13],
     include_angles: bool,
     include_nodes: bool,
     include_lots: bool,

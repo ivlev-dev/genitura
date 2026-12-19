@@ -127,7 +127,7 @@ const NODES_IN_ORDER: [Node; 4] = [
 
 const LILITH_KINDS_IN_ORDER: [LilithKind; 2] = [LilithKind::Mean, LilithKind::True];
 
-const ASPECT_KINDS_IN_ORDER: [AspectKind; 11] = [
+const ASPECT_KINDS_IN_ORDER: [AspectKind; 13] = [
     AspectKind::Conjunction,
     AspectKind::Sextile,
     AspectKind::Square,
@@ -139,6 +139,8 @@ const ASPECT_KINDS_IN_ORDER: [AspectKind; 11] = [
     AspectKind::Sesquiquadrate,
     AspectKind::Biquintile,
     AspectKind::Quincunx,
+    AspectKind::Septile,
+    AspectKind::Novile,
 ];
 
 /// Натальная карта — неизменяемый результат одного расчёта.
@@ -805,6 +807,8 @@ const fn aspect_kind_order(kind: AspectKind) -> u8 {
         AspectKind::Sesquiquadrate => 8,
         AspectKind::Biquintile => 9,
         AspectKind::Quincunx => 10,
+        AspectKind::Septile => 11,
+        AspectKind::Novile => 12,
         _ => u8::MAX,
     }
 }
@@ -1019,7 +1023,7 @@ const CHART_SCHEMA_VERSION: u32 = 1;
 #[cfg(feature = "serde")]
 const MAX_CHART_POSITIONS: usize = 30;
 #[cfg(feature = "serde")]
-const MAX_CHART_ASPECTS: usize = MAX_CHART_POSITIONS * (MAX_CHART_POSITIONS - 1) / 2 * 11;
+const MAX_CHART_ASPECTS: usize = MAX_CHART_POSITIONS * (MAX_CHART_POSITIONS - 1) / 2 * 13;
 #[cfg(feature = "serde")]
 const MAX_CHART_WARNINGS: usize = 16;
 

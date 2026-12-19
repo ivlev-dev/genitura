@@ -46,8 +46,9 @@ pub(crate) const NODES_IN_ORDER: [Node; 4] = [
     Node::TrueSouth,
 ];
 
-/// Аспекты (мажорные и минорные) в каноническом порядке перечисления [`AspectKind`].
-pub(crate) const ASPECT_KINDS_IN_ORDER: [AspectKind; 11] = [
+/// Аспекты (мажорные, минорные и гармонические) в каноническом порядке
+/// перечисления [`AspectKind`].
+pub(crate) const ASPECT_KINDS_IN_ORDER: [AspectKind; 13] = [
     AspectKind::Conjunction,
     AspectKind::Sextile,
     AspectKind::Square,
@@ -59,6 +60,8 @@ pub(crate) const ASPECT_KINDS_IN_ORDER: [AspectKind; 11] = [
     AspectKind::Sesquiquadrate,
     AspectKind::Biquintile,
     AspectKind::Quincunx,
+    AspectKind::Septile,
+    AspectKind::Novile,
 ];
 
 /// Позиция прогнозной точки в выбранном зодиаке.
@@ -526,6 +529,8 @@ pub(crate) const fn aspect_kind_order(kind: AspectKind) -> u8 {
         AspectKind::Sesquiquadrate => 8,
         AspectKind::Biquintile => 9,
         AspectKind::Quincunx => 10,
+        AspectKind::Septile => 11,
+        AspectKind::Novile => 12,
         _ => u8::MAX,
     }
 }
@@ -621,4 +626,65 @@ pub(crate) fn natal_tropical_geocentric_longitude(
     }
     let apparent = apparent_position(ephemeris, natal.moment(), None, body)?;
     Ok(apparent.longitude())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(body: Body, degrees: f64) -> (ChartPoint, EclipticLongitude) {
+        (
+            ChartPoint::Body(body),
+            EclipticLongitude::from_degrees(degrees).expect("longitude"),
+        )
+    }
+
+    #[test]
+    fn harmonic_aspects_are_detected_with_complete_and_harmonics_profiles() {
+        let entries = [
+            entry(Body::Sun, 0.0),
+            entry(Body::Moon, 360.0 / 7.0),
+            entry(Body::Mars, 40.0),
+        ];
+
+        let complete =
+            compute_point_aspects(&entries, &AspectOptions::complete()).expect("complete aspects");
+        let have_pair_kind = |first: Body, second: Body, kind: AspectKind| {
+            complete.iter().any(|aspect| {
+                (aspect.first() == ChartPoint::Body(first)
+                    && aspect.second() == ChartPoint::Body(second)
+                    || aspect.first() == ChartPoint::Body(second)
+                        && aspect.second() == ChartPoint::Body(first))
+                    && aspect.kind() == kind
+            })
+        };
+        assert!(have_pair_kind(Body::Moon, Body::Sun, AspectKind::Septile));
+        assert!(have_pair_kind(Body::Mars, Body::Sun, AspectKind::Novile));
+
+        let harmonics =
+            compute_point_aspects(&entries, &AspectOptions::harmonics()).expect("harmonic aspects");
+        assert!(!harmonics.is_empty());
+        for aspect in &harmonics {
+            assert!(matches!(
+                aspect.kind(),
+                AspectKind::Septile | AspectKind::Novile
+            ));
+        }
+        assert!(
+            harmonics
+                .iter()
+                .any(|aspect| aspect.kind() == AspectKind::Septile)
+        );
+        assert!(
+            harmonics
+                .iter()
+                .any(|aspect| aspect.kind() == AspectKind::Novile)
+        );
+
+        let all = compute_point_aspects(&entries, &AspectOptions::all()).expect("all aspects");
+        assert!(
+            all.iter()
+                .all(|aspect| !matches!(aspect.kind(), AspectKind::Septile | AspectKind::Novile))
+        );
+    }
 }

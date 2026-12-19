@@ -1,10 +1,11 @@
-//! Соляры (солнечные возвраты) и лунары (лунные возвраты).
+//! Соляры (солнечные возвраты), лунары (лунные возвраты) и планетарные
+//! возвраты.
 //!
 //! # Определение возврата
 //!
 //! Возврат ищется по видимой **геоцентрической тропической** долготе:
-//! момент `t` (UTC) является солнечным (лунным) возвратом, если
-//! `apparent_position(ephemeris, t, None, Sun/Moon)` равен натальной
+//! момент `t` (UTC) является солнечным (лунным/планетарным) возвратом, если
+//! `apparent_position(ephemeris, t, None, body)` равен натальной
 //! тропической геоцентрической долготе того же тела. Натальная долгота
 //! восстанавливается из геоцентрической [`NatalChart`] как
 //! `зодиакальная + сдвиг зодиака натального момента` (`NatalChart::zodiac_offset_degrees`:
@@ -43,6 +44,38 @@
 //! [`solar_return_after`] возвращает первый солнечный возврат не раньше
 //! `target` (окно поиска 370 суток), [`lunar_return`] — первый лунный возврат
 //! не раньше `target` (окно поиска 32 суток, период Луны ~27.3 суток).
+//!
+//! # Планетарные возвраты
+//!
+//! [`planetary_return`] (и синоним [`planetary_return_after`]) находит первый
+//! момент `t >= target`, когда видимая геоцентрическая тропическая долгота
+//! планеты равна её натальной тропической геоцентрической долготе.
+//! Возврат — **первое пересечение** целевой долготы после `target` в любом
+//! направлении (при ретроградной петле планета может пересечь целевую
+//! долготу до трёх раз подряд; берётся самое раннее пересечение, не раньше
+//! `target`). Поиск идёт с фиксированным шагом по времени, поэтому шаг
+//! выбран так, чтобы максимальное видимое перемещение планеты за шаг было
+//! заведомо меньше `180°`; пересечения ищутся по смене знака знаковой разности
+//! долгот с отбрасыванием разрывов `±180°` и уточняются бисекцией.
+//!
+//! Окно поиска (сутки от `target`) и шаг сканирования:
+//!
+//! | Тело | Окно, сут | Шаг, сут |
+//! |---|---:|---:|
+//! | Меркурий | 240 | 3 |
+//! | Венера | 1200 | 5 |
+//! | Марс | 1700 | 8 |
+//! | Юпитер | 4400 | 20 |
+//! | Сатурн | 11000 | 35 |
+//! | Уран | 31000 | 60 |
+//! | Нептун | 61000 | 90 |
+//! | Плутон | 92000 | 120 |
+//!
+//! Окна покрывают сидерический период тела с запасом (возврат долготы может
+//! произойти в пределах ретроградной петли около сидерического возврата).
+//! Для Солнца и Луны [`planetary_return`] делегирует [`solar_return_after`]
+//! и [`lunar_return`] соответственно (`kind()` результата — `Solar`/`Lunar`);
+//! для остальных планет `kind()` — [`ReturnKind::Planetary`].
 
 use std::fmt;
 
@@ -68,12 +101,59 @@ const MAX_ROOT_ITERATIONS: usize = 80;
 /// Вид возврата.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ReturnKind {
     /// Солнечный возврат (соляр).
     Solar,
     /// Лунный возврат (лунар).
     Lunar,
+    /// Планетарный возврат указанного тела (кроме Солнца и Луны).
+    Planetary(Body),
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+enum ReturnKindSerde {
+    Solar,
+    Lunar,
+    Planetary(Body),
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for ReturnKind {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let raw = match *self {
+            Self::Solar => ReturnKindSerde::Solar,
+            Self::Lunar => ReturnKindSerde::Lunar,
+            Self::Planetary(body) => {
+                if matches!(body, Body::Sun | Body::Moon) {
+                    return Err(serde::ser::Error::custom(
+                        "planetary return kind requires a body other than Sun or Moon",
+                    ));
+                }
+                ReturnKindSerde::Planetary(body)
+            }
+        };
+        serde::Serialize::serialize(&raw, serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for ReturnKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = <ReturnKindSerde as serde::Deserialize>::deserialize(deserializer)?;
+        match raw {
+            ReturnKindSerde::Solar => Ok(Self::Solar),
+            ReturnKindSerde::Lunar => Ok(Self::Lunar),
+            ReturnKindSerde::Planetary(body) => {
+                if matches!(body, Body::Sun | Body::Moon) {
+                    return Err(serde::de::Error::custom(
+                        "planetary return kind requires a body other than Sun or Moon",
+                    ));
+                }
+                Ok(Self::Planetary(body))
+            }
+        }
+    }
 }
 
 /// Опции расчёта солнечного или лунного возврата.
@@ -364,6 +444,156 @@ where
     }))
 }
 
+fn bisect_sign_change<F>(
+    f: &mut F,
+    mut lo: f64,
+    mut hi: f64,
+    mut f_lo: f64,
+    mut f_hi: f64,
+    tolerance_days: f64,
+    field: &'static str,
+) -> Result<f64, Error>
+where
+    F: FnMut(f64) -> Result<f64, Error>,
+{
+    if !lo.is_finite() || !hi.is_finite() || hi <= lo || !tolerance_days.is_finite() {
+        return Err(Error::Input(InputError::InvalidValue {
+            field,
+            message: "invalid search bracket",
+        }));
+    }
+    if f_lo == 0.0 {
+        return Ok(lo);
+    }
+    if f_hi == 0.0 {
+        return Ok(hi);
+    }
+    if f_lo * f_hi > 0.0 {
+        return Err(Error::Input(InputError::InvalidValue {
+            field,
+            message: "return is not bracketed",
+        }));
+    }
+    let mut iterations = 0usize;
+    while hi - lo > tolerance_days {
+        if iterations >= MAX_ROOT_ITERATIONS {
+            return Err(Error::Input(InputError::InvalidValue {
+                field,
+                message: "return root search did not converge",
+            }));
+        }
+        let mid = lo + 0.5 * (hi - lo);
+        let candidate = if iterations % 4 == 3 {
+            mid
+        } else {
+            let denominator = f_hi - f_lo;
+            if denominator.is_finite() && denominator != 0.0 {
+                let secant = lo - f_lo * (hi - lo) / denominator;
+                if secant > lo && secant < hi {
+                    secant
+                } else {
+                    mid
+                }
+            } else {
+                mid
+            }
+        };
+        let f_candidate = f(candidate)?;
+        if f_candidate == 0.0 {
+            return Ok(candidate);
+        }
+        if f_lo.signum() == f_candidate.signum() {
+            lo = candidate;
+            f_lo = f_candidate;
+        } else {
+            hi = candidate;
+            f_hi = f_candidate;
+        }
+        iterations += 1;
+    }
+    Ok(lo + 0.5 * (hi - lo))
+}
+
+/// Ищет первое пересечение нуля функции `f` на `[start, start + span_days]`
+/// в любом направлении, отбрасывая разрывы `±180°` знаковой разности долгот.
+fn find_first_crossing<F>(
+    f: &mut F,
+    start: f64,
+    span_days: f64,
+    step_days: f64,
+    tolerance_days: f64,
+    field: &'static str,
+) -> Result<f64, Error>
+where
+    F: FnMut(f64) -> Result<f64, Error>,
+{
+    if !start.is_finite() || !span_days.is_finite() || !step_days.is_finite() || step_days <= 0.0 {
+        return Err(Error::Input(InputError::InvalidValue {
+            field,
+            message: "invalid search window",
+        }));
+    }
+    let max_steps = (span_days / step_days).ceil();
+    if !max_steps.is_finite() || max_steps <= 0.0 || max_steps > 1_000_000.0 {
+        return Err(Error::Input(InputError::InvalidValue {
+            field,
+            message: "invalid search window",
+        }));
+    }
+    let max_steps = max_steps as u64;
+    let mut previous_t = start;
+    let mut previous_value = f(previous_t)?;
+    if previous_value == 0.0 {
+        return Ok(start);
+    }
+    for index in 1..=max_steps {
+        let current_t = start + index as f64 * step_days;
+        let current_value = f(current_t)?;
+        if current_value == 0.0 {
+            return Ok(current_t);
+        }
+        if previous_value.signum() != current_value.signum()
+            && (current_value - previous_value).abs() < 180.0
+        {
+            return bisect_sign_change(
+                f,
+                previous_t,
+                current_t,
+                previous_value,
+                current_value,
+                tolerance_days,
+                field,
+            );
+        }
+        previous_t = current_t;
+        previous_value = current_value;
+    }
+    Err(Error::Input(InputError::InvalidValue {
+        field,
+        message: "no return found in search window",
+    }))
+}
+
+fn planetary_search_window(body: Body) -> Result<(f64, f64), Error> {
+    let (span_days, step_days) = match body {
+        Body::Mercury => (240.0, 3.0),
+        Body::Venus => (1200.0, 5.0),
+        Body::Mars => (1700.0, 8.0),
+        Body::Jupiter => (4400.0, 20.0),
+        Body::Saturn => (11000.0, 35.0),
+        Body::Uranus => (31000.0, 60.0),
+        Body::Neptune => (61000.0, 90.0),
+        Body::Pluto => (92000.0, 120.0),
+        _ => {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "planetary_return.body",
+                message: "unsupported body for a planetary return",
+            }));
+        }
+    };
+    Ok((span_days, step_days))
+}
+
 fn solar_anchor_jd(natal: &NatalChart, year: i32) -> Result<f64, Error> {
     let natal_civil = civil_from_julian_date(natal.moment().utc().to_jd())?;
     let month = natal_civil.month();
@@ -498,6 +728,14 @@ impl TryFrom<ReturnChartRaw> for ReturnChart {
     fn try_from(raw: ReturnChartRaw) -> Result<Self, Self::Error> {
         if raw.schema_version != RETURN_CHART_SCHEMA_VERSION {
             return Err(invalid_return("return_chart", "unsupported schema_version"));
+        }
+        if let ReturnKind::Planetary(body) = raw.kind {
+            if matches!(body, Body::Sun | Body::Moon) {
+                return Err(invalid_return(
+                    "return_chart.kind",
+                    "planetary return kind requires a body other than Sun or Moon",
+                ));
+            }
         }
         if !raw.deviation_arcsec.is_finite()
             || raw.deviation_arcsec.abs() > MAX_DEVIATION_ARCSEC + 1e-6
@@ -639,6 +877,74 @@ pub fn lunar_return(
         natal_moon,
         options,
     )
+}
+
+/// Ищет первый планетарный возврат не раньше `target`.
+///
+/// Возврат — первый момент `t >= target`, когда видимая геоцентрическая
+/// тропическая долгота `body` равна натальной тропической геоцентрической
+/// долготе этого тела (см. таблицу окон и шагов в документации модуля).
+/// Для ретроградных планет это **первое пересечение** целевой долготы после
+/// `target` в любом направлении; при петле около цели возможны несколько
+/// последовательных пересечений.
+///
+/// Для `Body::Sun` и `Body::Moon` функция делегирует [`solar_return_after`]
+/// и [`lunar_return`] (результат имеет вид `Solar`/`Lunar`); для остальных
+/// тел `kind()` равна [`ReturnKind::Planetary`].
+///
+/// # Ошибки
+///
+/// * [`Error::Range`]/[`Error::Time`] — моменты вне гарантированного
+///   диапазона.
+/// * [`Error::Ephemeris`] — ошибка движка (включая `UnsupportedBody` для
+///   недоступного тела).
+/// * [`Error::Input`] — недопустимый допуск или отсутствие возврата в окне
+///   поиска.
+pub fn planetary_return(
+    natal: &NatalChart,
+    ephemeris: &dyn Ephemeris,
+    body: Body,
+    target: JulianDate<Utc>,
+    options: &ReturnOptions,
+) -> Result<ReturnChart, Error> {
+    match body {
+        Body::Sun => return solar_return_after(natal, ephemeris, target, options),
+        Body::Moon => return lunar_return(natal, ephemeris, target, options),
+        _ => {}
+    }
+    let tolerance_seconds = validate_tolerance_seconds(options.get_tolerance_seconds())?;
+    let tolerance_days = tolerance_seconds / 86_400.0;
+    let natal_longitude = natal_tropical_geocentric_longitude(natal, ephemeris, body)?;
+    let (span_days, step_days) = planetary_search_window(body)?;
+    let mut f = |jd: f64| body_longitude_diff(ephemeris, jd, body, natal_longitude);
+    let root_jd = find_first_crossing(
+        &mut f,
+        target.to_jd(),
+        span_days,
+        step_days,
+        tolerance_days,
+        "planetary_return",
+    )?;
+    build_return_chart(
+        ephemeris,
+        natal,
+        ReturnKind::Planetary(body),
+        root_jd,
+        body,
+        natal_longitude,
+        options,
+    )
+}
+
+/// Синоним [`planetary_return`] с явным именем семантики «не раньше `target`».
+pub fn planetary_return_after(
+    natal: &NatalChart,
+    ephemeris: &dyn Ephemeris,
+    body: Body,
+    target: JulianDate<Utc>,
+    options: &ReturnOptions,
+) -> Result<ReturnChart, Error> {
+    planetary_return(natal, ephemeris, body, target, options)
 }
 
 #[cfg(test)]

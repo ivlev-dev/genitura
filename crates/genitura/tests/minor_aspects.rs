@@ -295,3 +295,63 @@ fn vendor_chart_major_minor_and_all_profiles() {
     let none_chart = chart_with(&ephemeris, &birth, none_options);
     assert!(none_chart.aspects().is_empty());
 }
+
+#[test]
+fn vendor_chart_complete_profile_includes_harmonics() {
+    let (_directory, ephemeris) = open_vendor();
+    let birth = greenwich_birth();
+
+    let complete_options = AspectOptions::complete()
+        .include_angles(true)
+        .include_nodes(true)
+        .include_lots(true);
+    let complete_chart = chart_with(&ephemeris, &birth, complete_options.clone());
+    assert!(!complete_chart.aspects().is_empty());
+    for aspect in complete_chart.aspects() {
+        assert!(
+            complete_options.orb_degrees(aspect.kind()).is_some(),
+            "unexpected aspect kind in complete profile: {:?}",
+            aspect.kind()
+        );
+        assert!(aspect.orb_degrees() >= 0.0);
+        assert!((0.0..=180.0).contains(&aspect.separation_degrees()));
+        assert_eq!(aspect.exact_degrees(), aspect.kind().exact_degrees());
+        if aspect.kind() == AspectKind::Septile {
+            assert!((aspect.exact_degrees() - 360.0 / 7.0).abs() < 1e-12);
+            assert!(aspect.orb_degrees() <= 1.5 + 1e-12);
+        }
+        if aspect.kind() == AspectKind::Novile {
+            assert_eq!(aspect.exact_degrees(), 40.0);
+            assert!(aspect.orb_degrees() <= 1.5 + 1e-12);
+        }
+    }
+    let kinds: HashSet<_> = complete_chart
+        .aspects()
+        .iter()
+        .map(|aspect| aspect.kind())
+        .collect();
+    assert!(
+        kinds.contains(&AspectKind::Septile),
+        "complete natal chart profile must contain a septile"
+    );
+    assert!(
+        kinds.contains(&AspectKind::Novile),
+        "complete natal chart profile must contain a novile"
+    );
+
+    let harmonics_options = AspectOptions::harmonics();
+    let harmonics_chart = chart_with(&ephemeris, &birth, harmonics_options);
+    assert!(!harmonics_chart.aspects().is_empty());
+    for aspect in harmonics_chart.aspects() {
+        assert!(matches!(
+            aspect.kind(),
+            AspectKind::Septile | AspectKind::Novile
+        ));
+    }
+    for aspect in chart_with(&ephemeris, &birth, AspectOptions::all()).aspects() {
+        assert!(
+            !matches!(aspect.kind(), AspectKind::Septile | AspectKind::Novile),
+            "all() must preserve the classical 11-aspect profile"
+        );
+    }
+}

@@ -424,7 +424,7 @@ fn compute_transit_aspects(
 #[cfg(feature = "serde")]
 const TRANSIT_CHART_SCHEMA_VERSION: u32 = 1;
 #[cfg(feature = "serde")]
-const MAX_TRANSIT_ASPECTS: usize = 17 * 30 * 11;
+const MAX_TRANSIT_ASPECTS: usize = 17 * 30 * 13;
 
 #[cfg(feature = "serde")]
 fn invalid_transit(field: &'static str, message: &'static str) -> Error {

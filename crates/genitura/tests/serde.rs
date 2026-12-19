@@ -211,7 +211,12 @@ fn core_units_and_simple_enums_roundtrip_and_validate() {
     ] {
         assert_roundtrip(&value);
     }
-    for value in [AspectKind::Conjunction, AspectKind::Opposition] {
+    for value in [
+        AspectKind::Conjunction,
+        AspectKind::Opposition,
+        AspectKind::Septile,
+        AspectKind::Novile,
+    ] {
         assert_roundtrip(&value);
     }
     for value in [ClassicalPlanet::Sun, ClassicalPlanet::Saturn] {
@@ -266,7 +271,7 @@ fn core_units_and_simple_enums_roundtrip_and_validate() {
     assert_json_err::<Zodiac>(r#"{"Draconic":"Unknown"}"#);
     assert_json_err::<DraconicNode>(r#""Bogus""#);
     assert_json_err::<HouseSystem>(r#""Magic""#);
-    assert_json_err::<AspectKind>(r#""Septile""#);
+    assert_json_err::<AspectKind>(r#""Decile""#);
     assert_json_err::<PositionOrigin>(r#""Bogus""#);
     assert_json_err::<DeltaTSource>(r#""Bogus""#);
     assert_json_err::<Motion>(r#""Stationary""#);
@@ -478,7 +483,7 @@ fn core_serde_rejects_tampered_json() {
     value["second"] = value["first"].clone();
     assert_value_err::<Aspect>(&value);
     let mut value = base.clone();
-    value["kind"] = json!("Septile");
+    value["kind"] = json!("Vigintile");
     assert_value_err::<Aspect>(&value);
     let mut value = base.clone();
     value["extra"] = json!(1);

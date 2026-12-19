@@ -21,14 +21,16 @@
 //!   [`ProgressedChart`], [`ProgressedAngles`], [`SolarArcOptions`],
 //!   [`DirectedChart`];
 //! * [`returns`] — [`solar_return`], [`solar_return_after`],
-//!   [`lunar_return`], [`ReturnOptions`], [`ReturnChart`],
-//!   [`ReturnKind`] и синонимы [`SolarReturn`], [`LunarReturn`];
+//!   [`lunar_return`], [`planetary_return`], [`planetary_return_after`],
+//!   [`ReturnOptions`], [`ReturnChart`], [`ReturnKind`] и синонимы
+//!   [`SolarReturn`], [`LunarReturn`];
 //! * [`profections`] — [`annual_profection`], [`monthly_profection`],
 //!   [`ProfectionOptions`], [`Profection`], [`ProfectionPeriod`],
 //!   [`ProfectionLevel`], [`sign_lord`];
 //! * [`mod@primary_directions`] — [`primary_directions()`],
 //!   [`PrimaryDirectionOptions`], [`PrimaryDirection`],
-//!   [`PrimaryDirectionMethod`], [`DirectionKey`].
+//!   [`PrimaryDirectionMethod`], [`DirectionKey`], [`DirectionMode`],
+//!   [`DirectionAspect`].
 //!
 //! # Пример
 //!
@@ -65,8 +67,8 @@ pub mod transits;
 mod util;
 
 pub use primary_directions::{
-    DirectionKey, PTOLEMY_DEGREES_PER_YEAR, PrimaryDirection, PrimaryDirectionMethod,
-    PrimaryDirectionOptions, primary_directions,
+    DirectionAspect, DirectionKey, DirectionMode, PTOLEMY_DEGREES_PER_YEAR, PrimaryDirection,
+    PrimaryDirectionMethod, PrimaryDirectionOptions, primary_directions,
 };
 pub use profections::{
     Profection, ProfectionLevel, ProfectionOptions, ProfectionPeriod, annual_profection,
@@ -80,7 +82,8 @@ pub use progressions::{
 };
 pub use returns::{
     DEFAULT_RETURN_TOLERANCE_SECONDS, LunarReturn, MAX_RETURN_TOLERANCE_SECONDS, ReturnChart,
-    ReturnKind, ReturnOptions, SolarReturn, lunar_return, solar_return, solar_return_after,
+    ReturnKind, ReturnOptions, SolarReturn, lunar_return, planetary_return, planetary_return_after,
+    solar_return, solar_return_after,
 };
 pub use transits::{ApplyingState, TransitAspect, TransitChart, TransitOptions, transit_chart};
 pub use util::PredictivePosition;

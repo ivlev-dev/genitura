@@ -2,12 +2,47 @@
 //!
 //! # Соглашение
 //!
-//! Реализованы **прямые** (direct) телесные дирекции (конъюнкции) от
-//! промиссора к сигнификатору по методу пропорциональных полудуг Плацида
-//! (`PlacidusSemiArc`). Аспектные лучи, converse-дирекции и «дирекции под
-//! полюсом» в этой версии не считаются; дирекция точная (орбис не
-//! применяется), результат ограничивается максимальным возрастом
+//! Реализованы первичные дирекции по методу пропорциональных полудуг
+//! Плацида (`PlacidusSemiArc`) от промиссора к сигнификатору:
+//!
+//! * **режим направления** ([`DirectionMode`]): прямые (`Direct`, по
+//!   умолчанию), обратные converse (`Converse`) или оба (`Both`);
+//! * **телесные и аспектные дирекции** ([`DirectionAspect`]): конъюнкция
+//!   (0°, по умолчанию), секстиль (60°), квадрат (90°), трин (120°),
+//!   оппозиция (180°). Для несимметричных аспектов (60°, 90°, 120°)
+//!   используются оба луча — `+A` и `−A` по эклиптической долготе
+//!   сигнификатора;
+//! * **орбис** ([`PrimaryDirectionOptions::get_max_orb_degrees`]): по
+//!   умолчанию `None` — дирекция точная. Если орбис задан (`Some(max)`),
+//!   направление включается только тогда, когда остаточная разность по
+//!   эклиптической долготе между промиссором, перенесённым вдоль его
+//!   суточной параллели в целевую плацидианскую долю `f` луча
+//!   сигнификатора, и точной долготой луча не превышает `max` градусов.
+//!   Это «дирекция в пределах орбиса»; сама дата/дуга дирекции остаётся
+//!   точной (момент точного попадания в плацидианское место луча).
+//!
+//! Результат ограничивается максимальным возрастом
 //! [`PrimaryDirectionOptions::get_max_age_years`].
+//!
+//! ## Converse
+//!
+//! Прямая дуга `d ∈ [0°, 360°)` — положительное приращение часового угла
+//! промиссора до целевого места `f` (см. п. 4 ниже). Converse-дуга — дуга
+//! обратного движения промиссора к тому же месту:
+//! `d_converse = норм_360(−d) = (360° − d) mod 360°` (при `d = 0` она
+//! равна `0°`). В режиме [`DirectionMode::Both`] для каждой пары/луча
+//! возвращаются обе дирекции (прямая и converse); при `d = 0` или `d = 180°`
+//! они могут совпадать по дуге и дате, различаясь полем `direction_mode`.
+//!
+//! ## Аспектные лучи
+//!
+//! Для сигнификатора с тропической долготой `λ_S` и широтой `β_S` луч
+//! аспекта `A` с знаком `s ∈ {+1, −1}` (для конъюнкции `s=0`; для
+//! оппозиции один луч `λ_S + 180°`) — это точка эклиптики
+//! `λ_луч = норм_360(λ_S + s·A)` с той же широтой `β_S`. Для неё по той же
+//! формуле Плацида вычисляются `α`, `δ`, `DSA`, `NSA` и плацидианская доля
+//! `f_луч`; промиссор направляется к месту с долей `f_луч` на своей
+//! полудуге. Для конъюнкции луч совпадает с самим сигнификатором.
 //!
 //! ## Геометрия
 //!
@@ -80,8 +115,8 @@ use std::fmt;
 use crate::progressions::{NAIBOD_DEGREES_PER_YEAR, TROPICAL_PROGRESSION_YEAR_DAYS};
 use crate::util::{normalize_degrees_360, wrap_degrees_180};
 use genitura_astro::{
-    armc, cartesian_to_spherical_degrees, ecliptic_to_equatorial, spherical_degrees_to_cartesian,
-    true_obliquity_iau2006,
+    armc, cartesian_to_spherical_degrees, ecliptic_to_equatorial, equatorial_to_ecliptic,
+    spherical_degrees_to_cartesian, true_obliquity_iau2006,
 };
 use genitura_chart::NatalChart;
 use genitura_core::{
@@ -124,12 +159,83 @@ pub enum PrimaryDirectionMethod {
     PlacidusSemiArc,
 }
 
+/// Направление первичной дирекции: прямое, converse или оба.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum DirectionMode {
+    /// Прямая дирекция: часовой угол промиссора растёт (по умолчанию).
+    #[default]
+    Direct,
+    /// Converse-дирекция: обратное движение промиссора
+    /// (`дуга = (360° − прямая дуга) mod 360°`).
+    Converse,
+    /// Обе дирекции (прямая и converse) для каждой пары/луча.
+    Both,
+}
+
+/// Аспектный луч первичной дирекции (только мажорные аспекты).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum DirectionAspect {
+    /// Конъюнкция, 0° (по умолчанию).
+    #[default]
+    Conjunction,
+    /// Секстиль, 60° (лучи `+60°` и `−60°`).
+    Sextile,
+    /// Квадрат, 90° (лучи `+90°` и `−90°`).
+    Square,
+    /// Трин, 120° (лучи `+120°` и `−120°`).
+    Trine,
+    /// Оппозиция, 180° (один луч `+180°`).
+    Opposition,
+}
+
+impl DirectionAspect {
+    /// Точный угол аспекта в градусах.
+    pub const fn exact_degrees(self) -> f64 {
+        match self {
+            Self::Conjunction => 0.0,
+            Self::Sextile => 60.0,
+            Self::Square => 90.0,
+            Self::Trine => 120.0,
+            Self::Opposition => 180.0,
+        }
+    }
+
+    /// Точные лучи аспекта в градусах от долготы сигнификатора (в
+    /// каноническом порядке по возрастанию).
+    fn rays(self) -> &'static [f64] {
+        match self {
+            Self::Conjunction => &[0.0],
+            Self::Sextile => &[-60.0, 60.0],
+            Self::Square => &[-90.0, 90.0],
+            Self::Trine => &[-120.0, 120.0],
+            Self::Opposition => &[180.0],
+        }
+    }
+}
+
+fn direction_aspect_order(aspect: DirectionAspect) -> u8 {
+    match aspect {
+        DirectionAspect::Conjunction => 0,
+        DirectionAspect::Sextile => 1,
+        DirectionAspect::Square => 2,
+        DirectionAspect::Trine => 3,
+        DirectionAspect::Opposition => 4,
+    }
+}
+
 /// Опции расчёта первичных дирекций.
 ///
 /// Поля приватны; доступны builder-методы и геттеры. По умолчанию:
 /// метод [`PrimaryDirectionMethod::PlacidusSemiArc`], ключ
-/// [`DirectionKey::Naibod`], максимальный возраст `100` лет, сигнификаторы —
-/// `ASC` и `MC`, промиссоры — семь классических планет (Солнце…Сатурн).
+/// [`DirectionKey::Naibod`], максимальный возраст `100` лет,
+/// направление [`DirectionMode::Direct`], аспекты — только конъюнкция
+/// ([`DirectionAspect::Conjunction`]), орбис не применяется (`None`),
+/// сигнификаторы — `ASC` и `MC`, промиссоры — семь классических планет
+/// (Солнце…Сатурн).
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -143,6 +249,9 @@ pub struct PrimaryDirectionOptions {
     method: PrimaryDirectionMethod,
     key: DirectionKey,
     max_age_years: f64,
+    direction_mode: DirectionMode,
+    aspects: Vec<DirectionAspect>,
+    max_orb_degrees: Option<f64>,
     significators: Vec<ChartPoint>,
     promissors: Vec<ChartPoint>,
 }
@@ -189,6 +298,27 @@ impl PrimaryDirectionOptions {
         Ok(self)
     }
 
+    /// Задаёт направление дирекций (прямые, converse или оба).
+    pub fn direction_mode(mut self, mode: DirectionMode) -> Self {
+        self.direction_mode = mode;
+        self
+    }
+
+    /// Задаёт непустой список аспектных лучей (без дубликатов).
+    pub fn aspects(mut self, aspects: Vec<DirectionAspect>) -> Result<Self, Error> {
+        self.aspects = normalize_aspect_list(aspects, "primary_directions.aspects")?;
+        Ok(self)
+    }
+
+    /// Задаёт максимальный орбис остаточной долготы дирекции в градусах
+    /// (`None` — точная дирекция без фильтра).
+    ///
+    /// Допустимо `None` либо конечное значение в `[0, 180]`.
+    pub fn max_orb_degrees(mut self, orb_degrees: Option<f64>) -> Result<Self, Error> {
+        self.max_orb_degrees = validate_max_orb_degrees(orb_degrees)?;
+        Ok(self)
+    }
+
     /// Метод расчёта.
     pub fn get_method(&self) -> PrimaryDirectionMethod {
         self.method
@@ -202,6 +332,21 @@ impl PrimaryDirectionOptions {
     /// Максимальный возраст дирекций в годах.
     pub fn get_max_age_years(&self) -> f64 {
         self.max_age_years
+    }
+
+    /// Направление дирекций.
+    pub fn get_direction_mode(&self) -> DirectionMode {
+        self.direction_mode
+    }
+
+    /// Аспектные лучи в каноническом порядке [`DirectionAspect`].
+    pub fn get_aspects(&self) -> &[DirectionAspect] {
+        &self.aspects
+    }
+
+    /// Максимальный орбис остаточной долготы в градусах или `None`.
+    pub fn get_max_orb_degrees(&self) -> Option<f64> {
+        self.max_orb_degrees
     }
 
     /// Сигнификаторы в каноническом порядке [`ChartPoint`].
@@ -221,6 +366,9 @@ impl Default for PrimaryDirectionOptions {
             method: PrimaryDirectionMethod::PlacidusSemiArc,
             key: DirectionKey::Naibod,
             max_age_years: 100.0,
+            direction_mode: DirectionMode::Direct,
+            aspects: vec![DirectionAspect::Conjunction],
+            max_orb_degrees: None,
             significators: vec![
                 ChartPoint::Angle(ChartAngle::Ascendant),
                 ChartPoint::Angle(ChartAngle::Midheaven),
@@ -257,6 +405,9 @@ pub struct PrimaryDirection {
     significator: ChartPoint,
     method: PrimaryDirectionMethod,
     key: DirectionKey,
+    direction_mode: DirectionMode,
+    aspect: DirectionAspect,
+    ray_degrees: f64,
     arc_degrees: f64,
     years: f64,
     date_utc: JulianDate<Utc>,
@@ -269,6 +420,9 @@ impl fmt::Debug for PrimaryDirection {
             .field("significator", &self.significator)
             .field("method", &self.method)
             .field("key", &self.key)
+            .field("direction_mode", &self.direction_mode)
+            .field("aspect", &self.aspect)
+            .field("ray_degrees", &self.ray_degrees)
             .field("arc_degrees", &self.arc_degrees)
             .field("years", &self.years)
             .field("date_utc", &"<redacted>")
@@ -295,6 +449,23 @@ impl PrimaryDirection {
     /// Использованный ключ времени.
     pub fn key(&self) -> DirectionKey {
         self.key
+    }
+
+    /// Направление дирекции (прямая или converse).
+    pub fn direction_mode(&self) -> DirectionMode {
+        self.direction_mode
+    }
+
+    /// Аспектный луч дирекции.
+    pub fn aspect(&self) -> DirectionAspect {
+        self.aspect
+    }
+
+    /// Смещение луча от долготы сигнификатора в градусах
+    /// (`0` для конъюнкции, `±A` для секстиля/квадрата/трина, `180` для
+    /// оппозиции).
+    pub fn ray_degrees(&self) -> f64 {
+        self.ray_degrees
     }
 
     /// Дуга дирекции по прямому восхождению/часовому углу, градусы в
@@ -326,6 +497,68 @@ fn validate_max_age_years(years: f64) -> Result<(), Error> {
         }));
     }
     Ok(())
+}
+
+fn validate_max_orb_degrees(orb_degrees: Option<f64>) -> Result<Option<f64>, Error> {
+    match orb_degrees {
+        None => Ok(None),
+        Some(orb) => {
+            if !orb.is_finite() {
+                return Err(Error::Input(InputError::NonFinite {
+                    field: "primary_directions.max_orb_degrees",
+                }));
+            }
+            if !(0.0..=180.0).contains(&orb) {
+                return Err(Error::Input(InputError::OutOfRange {
+                    field: "primary_directions.max_orb_degrees",
+                }));
+            }
+            Ok(Some(if orb == 0.0 { 0.0 } else { orb }))
+        }
+    }
+}
+
+fn normalize_aspect_list(
+    mut aspects: Vec<DirectionAspect>,
+    field: &'static str,
+) -> Result<Vec<DirectionAspect>, Error> {
+    if aspects.is_empty() {
+        return Err(Error::Input(InputError::InvalidValue {
+            field,
+            message: "aspect list must not be empty",
+        }));
+    }
+    aspects.sort();
+    if aspects.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(Error::Input(InputError::InvalidValue {
+            field,
+            message: "aspect list must not contain duplicates",
+        }));
+    }
+    Ok(aspects)
+}
+
+#[cfg(feature = "serde")]
+fn validate_ray_degrees(aspect: DirectionAspect, ray_degrees: f64) -> Result<f64, Error> {
+    if !ray_degrees.is_finite() {
+        return Err(Error::Input(InputError::NonFinite {
+            field: "primary_direction.ray_degrees",
+        }));
+    }
+    let valid = match aspect {
+        DirectionAspect::Conjunction => ray_degrees == 0.0,
+        DirectionAspect::Opposition => ray_degrees == 180.0,
+        DirectionAspect::Sextile | DirectionAspect::Square | DirectionAspect::Trine => {
+            (ray_degrees.abs() - aspect.exact_degrees()).abs() <= 1e-9
+        }
+    };
+    if !valid {
+        return Err(invalid_direction(
+            "primary_direction.ray_degrees",
+            "ray does not match direction aspect",
+        ));
+    }
+    Ok(if ray_degrees == 0.0 { 0.0 } else { ray_degrees })
 }
 
 fn normalize_point_list(
@@ -442,11 +675,14 @@ impl Seat {
         })
     }
 
-    /// Прямая дуга от промиссора `self` к месту сигнификатора `significator`
-    /// (`f_S` на полудуге промиссора).
-    fn direct_arc_to(&self, significator: &Self) -> Result<f64, Error> {
-        let target_hour_angle =
-            hour_angle_for_fraction(significator.fraction, self.dsa_deg, self.nsa_deg)?;
+    /// Часовой угол промиссора в целевом плацидианском месте с долей
+    /// `fraction`.
+    fn target_hour_angle(&self, fraction: f64) -> Result<f64, Error> {
+        hour_angle_for_fraction(fraction, self.dsa_deg, self.nsa_deg)
+    }
+
+    /// Прямая дуга от промиссора `self` к целевому часовому углу.
+    fn direct_arc_to_hour_angle(&self, target_hour_angle: f64) -> Result<f64, Error> {
         let arc = normalize_degrees_360(target_hour_angle - self.hour_angle_deg);
         if arc > 360.0 - 1e-10 {
             Ok(0.0)
@@ -454,6 +690,45 @@ impl Seat {
             Ok(arc)
         }
     }
+
+    /// Прямая дуга от промиссора `self` к месту сигнификатора `significator`
+    /// (`f_S` на полудуге промиссора).
+    #[cfg(test)]
+    fn direct_arc_to(&self, significator: &Self) -> Result<f64, Error> {
+        let target_hour_angle = self.target_hour_angle(significator.fraction)?;
+        self.direct_arc_to_hour_angle(target_hour_angle)
+    }
+
+    /// Converse-дуга к месту сигнификатора: обратное движение к тому же
+    /// целевому часовому углу, `(360° − прямая дуга) mod 360°`.
+    #[cfg(test)]
+    fn converse_arc_to(&self, significator: &Self) -> Result<f64, Error> {
+        let direct = self.direct_arc_to(significator)?;
+        Ok(normalize_degrees_360(-direct))
+    }
+}
+
+/// Остаточная разность эклиптической долготы между промиссором на целевой
+/// суточной параллели (часовой угол `target_hour_angle`, склонение `declination_deg`)
+/// и точной долготой луча `target_longitude_deg`, градусы в `(-180, 180]`.
+fn directed_longitude_residual_deg(
+    declination_deg: f64,
+    ramc_deg: f64,
+    target_hour_angle_deg: f64,
+    obliquity_rad: f64,
+    target_longitude_deg: f64,
+) -> Result<f64, Error> {
+    let directed_ra_deg = normalize_degrees_360(ramc_deg - target_hour_angle_deg);
+    let cartesian = spherical_degrees_to_cartesian(1.0, directed_ra_deg, declination_deg)?;
+    let ecliptic = equatorial_to_ecliptic(cartesian, obliquity_rad)?;
+    let spherical = cartesian_to_spherical_degrees(ecliptic)?;
+    let residual = wrap_degrees_180(spherical.longitude_deg() - target_longitude_deg);
+    if !residual.is_finite() {
+        return Err(Error::Input(InputError::NonFinite {
+            field: "primary_directions.orb",
+        }));
+    }
+    Ok(residual)
 }
 
 /// Преобразует тропическую эклиптическую долготу/широту даты в прямое
@@ -493,6 +768,13 @@ pub fn primary_directions(
     options: &PrimaryDirectionOptions,
 ) -> Result<Vec<PrimaryDirection>, Error> {
     validate_max_age_years(options.max_age_years)?;
+    validate_max_orb_degrees(options.max_orb_degrees)?;
+    if options.aspects.is_empty() {
+        return Err(invalid_direction(
+            "primary_directions.aspects",
+            "aspect list must not be empty",
+        ));
+    }
     if options.significators.is_empty() || options.promissors.is_empty() {
         return Err(invalid_direction(
             "primary_directions.points",
@@ -506,6 +788,9 @@ pub fn primary_directions(
     let zodiac_offset_deg = natal.zodiac_offset_degrees().unwrap_or(0.0);
 
     let mut seats: BTreeMap<ChartPoint, Seat> = BTreeMap::new();
+    let mut tropical_longitudes: BTreeMap<ChartPoint, f64> = BTreeMap::new();
+    let mut latitudes: BTreeMap<ChartPoint, f64> = BTreeMap::new();
+    let mut equatorial: BTreeMap<ChartPoint, (f64, f64)> = BTreeMap::new();
     for point in options
         .significators
         .iter()
@@ -530,6 +815,9 @@ pub fn primary_directions(
         )?;
         let seat = Seat::from_equatorial(right_ascension_deg, declination_deg, phi_deg, ramc_deg)?;
         seats.insert(point, seat);
+        tropical_longitudes.insert(point, tropical_longitude.degrees());
+        latitudes.insert(point, position.latitude().degrees());
+        equatorial.insert(point, (right_ascension_deg, declination_deg));
     }
 
     let birth_jd = natal.moment().utc().to_jd();
@@ -537,37 +825,84 @@ pub fn primary_directions(
     let mut directions = Vec::new();
     for significator_point in &options.significators {
         let significator = seats[significator_point];
-        for promissor_point in &options.promissors {
-            if significator_point == promissor_point {
-                continue;
+        let significator_longitude = tropical_longitudes[significator_point];
+        let significator_latitude = latitudes[significator_point];
+        for aspect in &options.aspects {
+            for &ray_degrees in aspect.rays() {
+                let (target_fraction, target_longitude_deg) = if ray_degrees == 0.0 {
+                    (significator.fraction, significator_longitude)
+                } else {
+                    let ray_longitude =
+                        EclipticLongitude::from_degrees(significator_longitude + ray_degrees)?;
+                    let (ray_ra, ray_dec) = equatorial_coordinates(
+                        ray_longitude.degrees(),
+                        significator_latitude,
+                        obliquity_rad,
+                    )?;
+                    let ray_seat = Seat::from_equatorial(ray_ra, ray_dec, phi_deg, ramc_deg)?;
+                    (ray_seat.fraction, ray_longitude.degrees())
+                };
+                for promissor_point in &options.promissors {
+                    if significator_point == promissor_point {
+                        continue;
+                    }
+                    let promissor = seats[promissor_point];
+                    let target_hour_angle = promissor.target_hour_angle(target_fraction)?;
+                    if let Some(max_orb_degrees) = options.max_orb_degrees {
+                        let (_promissor_ra, promissor_dec) = equatorial[promissor_point];
+                        let residual = directed_longitude_residual_deg(
+                            promissor_dec,
+                            ramc_deg,
+                            target_hour_angle,
+                            obliquity_rad,
+                            target_longitude_deg,
+                        )?;
+                        if residual.abs() > max_orb_degrees + 1e-12 {
+                            continue;
+                        }
+                    }
+                    let direct_arc = promissor.direct_arc_to_hour_angle(target_hour_angle)?;
+                    let converse_arc = normalize_degrees_360(-direct_arc);
+                    let selected = match options.direction_mode {
+                        DirectionMode::Direct => vec![(DirectionMode::Direct, direct_arc)],
+                        DirectionMode::Converse => vec![(DirectionMode::Converse, converse_arc)],
+                        DirectionMode::Both => vec![
+                            (DirectionMode::Direct, direct_arc),
+                            (DirectionMode::Converse, converse_arc),
+                        ],
+                    };
+                    for (direction_mode, arc_degrees) in selected {
+                        if !arc_degrees.is_finite() {
+                            return Err(Error::Input(InputError::NonFinite {
+                                field: "primary_directions.arc_degrees",
+                            }));
+                        }
+                        let years = arc_degrees / key_deg_per_year;
+                        if !years.is_finite() {
+                            return Err(Error::Input(InputError::NonFinite {
+                                field: "primary_directions.years",
+                            }));
+                        }
+                        if years > options.max_age_years + 1e-12 {
+                            continue;
+                        }
+                        let date_jd = birth_jd + years * TROPICAL_PROGRESSION_YEAR_DAYS;
+                        let date_utc = JulianDate::<Utc>::from_jd(date_jd)?;
+                        directions.push(PrimaryDirection {
+                            promissor: *promissor_point,
+                            significator: *significator_point,
+                            method: options.method,
+                            key: options.key,
+                            direction_mode,
+                            aspect: *aspect,
+                            ray_degrees: if ray_degrees == 0.0 { 0.0 } else { ray_degrees },
+                            arc_degrees: if arc_degrees == 0.0 { 0.0 } else { arc_degrees },
+                            years: if years == 0.0 { 0.0 } else { years },
+                            date_utc,
+                        });
+                    }
+                }
             }
-            let promissor = seats[promissor_point];
-            let arc_degrees = promissor.direct_arc_to(&significator)?;
-            if !arc_degrees.is_finite() {
-                return Err(Error::Input(InputError::NonFinite {
-                    field: "primary_directions.arc_degrees",
-                }));
-            }
-            let years = arc_degrees / key_deg_per_year;
-            if !years.is_finite() {
-                return Err(Error::Input(InputError::NonFinite {
-                    field: "primary_directions.years",
-                }));
-            }
-            if years > options.max_age_years + 1e-12 {
-                continue;
-            }
-            let date_jd = birth_jd + years * TROPICAL_PROGRESSION_YEAR_DAYS;
-            let date_utc = JulianDate::<Utc>::from_jd(date_jd)?;
-            directions.push(PrimaryDirection {
-                promissor: *promissor_point,
-                significator: *significator_point,
-                method: options.method,
-                key: options.key,
-                arc_degrees: if arc_degrees == 0.0 { 0.0 } else { arc_degrees },
-                years: if years == 0.0 { 0.0 } else { years },
-                date_utc,
-            });
         }
     }
     directions.sort_by(|left, right| {
@@ -576,6 +911,18 @@ pub fn primary_directions(
             .total_cmp(&right.date_utc.to_jd())
             .then_with(|| left.promissor.cmp(&right.promissor))
             .then_with(|| left.significator.cmp(&right.significator))
+            .then_with(|| {
+                direction_aspect_order(left.aspect).cmp(&direction_aspect_order(right.aspect))
+            })
+            .then_with(|| left.ray_degrees.total_cmp(&right.ray_degrees))
+            .then_with(|| {
+                let order = |mode: DirectionMode| match mode {
+                    DirectionMode::Direct => 0u8,
+                    DirectionMode::Converse => 1u8,
+                    DirectionMode::Both => 2u8,
+                };
+                order(left.direction_mode).cmp(&order(right.direction_mode))
+            })
     });
     Ok(directions)
 }
@@ -590,8 +937,19 @@ struct PrimaryDirectionOptionsRaw {
     method: PrimaryDirectionMethod,
     key: DirectionKey,
     max_age_years: f64,
+    #[serde(default)]
+    direction_mode: DirectionMode,
+    #[serde(default = "default_direction_aspects")]
+    aspects: Vec<DirectionAspect>,
+    #[serde(default)]
+    max_orb_degrees: Option<f64>,
     significators: Vec<ChartPoint>,
     promissors: Vec<ChartPoint>,
+}
+
+#[cfg(feature = "serde")]
+fn default_direction_aspects() -> Vec<DirectionAspect> {
+    vec![DirectionAspect::Conjunction]
 }
 
 #[cfg(feature = "serde")]
@@ -601,6 +959,9 @@ impl From<PrimaryDirectionOptions> for PrimaryDirectionOptionsRaw {
             method: options.method,
             key: options.key,
             max_age_years: options.max_age_years,
+            direction_mode: options.direction_mode,
+            aspects: options.aspects,
+            max_orb_degrees: options.max_orb_degrees,
             significators: options.significators,
             promissors: options.promissors,
         }
@@ -613,6 +974,8 @@ impl TryFrom<PrimaryDirectionOptionsRaw> for PrimaryDirectionOptions {
 
     fn try_from(raw: PrimaryDirectionOptionsRaw) -> Result<Self, Self::Error> {
         validate_max_age_years(raw.max_age_years)?;
+        let max_orb_degrees = validate_max_orb_degrees(raw.max_orb_degrees)?;
+        let aspects = normalize_aspect_list(raw.aspects, "primary_directions.aspects")?;
         let significators =
             normalize_point_list(raw.significators, "primary_directions.significators")?;
         let promissors = normalize_point_list(raw.promissors, "primary_directions.promissors")?;
@@ -620,6 +983,9 @@ impl TryFrom<PrimaryDirectionOptionsRaw> for PrimaryDirectionOptions {
             method: raw.method,
             key: raw.key,
             max_age_years: raw.max_age_years,
+            direction_mode: raw.direction_mode,
+            aspects,
+            max_orb_degrees,
             significators,
             promissors,
         })
@@ -635,6 +1001,12 @@ struct PrimaryDirectionRaw {
     significator: ChartPoint,
     method: PrimaryDirectionMethod,
     key: DirectionKey,
+    #[serde(default)]
+    direction_mode: DirectionMode,
+    #[serde(default)]
+    aspect: DirectionAspect,
+    #[serde(default)]
+    ray_degrees: f64,
     arc_degrees: f64,
     years: f64,
     date_utc: JulianDate<Utc>,
@@ -649,6 +1021,9 @@ impl From<PrimaryDirection> for PrimaryDirectionRaw {
             significator: direction.significator,
             method: direction.method,
             key: direction.key,
+            direction_mode: direction.direction_mode,
+            aspect: direction.aspect,
+            ray_degrees: direction.ray_degrees,
             arc_degrees: direction.arc_degrees,
             years: direction.years,
             date_utc: direction.date_utc,
@@ -693,6 +1068,7 @@ impl TryFrom<PrimaryDirectionRaw> for PrimaryDirection {
                 field: "primary_direction.years",
             }));
         }
+        let ray_degrees = validate_ray_degrees(raw.aspect, raw.ray_degrees)?;
         let expected_years = raw.arc_degrees / raw.key.degrees_per_year();
         let tolerance = 1e-9 * expected_years.max(1.0);
         if (raw.years - expected_years).abs() > tolerance {
@@ -706,6 +1082,9 @@ impl TryFrom<PrimaryDirectionRaw> for PrimaryDirection {
             significator: raw.significator,
             method: raw.method,
             key: raw.key,
+            direction_mode: raw.direction_mode,
+            aspect: raw.aspect,
+            ray_degrees,
             arc_degrees: if raw.arc_degrees == 0.0 {
                 0.0
             } else {
@@ -799,6 +1178,46 @@ mod tests {
     }
 
     #[test]
+    fn converse_arcs_complement_direct_and_match_axis_points() {
+        let phi = 51.5;
+        let ramc = 100.0;
+        let a = seat(150.0, 12.0, phi, ramc);
+        let b = seat(230.0, 12.0, phi, ramc);
+        let ab = a.direct_arc_to(&b).expect("ab");
+        let ab_converse = a.converse_arc_to(&b).expect("ab converse");
+        assert!((ab + ab_converse - 360.0).abs() < 1e-9);
+        assert_eq!(a.direct_arc_to(&a).expect("zero"), 0.0);
+        assert_eq!(a.converse_arc_to(&a).expect("zero converse"), 0.0);
+
+        let mc = seat(100.0, 0.0, phi, ramc);
+        let asc = seat(190.0, 0.0, phi, ramc);
+        assert!((mc.direct_arc_to(&asc).expect("mc->asc") - 270.0).abs() < 1e-9);
+        assert!((mc.converse_arc_to(&asc).expect("mc->asc converse") - 90.0).abs() < 1e-9);
+        assert!((asc.direct_arc_to(&mc).expect("asc->mc") - 90.0).abs() < 1e-9);
+        assert!((asc.converse_arc_to(&mc).expect("asc->mc converse") - 270.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn orb_residual_is_zero_when_directed_promissor_reaches_ray() {
+        let obliquity_rad = 23.439_291_1_f64.to_radians();
+        let longitude_deg = 45.0;
+        let latitude_deg = 10.0;
+        let (ra, dec) =
+            equatorial_coordinates(longitude_deg, latitude_deg, obliquity_rad).expect("eq");
+        let ramc_deg = 123.0;
+        let target_hour_angle = wrap_degrees_180(ramc_deg - ra);
+        let residual = directed_longitude_residual_deg(
+            dec,
+            ramc_deg,
+            target_hour_angle,
+            obliquity_rad,
+            longitude_deg,
+        )
+        .expect("residual");
+        assert!(residual.abs() < 1e-9, "residual = {residual}");
+    }
+
+    #[test]
     fn options_validate_lists_and_age() {
         let options = PrimaryDirectionOptions::default();
         assert_eq!(
@@ -809,7 +1228,29 @@ mod tests {
         assert_eq!(options.get_max_age_years(), 100.0);
         assert_eq!(options.get_significators().len(), 2);
         assert_eq!(options.get_promissors().len(), 7);
+        assert_eq!(options.get_direction_mode(), DirectionMode::Direct);
+        assert_eq!(options.get_aspects(), &[DirectionAspect::Conjunction]);
+        assert_eq!(options.get_max_orb_degrees(), None);
         assert!(options.clone().max_age_years(0.0).is_err());
+        assert!(options.clone().max_orb_degrees(Some(-0.1)).is_err());
+        assert!(options.clone().max_orb_degrees(Some(f64::NAN)).is_err());
+        assert!(options.clone().max_orb_degrees(Some(180.1)).is_err());
+        assert!(options.clone().max_orb_degrees(Some(180.0)).is_ok());
+        assert!(options.clone().aspects(Vec::new()).is_err());
+        assert!(
+            options
+                .clone()
+                .aspects(vec![DirectionAspect::Square, DirectionAspect::Square,])
+                .is_err()
+        );
+        assert_eq!(
+            options
+                .clone()
+                .aspects(vec![DirectionAspect::Trine, DirectionAspect::Conjunction])
+                .expect("aspects")
+                .get_aspects(),
+            &[DirectionAspect::Conjunction, DirectionAspect::Trine]
+        );
         assert!(options.clone().max_age_years(f64::NAN).is_err());
         assert!(options.clone().significators(Vec::new()).is_err());
         assert!(
