@@ -20,8 +20,10 @@
 //! ([`vedic`]: накшатры/пады, 27- и 28-накшатровая схема с Абхиджит, 16 варг,
 //! граха-/раши-дришти, [`VedicChart`], панчанга, Сударшана-карта и
 //! Сударшана-даша, даши, гочара, Аштакаварга, шодхана и шодхья-пинда,
-//! полная Шадбала и Дрик-бала ([`shadbala()`]), упрощённый движок силы и
-//! выбор соуправителей, и другие производные; [`VedicChart`] хранит
+//! полная Шадбала и Дрик-бала ([`shadbala()`]), упрощённый движок силы
+//! ([`graha_strength`]) и выбор соуправителей Скорпиона/Водолея
+//! ([`co_lord_strength_with_options`]: Шадбала планеты против явной узловой
+//! оценки), и другие производные; [`VedicChart`] хранит
 //! метаданные эфемерид точек — скорость, направление, широту/расстояние и
 //! сдвиг зодиака) и
 //! западный прогнозный слой v0.3 ([`predictive`]: транзиты, вторичные
@@ -209,24 +211,25 @@ pub use genitura_vedic::{
     DashaOptions, DashaPeriod, DashaSeed, DashaSystem, DashaTree, DayWindow, DignityAdjustment,
     DrikAspect, DrikBala, DrikBalaScheme, FirstPeriodMode, GocharaEntry, GocharaOptions,
     GocharaReference, GocharaResult, Graha, GrahaDignity, GrahaStrength, HoraScheme, KalaBala,
-    Karana, MandiScheme, MissingCheshtaPolicy, MoolatrikonaScope, Nakshatra, NakshatraLord,
-    NakshatraPosition, NakshatraScheme, NodeAspectScheme, NodeGocharaScheme, Paksha, Panchanga,
-    PanchangaOptions, PartForGulika, PlanetShadbala, PolarFallback, SHADBALA_GRAHAS,
-    SHADBALA_REQUIRED_MINIMUM_VIRUPAS, SHODHYA_GRAHA_MULTIPLIERS, SHODHYA_RASI_MULTIPLIERS,
-    SankataLords, SaptavargajaDignity, SaptavargajaPart, SaptavargajaScheme, SecondCycleRule,
-    Shadbala, ShadbalaOptions, ShashtiamsaScheme, ShodhanaAshtakavarga, ShodhanaChecks,
-    ShodhanaOptions, ShodhyaPinda, SolarUpagrahas, SolarYearFrame, SolarYearMode, SthanaBala,
-    StrengthFactor, StrengthFactorKind, StrengthReason, SudarshanaAnchor, SudarshanaChart,
-    SudarshanaDasha, SudarshanaDashaChecks, SudarshanaDashaOptions, SudarshanaPeriod,
-    SudarshanaPoint, SudarshanaWheel, SunriseDefinition, TemporalUpagrahas, Tithi, TrikonaZeroRule,
-    TrimsamsaScheme, Upagraha, UpagrahaOptions, UpagrahaPosition, UpagrahaUnavailable, Upagrahas,
-    VIRUPAS_PER_RUPA, Vara, Varga, VargaLongitudeMode, VargaOptions, VargaPosition, VargaScheme,
-    VarshaMasaDinaHoraBala, VedhaCause, VedhaReference, VedicAspectOptions, VedicChart,
-    VedicOptions, VedicPoint, VelaMoment, VimshottariOptions, VimshottariSeed, ViparitaCause,
-    WeekdayBoundary, YearLength, Yoga, Yogini, YoginiOptions, YoginiStartRule, YuddhaEvent,
-    YuddhaRule, arudha_pada_for_sign, arudha_padas, arudha_padas_from_graha_signs, ashtakavarga,
-    ashtakavarga_from_signs, ashtakavarga_with_options, ashtakavarga_with_shodhana, chara_dasha,
-    chara_dasha_from_signs, co_lord_strength, ekadhipati_shodhana_row, gochara,
+    Karana, MandiScheme, MissingCheshtaPolicy, MoolatrikonaScope, NODE_VIRUPAS_PER_POINT,
+    Nakshatra, NakshatraLord, NakshatraPosition, NakshatraScheme, NodeAspectScheme,
+    NodeGocharaScheme, Paksha, Panchanga, PanchangaOptions, PartForGulika, PlanetShadbala,
+    PolarFallback, SHADBALA_GRAHAS, SHADBALA_REQUIRED_MINIMUM_VIRUPAS, SHODHYA_GRAHA_MULTIPLIERS,
+    SHODHYA_RASI_MULTIPLIERS, SankataLords, SaptavargajaDignity, SaptavargajaPart,
+    SaptavargajaScheme, SecondCycleRule, Shadbala, ShadbalaOptions, ShashtiamsaScheme,
+    ShodhanaAshtakavarga, ShodhanaChecks, ShodhanaOptions, ShodhyaPinda, SolarUpagrahas,
+    SolarYearFrame, SolarYearMode, SthanaBala, StrengthFactor, StrengthFactorKind, StrengthReason,
+    SudarshanaAnchor, SudarshanaChart, SudarshanaDasha, SudarshanaDashaChecks,
+    SudarshanaDashaOptions, SudarshanaPeriod, SudarshanaPoint, SudarshanaWheel, SunriseDefinition,
+    TemporalUpagrahas, Tithi, TrikonaZeroRule, TrimsamsaScheme, Upagraha, UpagrahaOptions,
+    UpagrahaPosition, UpagrahaUnavailable, Upagrahas, VIRUPAS_PER_RUPA, Vara, Varga,
+    VargaLongitudeMode, VargaOptions, VargaPosition, VargaScheme, VarshaMasaDinaHoraBala,
+    VedhaCause, VedhaReference, VedicAspectOptions, VedicChart, VedicOptions, VedicPoint,
+    VelaMoment, VimshottariOptions, VimshottariSeed, ViparitaCause, WeekdayBoundary, YearLength,
+    Yoga, Yogini, YoginiOptions, YoginiStartRule, YuddhaEvent, YuddhaRule, arudha_pada_for_sign,
+    arudha_padas, arudha_padas_from_graha_signs, ashtakavarga, ashtakavarga_from_signs,
+    ashtakavarga_with_options, ashtakavarga_with_shodhana, chara_dasha, chara_dasha_from_signs,
+    co_lord_strength, co_lord_strength_with_options, ekadhipati_shodhana_row, gochara,
     gochara_with_ashtakavarga, graha_drishti, graha_drishti_for_graha, graha_drishti_signs,
     graha_drishti_signs_for_graha, graha_signs_from_chart, graha_strength, nakshatra_position,
     nakshatra_position_with_scheme, occupied_signs_from_chart, panchanga,
@@ -275,8 +278,10 @@ pub mod chart {
 
 /// Ведический слой v0.2-A/v0.2-B/v0.3: накшатры и пады (27-схема и
 /// 28-накшатровая схема с Абхиджит), шодашаварга (16 варг), граха- и
-/// раши-дришти, арудха-пады (включая [`CoLordPolicy::Stronger`] по
-/// упрощённому движку силы), упаграхи (солнечные и временные), панчанга
+/// раши-дришти, арудха-пады (включая [`CoLordPolicy::Stronger`] по движку
+/// [`co_lord_strength_with_options`]: полная Шадбала планеты против явной
+/// узловой вирупа-оценки `NODE_VIRUPAS_PER_POINT`), упаграхи (солнечные и
+/// временные), панчанга
 /// ([`panchanga()`]: титхи/пакша/накшатра/йога/карана/вара), Сударшана-карта
 /// и Сударшана-даша ([`sudarshana_dasha()`]), [`VedicChart`] над
 /// сидерической [`NatalChart`] (с метаданными эфемерид/скорости точек и
@@ -290,9 +295,11 @@ pub mod chart {
 /// [`DrikBala`]), а также прогнозный слой v0.3: даши
 /// ([`vimshottari_dasha`], [`yogini_dasha`], [`chara_dasha`]), гочара
 /// ([`gochara()`]), Аштакаварга ([`ashtakavarga()`]) с шодханой и
-/// шодхья-пиндой ([`ashtakavarga_with_shodhana`], [`shodhya_pinda`]) и
-/// упрощённый движок силы грах для соуправителей ([`graha_strength`],
-/// [`co_lord_strength`], не заменённый Шадбалой).
+/// шодхья-пиндой ([`ashtakavarga_with_shodhana`], [`shodhya_pinda`]),
+/// даши с антардаша-схемой BPHS 51 и раздельной Санкатой, а также
+/// упрощённый движок силы грах ([`graha_strength`], сохранён для обратной
+/// совместимости; выбор соуправителей [`co_lord_strength_with_options`]
+/// использует полную Шадбалу для планеты и явную вирупа-оценку узла).
 ///
 /// Астрономия не дублируется: функции принимают готовые сидерические
 /// долготы (`EclipticLongitude`) или сидерическую `NatalChart`. Все интервалы
@@ -501,21 +508,22 @@ pub mod prelude {
     pub use crate::{
         ABHIJIT_END_DEGREES, ABHIJIT_START_DEGREES, ArudhaOptions, ArudhaPadas, CheshtaBala,
         CoLordPolicy, CoLordStrength, DayWindow, DrikBala, Graha, GrahaDignity, GrahaStrength,
-        HoraScheme, KalaBala, Karana, MandiScheme, Nakshatra, NakshatraLord, NakshatraPosition,
-        NakshatraScheme, NodeAspectScheme, Paksha, Panchanga, PanchangaOptions, PartForGulika,
-        PlanetShadbala, PolarFallback, Shadbala, ShadbalaOptions, ShashtiamsaScheme,
-        ShodhanaAshtakavarga, ShodhanaChecks, ShodhanaOptions, ShodhyaPinda, SolarUpagrahas,
-        SthanaBala, StrengthFactor, StrengthFactorKind, StrengthReason, SudarshanaAnchor,
-        SudarshanaChart, SudarshanaDasha, SudarshanaDashaChecks, SudarshanaDashaOptions,
-        SudarshanaPeriod, SudarshanaPoint, SudarshanaWheel, SunriseDefinition, TemporalUpagrahas,
-        Tithi, TrikonaZeroRule, TrimsamsaScheme, Upagraha, UpagrahaOptions, UpagrahaPosition,
-        UpagrahaUnavailable, Upagrahas, Vara, Varga, VargaOptions, VargaPosition,
-        VedicAspectOptions, VedicChart, VedicOptions, VedicPoint, VelaMoment, WeekdayBoundary,
-        Yoga, arudha_padas, arudha_padas_from_graha_signs, co_lord_strength, graha_drishti,
-        graha_strength, nakshatra_position, panchanga, panchanga_from_longitudes,
-        panchanga_with_options, panchanga_with_vara, rashi_drishti, shadbala, solar_upagrahas,
-        sudarshana_chart, sudarshana_dasha, sudarshana_dasha_with_options, temporal_upagrahas,
-        upagrahas, varga_longitude, varga_position, varga_sign,
+        HoraScheme, KalaBala, Karana, MandiScheme, NODE_VIRUPAS_PER_POINT, Nakshatra,
+        NakshatraLord, NakshatraPosition, NakshatraScheme, NodeAspectScheme, Paksha, Panchanga,
+        PanchangaOptions, PartForGulika, PlanetShadbala, PolarFallback, Shadbala, ShadbalaOptions,
+        ShashtiamsaScheme, ShodhanaAshtakavarga, ShodhanaChecks, ShodhanaOptions, ShodhyaPinda,
+        SolarUpagrahas, SthanaBala, StrengthFactor, StrengthFactorKind, StrengthReason,
+        SudarshanaAnchor, SudarshanaChart, SudarshanaDasha, SudarshanaDashaChecks,
+        SudarshanaDashaOptions, SudarshanaPeriod, SudarshanaPoint, SudarshanaWheel,
+        SunriseDefinition, TemporalUpagrahas, Tithi, TrikonaZeroRule, TrimsamsaScheme, Upagraha,
+        UpagrahaOptions, UpagrahaPosition, UpagrahaUnavailable, Upagrahas, Vara, Varga,
+        VargaOptions, VargaPosition, VedicAspectOptions, VedicChart, VedicOptions, VedicPoint,
+        VelaMoment, WeekdayBoundary, Yoga, arudha_padas, arudha_padas_from_graha_signs,
+        co_lord_strength, co_lord_strength_with_options, graha_drishti, graha_strength,
+        nakshatra_position, panchanga, panchanga_from_longitudes, panchanga_with_options,
+        panchanga_with_vara, rashi_drishti, shadbala, solar_upagrahas, sudarshana_chart,
+        sudarshana_dasha, sudarshana_dasha_with_options, temporal_upagrahas, upagrahas,
+        varga_longitude, varga_position, varga_sign,
     };
     pub use crate::{
         Accuracy, AmbiguityPolicy, Angles, ApparentPosition, Aspect, AspectKind, AspectOptions,
