@@ -18,7 +18,8 @@
 
 use genitura_chart::NatalChart;
 use genitura_core::{
-    Body, ChartPoint, EclipticLongitude, Error, HouseNumber, InputError, Node, Sign, Zodiac,
+    Body, ChartPoint, EclipticLatitude, EclipticLongitude, Error, HouseNumber, InputError, Motion,
+    Node, Sign, Zodiac,
 };
 use genitura_time::Moment;
 
@@ -109,8 +110,126 @@ impl VedicOptions {
     }
 }
 
+/// Дополнительные эфемеридные сведения о точке карты, которые нужны
+/// численным слоям (Шадбала): широта, расстояние, скорость по долготе и
+/// направление движения.
+///
+/// `VedicChart::from_natal` заполняет эти поля из [`genitura_core::PointPosition`],
+/// если они там присутствуют. Синтетические карты
+/// ([`VedicChart::from_placements`]) по умолчанию их не имеют; их можно
+/// задать явно через [`VedicChart::with_point_ephemeris`].
+///
+/// Поля приватные; используйте `with_*`-сеттеры. `distance_au` должно быть
+/// конечным и `>= 0`, `speed_deg_per_day` — конечной скоростью долготы в
+/// градусах в сутки (отрицательная — ретроградное движение).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+pub struct PointEphemeris {
+    latitude: Option<EclipticLatitude>,
+    distance_au: Option<f64>,
+    speed_deg_per_day: Option<f64>,
+    motion: Option<Motion>,
+}
+
+impl PointEphemeris {
+    /// Пустые эфемеридные сведения.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Задаёт эклиптическую широту.
+    #[must_use]
+    pub fn with_latitude(mut self, latitude: Option<EclipticLatitude>) -> Self {
+        self.latitude = latitude;
+        self
+    }
+
+    /// Задаёт расстояние в астрономических единицах.
+    #[must_use]
+    pub fn with_distance_au(mut self, distance_au: Option<f64>) -> Self {
+        self.distance_au = distance_au;
+        self
+    }
+
+    /// Задаёт скорость изменения долготы в градусах в сутки.
+    #[must_use]
+    pub fn with_speed_deg_per_day(mut self, speed_deg_per_day: Option<f64>) -> Self {
+        self.speed_deg_per_day = speed_deg_per_day;
+        self
+    }
+
+    /// Задаёт направление движения.
+    #[must_use]
+    pub fn with_motion(mut self, motion: Option<Motion>) -> Self {
+        self.motion = motion;
+        self
+    }
+
+    /// Эклиптическая широта, если известна.
+    #[must_use]
+    pub fn latitude(self) -> Option<EclipticLatitude> {
+        self.latitude
+    }
+
+    /// Расстояние в астрономических единицах, если известно.
+    #[must_use]
+    pub fn distance_au(self) -> Option<f64> {
+        self.distance_au
+    }
+
+    /// Скорость изменения долготы в градусах в сутки, если известна.
+    #[must_use]
+    pub fn speed_deg_per_day(self) -> Option<f64> {
+        self.speed_deg_per_day
+    }
+
+    /// Направление движения, если известно.
+    #[must_use]
+    pub fn motion(self) -> Option<Motion> {
+        self.motion
+    }
+
+    fn validated(self) -> Result<Self, Error> {
+        let distance_au = match self.distance_au {
+            Some(distance) => {
+                if !distance.is_finite() {
+                    return Err(Error::Input(InputError::NonFinite {
+                        field: "vedic_point.distance_au",
+                    }));
+                }
+                if distance < 0.0 {
+                    return Err(Error::Input(InputError::OutOfRange {
+                        field: "vedic_point.distance_au",
+                    }));
+                }
+                Some(if distance == 0.0 { 0.0 } else { distance })
+            }
+            None => None,
+        };
+        let speed_deg_per_day = match self.speed_deg_per_day {
+            Some(speed) => {
+                if !speed.is_finite() {
+                    return Err(Error::Input(InputError::NonFinite {
+                        field: "vedic_point.speed_deg_per_day",
+                    }));
+                }
+                Some(if speed == 0.0 { 0.0 } else { speed })
+            }
+            None => None,
+        };
+        Ok(Self {
+            latitude: self.latitude,
+            distance_au,
+            speed_deg_per_day,
+            motion: self.motion,
+        })
+    }
+}
+
 /// Ведическая точка карты: D1-долгота/знак/дом, накшатра, все 16 варг и
-/// вычисленные дришти.
+/// вычисленные дришти (плюс, если доступны, эфемеридные сведения).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -127,6 +246,10 @@ pub struct VedicPoint {
     graha: Option<Graha>,
     graha_drishti: [bool; 12],
     rashi_drishti: Option<[bool; 12]>,
+    latitude: Option<EclipticLatitude>,
+    distance_au: Option<f64>,
+    speed_deg_per_day: Option<f64>,
+    motion: Option<Motion>,
 }
 
 impl VedicPoint {
@@ -211,6 +334,41 @@ impl VedicPoint {
         self.rashi_drishti
             .map(|mask| mask[usize::from(u8::from(to_sign))])
     }
+
+    /// Эклиптическая широта точки, если была доступна в исходной карте.
+    #[must_use]
+    pub fn latitude(&self) -> Option<EclipticLatitude> {
+        self.latitude
+    }
+
+    /// Расстояние точки от Земли в астрономических единицах, если известно.
+    #[must_use]
+    pub fn distance_au(&self) -> Option<f64> {
+        self.distance_au
+    }
+
+    /// Скорость изменения долготы в градусах в сутки, если известна.
+    #[must_use]
+    pub fn speed_deg_per_day(&self) -> Option<f64> {
+        self.speed_deg_per_day
+    }
+
+    /// Направление движения по долготе, если известно.
+    #[must_use]
+    pub fn motion(&self) -> Option<Motion> {
+        self.motion
+    }
+
+    /// Все эфемеридные сведения точки одним значением.
+    #[must_use]
+    pub fn ephemeris(&self) -> PointEphemeris {
+        PointEphemeris {
+            latitude: self.latitude,
+            distance_au: self.distance_au,
+            speed_deg_per_day: self.speed_deg_per_day,
+            motion: self.motion,
+        }
+    }
 }
 
 /// Ведическое представление сидерической натальной карты.
@@ -223,6 +381,7 @@ impl VedicPoint {
 pub struct VedicChart {
     options: VedicOptions,
     moment: Moment,
+    zodiac_offset_deg: Option<f64>,
     lagna_longitude: EclipticLongitude,
     lagna_sign: Sign,
     lagna_nakshatra: NakshatraPosition,
@@ -257,17 +416,25 @@ impl VedicChart {
 
         let mut points = Vec::with_capacity(chart.positions().len());
         for position in chart.positions().iter() {
+            let ephemeris = PointEphemeris {
+                latitude: Some(position.latitude()),
+                distance_au: position.distance_au(),
+                speed_deg_per_day: position.longitude_speed_deg_per_day(),
+                motion: position.motion(),
+            };
             points.push(build_point(
                 position.point(),
                 position.longitude(),
+                ephemeris,
                 lagna_sign,
                 options,
-            ));
+            )?);
         }
 
         Ok(Self {
             options,
             moment: chart.moment().clone(),
+            zodiac_offset_deg: normalize_offset(chart.zodiac_offset_degrees())?,
             lagna_longitude,
             lagna_sign,
             lagna_nakshatra,
@@ -314,19 +481,76 @@ impl VedicChart {
                 }));
             }
             seen.push(point);
-            points.push(build_point(point, longitude, lagna_sign, options));
+            points.push(build_point(
+                point,
+                longitude,
+                PointEphemeris::default(),
+                lagna_sign,
+                options,
+            )?);
         }
         points.sort_by_key(|point| point.point);
 
         Ok(Self {
             options,
             moment,
+            zodiac_offset_deg: None,
             lagna_longitude,
             lagna_sign,
             lagna_nakshatra,
             lagna_vargas,
             points,
         })
+    }
+
+    /// Задаёт явный сдвиг сидерического зодиака (айанамшу) в градусах для
+    /// синтетических карт; `from_natal` берёт его из `NatalChart`.
+    ///
+    /// # Ошибки
+    ///
+    /// [`Error::Input`] с полем `vedic_chart.zodiac_offset_deg`, если значение
+    /// не конечно.
+    pub fn with_zodiac_offset_degrees(self, offset_deg: Option<f64>) -> Result<Self, Error> {
+        Ok(Self {
+            zodiac_offset_deg: normalize_offset(offset_deg)?,
+            ..self
+        })
+    }
+
+    /// Прикрепляет эфемеридные сведения (скорость, движение, широту,
+    /// расстояние) к уже имеющейся точке карты. Полезно для синтетических
+    /// карт и тестов Шадбалы.
+    ///
+    /// # Ошибки
+    ///
+    /// [`Error::Input`] с полем `vedic_chart.point`, если точки нет в карте,
+    /// либо с полями `vedic_point.*` при некорректных значениях.
+    pub fn with_point_ephemeris(
+        mut self,
+        point: ChartPoint,
+        ephemeris: PointEphemeris,
+    ) -> Result<Self, Error> {
+        let ephemeris = ephemeris.validated()?;
+        let target = self
+            .points
+            .iter_mut()
+            .find(|item| item.point == point)
+            .ok_or(Error::Input(InputError::InvalidValue {
+                field: "vedic_chart.point",
+                message: "point is missing in chart",
+            }))?;
+        target.latitude = ephemeris.latitude;
+        target.distance_au = ephemeris.distance_au;
+        target.speed_deg_per_day = ephemeris.speed_deg_per_day;
+        target.motion = ephemeris.motion;
+        Ok(self)
+    }
+
+    /// Сдвиг сидерического зодиака (айанамша) в градусах, если карта была
+    /// построена из `NatalChart` с сидерическим зодиаком.
+    #[must_use]
+    pub fn zodiac_offset_degrees(&self) -> Option<f64> {
+        self.zodiac_offset_deg
     }
 
     /// Использованные настройки.
@@ -453,12 +677,29 @@ fn graha_for_point(point: ChartPoint) -> Option<Graha> {
     }
 }
 
+fn normalize_offset(offset: Option<f64>) -> Result<Option<f64>, Error> {
+    match offset {
+        Some(value) => {
+            if !value.is_finite() {
+                return Err(Error::Input(InputError::NonFinite {
+                    field: "vedic_chart.zodiac_offset_deg",
+                }));
+            }
+            let normalized = value.rem_euclid(360.0);
+            Ok(Some(if normalized == 0.0 { 0.0 } else { normalized }))
+        }
+        None => Ok(None),
+    }
+}
+
 fn build_point(
     point: ChartPoint,
     longitude: EclipticLongitude,
+    ephemeris: PointEphemeris,
     lagna_sign: Sign,
     options: VedicOptions,
-) -> VedicPoint {
+) -> Result<VedicPoint, Error> {
+    let ephemeris = ephemeris.validated()?;
     let sign = longitude.sign();
     let lagna = u8::from(lagna_sign);
     let target = u8::from(sign);
@@ -477,7 +718,7 @@ fn build_point(
         None
     };
 
-    VedicPoint {
+    Ok(VedicPoint {
         point,
         longitude,
         sign,
@@ -487,7 +728,11 @@ fn build_point(
         graha,
         graha_drishti,
         rashi_drishti,
-    }
+        latitude: ephemeris.latitude,
+        distance_au: ephemeris.distance_au,
+        speed_deg_per_day: ephemeris.speed_deg_per_day,
+        motion: ephemeris.motion,
+    })
 }
 
 #[cfg(feature = "serde")]
@@ -508,6 +753,14 @@ struct VedicPointRaw {
     graha: genitura_core::serde_helpers::RequiredOption<Graha>,
     graha_drishti: [bool; 12],
     rashi_drishti: genitura_core::serde_helpers::RequiredOption<[bool; 12]>,
+    #[serde(default)]
+    latitude: Option<EclipticLatitude>,
+    #[serde(default)]
+    distance_au: Option<f64>,
+    #[serde(default)]
+    speed_deg_per_day: Option<f64>,
+    #[serde(default)]
+    motion: Option<Motion>,
 }
 
 #[cfg(feature = "serde")]
@@ -523,6 +776,10 @@ impl From<VedicPoint> for VedicPointRaw {
             graha: genitura_core::serde_helpers::RequiredOption(point.graha),
             graha_drishti: point.graha_drishti,
             rashi_drishti: genitura_core::serde_helpers::RequiredOption(point.rashi_drishti),
+            latitude: point.latitude,
+            distance_au: point.distance_au,
+            speed_deg_per_day: point.speed_deg_per_day,
+            motion: point.motion,
         }
     }
 }
@@ -599,6 +856,13 @@ impl TryFrom<VedicPointRaw> for VedicPoint {
                 }));
             }
         }
+        let ephemeris = PointEphemeris {
+            latitude: raw.latitude,
+            distance_au: raw.distance_au,
+            speed_deg_per_day: raw.speed_deg_per_day,
+            motion: raw.motion,
+        }
+        .validated()?;
         Ok(VedicPoint {
             point: raw.point,
             longitude: raw.longitude,
@@ -609,6 +873,10 @@ impl TryFrom<VedicPointRaw> for VedicPoint {
             graha,
             graha_drishti,
             rashi_drishti,
+            latitude: ephemeris.latitude,
+            distance_au: ephemeris.distance_au,
+            speed_deg_per_day: ephemeris.speed_deg_per_day,
+            motion: ephemeris.motion,
         })
     }
 }
@@ -620,6 +888,8 @@ struct VedicChartRaw {
     schema_version: u32,
     options: VedicOptions,
     moment: Moment,
+    #[serde(default)]
+    zodiac_offset_deg: Option<f64>,
     lagna_longitude: EclipticLongitude,
     lagna_sign: Sign,
     lagna_nakshatra: NakshatraPosition,
@@ -634,6 +904,7 @@ impl From<VedicChart> for VedicChartRaw {
             schema_version: VEDIC_CHART_SCHEMA_VERSION,
             options: chart.options,
             moment: chart.moment,
+            zodiac_offset_deg: chart.zodiac_offset_deg,
             lagna_longitude: chart.lagna_longitude,
             lagna_sign: chart.lagna_sign,
             lagna_nakshatra: chart.lagna_nakshatra,
@@ -694,9 +965,10 @@ impl TryFrom<VedicChartRaw> for VedicChart {
             let expected = build_point(
                 point.point(),
                 point.longitude(),
+                point.ephemeris(),
                 raw.lagna_sign,
                 raw.options,
-            );
+            )?;
             if expected != *point {
                 return Err(Error::Input(InputError::InvalidValue {
                     field: "vedic_chart.points",
@@ -713,6 +985,7 @@ impl TryFrom<VedicChartRaw> for VedicChart {
         Ok(VedicChart {
             options: raw.options,
             moment: raw.moment,
+            zodiac_offset_deg: normalize_offset(raw.zodiac_offset_deg)?,
             lagna_longitude: raw.lagna_longitude,
             lagna_sign: raw.lagna_sign,
             lagna_nakshatra: raw.lagna_nakshatra,

@@ -78,6 +78,7 @@ pub mod drishti;
 pub mod gochara;
 pub mod nakshatra;
 pub mod panchanga;
+pub mod shadbala;
 pub mod strength;
 pub mod sudarshana;
 pub mod sudarshana_dasha;
@@ -101,7 +102,7 @@ pub use ashtakavarga_shodhana::{
     occupied_signs_from_chart, shodhana, shodhana_from_chart, shodhya_pinda, shodhya_pindas,
     trikona_shodhana_row,
 };
-pub use chart::{VedicChart, VedicOptions, VedicPoint};
+pub use chart::{PointEphemeris, VedicChart, VedicOptions, VedicPoint};
 pub use dasha::{
     CharaAntardashaScheme, CharaCoLordRule, CharaDashaOptions, CharaDurationRule, CharaScheme,
     CoLordReason, DashaChecks, DashaLord, DashaOptions, DashaPeriod, DashaSeed, DashaSystem,
@@ -126,6 +127,13 @@ pub use nakshatra::{
 pub use panchanga::{
     Karana, Paksha, Panchanga, PanchangaOptions, Tithi, Yoga, panchanga, panchanga_from_longitudes,
     panchanga_from_longitudes_with_vara, panchanga_with_options, panchanga_with_vara,
+};
+pub use shadbala::{
+    CheshtaBala, CheshtaMotion, CheshtaSource, DrikAspect, DrikBala, DrikBalaScheme, KalaBala,
+    MissingCheshtaPolicy, MoolatrikonaScope, PlanetShadbala, SHADBALA_GRAHAS,
+    SHADBALA_REQUIRED_MINIMUM_VIRUPAS, SaptavargajaDignity, SaptavargajaPart, SaptavargajaScheme,
+    Shadbala, ShadbalaOptions, SthanaBala, VIRUPAS_PER_RUPA, VarshaMasaDinaHoraBala, YuddhaEvent,
+    YuddhaRule, required_minimum_virupas, shadbala,
 };
 pub use strength::{
     CoLordStrength, GrahaDignity, GrahaStrength, StrengthFactor, StrengthFactorKind,
