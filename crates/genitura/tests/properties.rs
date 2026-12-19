@@ -3333,11 +3333,24 @@ fn property_shodhana_pinda_and_strength_invariants() {
                 assert_eq!(result.sign(), sign);
                 assert_eq!(result.primary(), primary);
                 assert_eq!(result.co_lord(), co_lord);
-                let primary_total = result.primary_strength().total();
-                let co_total = result.co_lord_strength().total();
-                if primary_total >= co_total {
+                assert_eq!(result.primary_shadbala().unwrap().graha(), primary);
+                assert!(
+                    (result.primary_virupas() - result.primary_shadbala().unwrap().total_virupas())
+                        .abs()
+                        < 1e-9
+                );
+                assert!(
+                    (result.co_lord_virupas()
+                        - f64::from(result.co_lord_strength().total()) * 60.0)
+                        .abs()
+                        < 1e-9
+                );
+                let primary_total = result.primary_virupas();
+                let co_total = result.co_lord_virupas();
+                let diff = primary_total - co_total;
+                if diff >= -1e-9 {
                     assert_eq!(result.selected(), primary);
-                    assert_eq!(result.tie_broken(), primary_total == co_total);
+                    assert_eq!(result.tie_broken(), diff.abs() <= 1e-9);
                 } else {
                     assert_eq!(result.selected(), co_lord);
                     assert!(!result.tie_broken());

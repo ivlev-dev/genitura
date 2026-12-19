@@ -31,7 +31,11 @@
 //!   Уровни `1..=6`, по умолчанию 3.
 //! * **Йогини**: 8 йогинь с длительностями 1..8 лет (цикл 36 лет), старт
 //!   `r = (nak_number + 3) mod 8` (0 → 8), по умолчанию Санката = Rahu.
-//!   Уровни `1..=3`, по умолчанию 3.
+//!   При [`SankataLords::RahuFirstHalfKetuSecond`] 8-летняя Санката
+//!   раскладывается на два последовательных 4-летних корневых периода:
+//!   сначала `Graha(Rahu)`, затем `Graha(Ketu)`; у каждого свои антардаши по
+//!   стандартному циклу йогинь от слота Санкаты с длительностями
+//!   `4 · w / 36` лет. Уровни `1..=3`, по умолчанию 3.
 //! * **Чара-даша**: по умолчанию школа K.N. Rao — `CountMinusOne` (собственный
 //!   знак = 12), без коррекции достоинства, антардаши
 //!   `KnRaoNextSignLastOwn`, повтор длительностей во втором цикле.
@@ -39,10 +43,11 @@
 //!   групп по три знака (§8.4.1), а не наивной чётностью знака.
 //!   Соуправители Скорпиона/Водолея выбираются детерминированно по правилу
 //!   сильнейшего знака (§8.4.3/§13); выбор и причина сохраняются в периоде.
-//!   Антардаша-схема `Bphs51` — упрощённая: равные 12 частей, старт от
-//!   сильнейшего по занятости из MD-знака и 7-го от него, направление по
-//!   чётности знака; особые порядки для фиксированных/двойственных знаков
-//!   не реализованы и задокументированы как упрощение.
+//!   Антардаша-схема `Bphs51` — классическая BPHS 51.5–12: 12 равных
+//!   частей; старт от более занятого из MD-знака и 7-го от него; направление
+//!   вперёд для нечётного знака, назад для чётного; порядок зависит от типа
+//!   знака: подвижный — подряд, фиксированный — каждый 6-й знак (шаг 5),
+//!   двойственный — сам знак, кендры от него, кендры от 5-го и от 9-го.
 
 use std::array;
 use std::fmt;
@@ -454,8 +459,12 @@ pub enum SankataLords {
     /// Санката управляется Раху (default, BPHS).
     #[default]
     Rahu,
-    /// Первая половина — Раху, вторая — Кету. В API даш не поддерживается
-    /// (явная ошибка [`Error::Input`], `field = "yogini.sankata_lords"`).
+    /// Санката (8 лет) делится на две последовательные половины по 4 года:
+    /// первая — Раху, вторая — Кету. В дереве это два корневых периода
+    /// уровня 1 — [`DashaLord::Graha`] с `Graha::Rahu` и [`DashaLord::Graha`] с
+    /// `Graha::Ketu`; у каждого свои антардаши по
+    /// стандартному циклу йогинь от слота Санкаты с длительностями
+    /// `4 · w / 36` лет на йогиню.
     RahuFirstHalfKetuSecond,
 }
 
@@ -629,10 +638,12 @@ pub enum CharaAntardashaScheme {
     /// направлении от знака MD, сам знак MD — последний (default).
     #[default]
     KnRaoNextSignLastOwn,
-    /// Упрощённый BPHS 51: 12 равных частей; старт от более занятого из
-    /// знака MD и 7-го от него, направление по чётности знака MD (вперёд для
-    /// мужского/нечётного). Особые порядки фиксированных/двойственных знаков
-    /// не реализованы.
+    /// Классический BPHS 51.5–12: 12 равных частей. Старт — сама MD-раша
+    /// или 7-я от неё, что сильнее по занятости (при равенстве — MD-раша).
+    /// Направление: вперёд для нечётного знака, назад для чётного.
+    /// Порядок: подвижный знак — все 12 подряд; фиксированный — шаг через
+    /// 5 знаков (каждый 6-й включительно); двойственный — сам знак, кендры
+    /// от него, кендры от 5-го от него, кендры от 9-го от него.
     Bphs51,
 }
 
@@ -1821,22 +1832,19 @@ fn yogini_start_index(nakshatra: Nakshatra, rule: YoginiStartRule) -> usize {
 
 /// Строит дерево Йогини-даши (`vedic.md` §8.3).
 ///
+/// Поддерживаются оба варианта [`SankataLords`]: `Rahu` (обычный период
+/// Санкаты 8 лет) и `RahuFirstHalfKetuSecond` (два корневых периода по 4
+/// года: Раху, затем Кету, с собственными антардашами).
+///
 /// # Ошибки
 ///
 /// * [`Error::Input`] с `field = "dasha.moon"` — нет Луны в карте.
 /// * [`Error::Input`] с `field = "dasha.levels"` — уровни вне `1..=3`.
-/// * [`Error::Input`] с `field = "yogini.sankata_lords"` — выбран неподдерживаемый
-///   вариант `RahuFirstHalfKetuSecond`.
+/// * [`Error::Input`] с `field = "dasha.cycles"` — `cycles == 0`.
 /// * [`Error::Input`] с `field = "year_length"` — неподдерживаемая модель года.
 pub fn yogini_dasha(chart: &VedicChart, options: &YoginiOptions) -> Result<DashaTree, Error> {
     validate_levels(options.levels, 3)?;
     validate_cycles(options.cycles)?;
-    if options.sankata_lords != SankataLords::Rahu {
-        return Err(Error::Input(InputError::InvalidValue {
-            field: "yogini.sankata_lords",
-            message: "split Sankata lords (Rahu/Ketu halves) are not supported",
-        }));
-    }
     let year_days = options.year_length.days()?;
     let moon = chart_moon(chart)?;
     let nakshatra = moon.nakshatra();
@@ -1857,20 +1865,95 @@ pub fn yogini_dasha(chart: &VedicChart, options: &YoginiOptions) -> Result<Dasha
         .collect();
 
     let mut roots = Vec::new();
+    let split_sankata = options.sankata_lords == SankataLords::RahuFirstHalfKetuSecond;
     for cycle in 0..options.cycles {
         let cycle_start_jd = first_start_jd + f64::from(cycle) * cycle_days;
         let cycle_end_jd = first_start_jd + f64::from(cycle + 1) * cycle_days;
-        let cycle_roots = build_period_sequence(
-            &lords,
-            &years,
-            start_index,
-            f64::from(YOGINI_TOTAL_YEARS),
-            jd_from(cycle_start_jd)?,
-            jd_from(cycle_end_jd)?,
-            1,
-            options.levels,
-        )?;
-        roots.extend(cycle_roots);
+        if !split_sankata {
+            let cycle_roots = build_period_sequence(
+                &lords,
+                &years,
+                start_index,
+                f64::from(YOGINI_TOTAL_YEARS),
+                jd_from(cycle_start_jd)?,
+                jd_from(cycle_end_jd)?,
+                1,
+                options.levels,
+            )?;
+            roots.extend(cycle_roots);
+            continue;
+        }
+        let total_years = f64::from(YOGINI_TOTAL_YEARS);
+        let mut cursor_years: u32 = 0;
+        for offset in 0..8_usize {
+            let index = (start_index + offset) % 8;
+            if Yogini::ALL[index] == Yogini::Sankata {
+                let sankata_years = u32::from(Yogini::ALL[index].years());
+                let half_years = sankata_years / 2;
+                for half_lord in [Graha::Rahu, Graha::Ketu] {
+                    let start_jd = cycle_start_jd + f64::from(cursor_years) * year_days;
+                    let end_jd = cycle_start_jd + f64::from(cursor_years + half_years) * year_days;
+                    let start = jd_from(start_jd)?;
+                    let end = jd_from(end_jd)?;
+                    let children = if options.levels >= 2 {
+                        build_period_sequence(
+                            &lords,
+                            &years,
+                            index,
+                            total_years,
+                            start,
+                            end,
+                            2,
+                            options.levels,
+                        )?
+                    } else {
+                        Vec::new()
+                    };
+                    roots.push(DashaPeriod {
+                        lord: DashaLord::Graha(half_lord),
+                        level: 1,
+                        start,
+                        end,
+                        fraction: f64::from(half_years) / total_years,
+                        children,
+                        co_lord: None,
+                        co_lord_reason: None,
+                    });
+                    cursor_years += half_years;
+                }
+            } else {
+                let years_value = u32::from(years[index]);
+                let start_jd = cycle_start_jd + f64::from(cursor_years) * year_days;
+                let end_jd = cycle_start_jd + f64::from(cursor_years + years_value) * year_days;
+                let start = jd_from(start_jd)?;
+                let end = jd_from(end_jd)?;
+                let children = if options.levels >= 2 {
+                    build_period_sequence(
+                        &lords,
+                        &years,
+                        index,
+                        total_years,
+                        start,
+                        end,
+                        2,
+                        options.levels,
+                    )?
+                } else {
+                    Vec::new()
+                };
+                roots.push(DashaPeriod {
+                    lord: lords[index],
+                    level: 1,
+                    start,
+                    end,
+                    fraction: f64::from(years_value) / total_years,
+                    children,
+                    co_lord: None,
+                    co_lord_reason: None,
+                });
+                cursor_years += years_value;
+            }
+        }
     }
 
     let clip = options.first_period_mode == FirstPeriodMode::ClipAtBirth;
@@ -2151,6 +2234,36 @@ fn evaluate_chara_sign(
     }
 }
 
+fn bphs51_antardasha_order(parent_sign: Sign, occupancy: &[u8; 12]) -> [Sign; 12] {
+    let parent_index = sign_index(parent_sign);
+    let seventh = sign_from_index((parent_index + 6) % 12);
+    let start =
+        if occupancy[usize::from(sign_index(seventh))] > occupancy[usize::from(parent_index)] {
+            seventh
+        } else {
+            parent_sign
+        };
+    let start_index = i16::from(sign_index(start));
+    // BPHS 51.6/9: нечётный (мужской) знак — вперёд, чётный — назад.
+    let direction: i16 = if sign_index(start) % 2 == 0 { 1 } else { -1 };
+    // BPHS 51.7–8: порядок зависит от типа знака (подвижный/фиксированный/
+    // двойственный); +6 сохраняет и тип, и чётность, поэтому тип start
+    // совпадает с типом MD-знака.
+    // * подвижный (0): подряд 0..11;
+    // * фиксированный (1): каждый 6-й включительно = шаг 5;
+    // * двойственный (2): сам знак, кендры от него (3,6,9), кендры от 5-го
+    //   (4+{0,3,6,9} = 4,7,10,13), кендры от 9-го (8+{0,3,6,9} = 8,11,14,17).
+    let offsets: [i16; 12] = match sign_index(start) % 3 {
+        0 => [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        1 => [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55],
+        _ => [0, 3, 6, 9, 4, 7, 10, 13, 8, 11, 14, 17],
+    };
+    array::from_fn(|step| {
+        let index = (start_index + direction * offsets[step]).rem_euclid(12);
+        sign_from_index(u8::try_from(index).expect("index fits in u8"))
+    })
+}
+
 fn chara_antardasha_order(
     parent_sign: Sign,
     occupancy: &[u8; 12],
@@ -2171,26 +2284,7 @@ fn chara_antardasha_order(
                 sign_from_index(u8::try_from(index).expect("index fits in u8"))
             })
         }
-        CharaAntardashaScheme::Bphs51 => {
-            let seventh = sign_from_index((parent_index + 6) % 12);
-            let start = if occupancy[usize::from(sign_index(seventh))]
-                > occupancy[usize::from(parent_index)]
-            {
-                seventh
-            } else {
-                parent_sign
-            };
-            let start_index = sign_index(start);
-            let direction: i16 = if sign_index(parent_sign) % 2 == 0 {
-                1
-            } else {
-                -1
-            };
-            array::from_fn(|step| {
-                let index = (i16::from(start_index) + direction * step as i16).rem_euclid(12);
-                sign_from_index(u8::try_from(index).expect("index fits in u8"))
-            })
-        }
+        CharaAntardashaScheme::Bphs51 => bphs51_antardasha_order(parent_sign, occupancy),
     }
 }
 
@@ -2551,12 +2645,6 @@ impl TryFrom<YoginiOptionsRaw> for YoginiOptions {
     type Error = Error;
 
     fn try_from(raw: YoginiOptionsRaw) -> Result<Self, Self::Error> {
-        if raw.sankata_lords != SankataLords::Rahu {
-            return Err(Error::Input(InputError::InvalidValue {
-                field: "yogini.sankata_lords",
-                message: "split Sankata lords are not supported",
-            }));
-        }
         validate_levels(raw.levels, 3)?;
         validate_cycles(raw.cycles)?;
         Ok(YoginiOptions {
@@ -3033,7 +3121,13 @@ impl TryFrom<DashaTreeRaw> for DashaTree {
         }
         let periods_per_cycle: usize = match raw.system {
             DashaSystem::Vimshottari => 9,
-            DashaSystem::Yogini => 8,
+            DashaSystem::Yogini => {
+                if raw.options.yogini.sankata_lords == SankataLords::RahuFirstHalfKetuSecond {
+                    9
+                } else {
+                    8
+                }
+            }
             DashaSystem::Chara => 12,
         };
         let expected_roots = usize::from(cycles) * periods_per_cycle;
@@ -3042,6 +3136,47 @@ impl TryFrom<DashaTreeRaw> for DashaTree {
                 "dasha_tree.roots",
                 "root count does not match cycles",
             ));
+        }
+        if raw.system == DashaSystem::Yogini {
+            let split = raw.options.yogini.sankata_lords == SankataLords::RahuFirstHalfKetuSecond;
+            for group_index in 0..usize::from(cycles) {
+                let start = group_index * periods_per_cycle;
+                let group = &raw.roots[start..start + periods_per_cycle];
+                if split {
+                    let rahu_index = group
+                        .iter()
+                        .position(|root| root.lord == DashaLord::Graha(Graha::Rahu));
+                    let ketu_index = group
+                        .iter()
+                        .position(|root| root.lord == DashaLord::Graha(Graha::Ketu));
+                    let has_sankata_yogini = group
+                        .iter()
+                        .any(|root| root.lord == DashaLord::Yogini(Yogini::Sankata));
+                    if has_sankata_yogini
+                        || rahu_index.is_none()
+                        || ketu_index != rahu_index.map(|index| index + 1)
+                    {
+                        return Err(invalid_dasha(
+                            "dasha_tree.roots",
+                            "split Sankata requires consecutive Rahu and Ketu root halves",
+                        ));
+                    }
+                } else {
+                    let has_graha_root = group
+                        .iter()
+                        .any(|root| matches!(root.lord, DashaLord::Graha(_)));
+                    let sankata_count = group
+                        .iter()
+                        .filter(|root| root.lord == DashaLord::Yogini(Yogini::Sankata))
+                        .count();
+                    if has_graha_root || sankata_count != 1 {
+                        return Err(invalid_dasha(
+                            "dasha_tree.roots",
+                            "Yogini tree without split must contain one Sankata root per cycle",
+                        ));
+                    }
+                }
+            }
         }
         if let DashaSeed::Chara { lagna_sign } = raw.seed {
             if raw.roots[0].lord() != DashaLord::Sign(lagna_sign) {

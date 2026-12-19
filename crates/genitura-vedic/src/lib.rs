@@ -5,8 +5,9 @@
 //! сидерической `NatalChart`, а также прогнозный слой v0.3 — даши
 //! ([`mod@dasha`]), гочара ([`mod@gochara`]) и Аштакаварга
 //! ([`mod@ashtakavarga`]). Шодхана/шодхья-пинда Аштакаварги вынесены в
-//! [`mod@ashtakavarga_shodhana`], а упрощённый движок силы для выбора
-//! соуправителей — в [`mod@strength`].
+//! [`mod@ashtakavarga_shodhana`], а движок силы для выбора соуправителей
+//! (полная Шадбала планеты против явной вирупа-оценки узла) — в
+//! [`mod@strength`].
 //!
 //! Астрономия (эфемериды, айанамша, тропический/сидерический зодиак, дома)
 //! не дублируется: ведические правила применяются к готовым сидерическим
@@ -136,8 +137,9 @@ pub use shadbala::{
     YuddhaRule, required_minimum_virupas, shadbala,
 };
 pub use strength::{
-    CoLordStrength, GrahaDignity, GrahaStrength, StrengthFactor, StrengthFactorKind,
-    StrengthReason, co_lord_strength, graha_strength,
+    CoLordStrength, GrahaDignity, GrahaStrength, NODE_VIRUPAS_PER_POINT, StrengthFactor,
+    StrengthFactorKind, StrengthReason, co_lord_strength, co_lord_strength_with_options,
+    graha_strength,
 };
 pub use sudarshana::{SudarshanaChart, SudarshanaPoint, SudarshanaWheel, sudarshana_chart};
 pub use sudarshana_dasha::{

@@ -10,18 +10,24 @@
 //! Скорпион и Водолей имеют соуправителей (Марс/Кету и Сатурн/Раху); выбор
 //! задаётся [`CoLordPolicy`]. По умолчанию используются основные управители
 //! (`PrimaryOnly`: Марс и Сатурн). Политика [`CoLordPolicy::Stronger`]
-//! сравнивает соуправителей упрощённым движком силы
-//! ([`crate::strength::co_lord_strength`]) и требует [`VedicChart`]: чистая
+//! сравнивает соуправителей движком силы
+//! ([`crate::strength::co_lord_strength_with_options`]): для планетного
+//! управителя (Марс/Сатурн) используется полная Шадбала, для узла
+//! (Кету/Раху) — явно приведённая к вирупам знаковая оценка
+//! ([`crate::strength::NODE_VIRUPAS_PER_POINT`]). Опции Шадбалы задаются
+//! [`ArudhaOptions::with_shadbala_options`]; по умолчанию —
+//! [`ShadbalaOptions::default`]. Политика требует [`VedicChart`]: чистая
 //! функция [`arudha_padas_from_graha_signs`] без домов/аспектов возвращает
 //! [`Error::Input`] с полем `arudha.co_lord_policy`, а [`arudha_padas`]
-//! применяет движок. При равенстве баллов детерминированно выбирается
+//! применяет движок. При равенстве вируп детерминированно выбирается
 //! основной управитель (Марс/Сатурн).
 
 use genitura_core::{Error, HouseNumber, InputError, Sign};
 
 use crate::chart::VedicChart;
 use crate::drishti::Graha;
-use crate::strength::co_lord_strength;
+use crate::shadbala::ShadbalaOptions;
+use crate::strength::co_lord_strength_with_options;
 use crate::{sign_from_index, sign_index};
 
 /// Режим расчёта арудха-пад (`vedic.md` §4.4).
@@ -56,9 +62,11 @@ pub enum CoLordPolicy {
         /// Управитель Водолея.
         aquarius: Graha,
     },
-    /// Выбор сильнейшего соуправителя по упрощённому движку силы
-    /// ([`crate::strength::co_lord_strength`]; при равенстве — основной
-    /// управитель). Работает в [`arudha_padas`] по [`VedicChart`]; в
+    /// Выбор сильнейшего соуправителя движком силы
+    /// ([`crate::strength::co_lord_strength_with_options`]): полная Шадбала
+    /// для планеты (Марс/Сатурн) против приведённой к вирупам знаковой
+    /// оценки узла (Кету/Раху); при равенстве — основной управитель.
+    /// Работает в [`arudha_padas`] по [`VedicChart`]; в
     /// [`arudha_padas_from_graha_signs`] без домов/аспектов возвращает
     /// [`Error::Input`] с полем `arudha.co_lord_policy`.
     Stronger,
@@ -68,13 +76,18 @@ pub enum CoLordPolicy {
 ///
 /// Поля приватные; используйте [`Default`]/[`ArudhaOptions::new`] и
 /// `with_*`-сеттеры.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct ArudhaOptions {
     mode: ArudhaMode,
     co_lord_policy: CoLordPolicy,
     apply_exception: bool,
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    shadbala_options: Option<ShadbalaOptions>,
 }
 
 impl Default for ArudhaOptions {
@@ -83,6 +96,7 @@ impl Default for ArudhaOptions {
             mode: ArudhaMode::Sign,
             co_lord_policy: CoLordPolicy::PrimaryOnly,
             apply_exception: true,
+            shadbala_options: None,
         }
     }
 }
@@ -139,6 +153,33 @@ impl ArudhaOptions {
     pub fn with_exception(mut self, apply_exception: bool) -> Self {
         self.apply_exception = apply_exception;
         self
+    }
+
+    /// Явные опции Шадбалы для [`CoLordPolicy::Stronger`] (`None` — использовать
+    /// [`ShadbalaOptions::default`]).
+    #[must_use]
+    pub fn shadbala_options(self) -> Option<ShadbalaOptions> {
+        self.shadbala_options
+    }
+
+    /// Задаёт опции Шадбалы для [`CoLordPolicy::Stronger`].
+    #[must_use]
+    pub fn with_shadbala_options(mut self, shadbala_options: ShadbalaOptions) -> Self {
+        self.shadbala_options = Some(shadbala_options);
+        self
+    }
+
+    /// Сбрасывает опции Шадбалы на [`ShadbalaOptions::default`].
+    #[must_use]
+    pub fn without_shadbala_options(mut self) -> Self {
+        self.shadbala_options = None;
+        self
+    }
+
+    /// Эффективные опции Шадбалы: заданные или [`ShadbalaOptions::default`].
+    #[must_use]
+    pub fn effective_shadbala_options(self) -> ShadbalaOptions {
+        self.shadbala_options.unwrap_or_default()
     }
 }
 
@@ -296,14 +337,21 @@ fn primary_lord(sign: Sign) -> Result<Graha, Error> {
     Ok(lord)
 }
 
-fn stronger_lord(sign: Sign, chart: Option<&VedicChart>) -> Result<Graha, Error> {
+fn stronger_lord(
+    sign: Sign,
+    chart: Option<&VedicChart>,
+    options: ArudhaOptions,
+) -> Result<Graha, Error> {
     let Some(chart) = chart else {
         return Err(Error::Input(InputError::InvalidValue {
             field: "arudha.co_lord_policy",
             message: "CoLordPolicy::Stronger requires VedicChart; use arudha_padas",
         }));
     };
-    Ok(co_lord_strength(chart, sign)?.selected())
+    Ok(
+        co_lord_strength_with_options(chart, sign, &options.effective_shadbala_options())?
+            .selected(),
+    )
 }
 
 fn resolve_lord(
@@ -316,13 +364,13 @@ fn resolve_lord(
             CoLordPolicy::PrimaryOnly => Ok((Graha::Mars, true)),
             CoLordPolicy::KetuRahu => Ok((Graha::Ketu, true)),
             CoLordPolicy::Explicit { scorpio, .. } => Ok((scorpio, true)),
-            CoLordPolicy::Stronger => Ok((stronger_lord(sign, chart)?, true)),
+            CoLordPolicy::Stronger => Ok((stronger_lord(sign, chart, options)?, true)),
         },
         Sign::Aquarius => match options.co_lord_policy {
             CoLordPolicy::PrimaryOnly => Ok((Graha::Saturn, true)),
             CoLordPolicy::KetuRahu => Ok((Graha::Rahu, true)),
             CoLordPolicy::Explicit { aquarius, .. } => Ok((aquarius, true)),
-            CoLordPolicy::Stronger => Ok((stronger_lord(sign, chart)?, true)),
+            CoLordPolicy::Stronger => Ok((stronger_lord(sign, chart, options)?, true)),
         },
         _ => Ok((primary_lord(sign)?, false)),
     }
@@ -425,7 +473,8 @@ pub fn arudha_padas_from_graha_signs(
 /// узлов (средние и истинные), используется первый в каноническом порядке
 /// точек (средние узлы). Для Скорпиона/Водолея применяется
 /// [`ArudhaOptions::co_lord_policy`], включая [`CoLordPolicy::Stronger`] по
-/// движку [`crate::strength::co_lord_strength`].
+/// движку [`crate::strength::co_lord_strength_with_options`] (Шадбала против
+/// узловой вирупа-оценки; опции — [`ArudhaOptions::effective_shadbala_options`]).
 pub fn arudha_padas(chart: &VedicChart, options: &ArudhaOptions) -> Result<ArudhaPadas, Error> {
     let mut lookup: [Option<Sign>; 9] = [None; 9];
     for point in chart.points() {

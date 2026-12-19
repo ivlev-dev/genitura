@@ -381,18 +381,24 @@ fn yogini_options_errors_and_no_offset_rule() {
             ..
         })
     ));
-    let error = yogini_dasha(
+    // Раздельная Санката: 8 лет = 4 года Раху + 4 года Кету (9 корней цикла).
+    // Для Ашвини старт — Бхрамари (4), Бхадрика (5), Улка (6), Сиддха (7),
+    // затем Санката двумя половинами: Раху (4 года) и Кету (4 года).
+    let split = yogini_dasha(
         &chart,
-        &YoginiOptions::new().with_sankata_lords(SankataLords::RahuFirstHalfKetuSecond),
+        &YoginiOptions::new()
+            .with_sankata_lords(SankataLords::RahuFirstHalfKetuSecond)
+            .with_levels(1),
     )
-    .expect_err("split sankata");
-    assert!(matches!(
-        error,
-        Error::Input(InputError::InvalidValue {
-            field: "yogini.sankata_lords",
-            ..
-        })
-    ));
+    .expect("split sankata");
+    assert_eq!(split.roots().len(), 9);
+    assert_eq!(split.roots()[4].lord().graha(), Some(Graha::Rahu));
+    assert_eq!(split.roots()[4].lord().yogini(), None);
+    assert_eq!(split.roots()[5].lord().graha(), Some(Graha::Ketu));
+    assert_eq!(split.roots()[5].lord().yogini(), None);
+    assert_close(split.roots()[4].duration_days(), 4.0 * 365.25);
+    assert_close(split.roots()[5].duration_days(), 4.0 * 365.25);
+    assert!(split.checks().valid());
     let tree = yogini_dasha(
         &chart,
         &YoginiOptions::new()
@@ -661,8 +667,9 @@ fn chara_options_direction_dignity_and_cycles() {
     assert_close(complement.roots()[12].duration_days(), 3.0 * 365.25);
     assert!(complement.checks().valid());
 
-    // Упрощённый BPHS 51: Aries занят 2 планетами, 7-й Libra пуст -> старт
-    // с Aries, вперёд; первая AD — Aries (а не Taurus, как у K.N. Rao).
+    // BPHS 51: Aries занят 2 планетами, 7-й Libra пуст -> старт с Aries,
+    // вперёд; подвижный знак идёт подряд, первая AD — Aries (а не Taurus,
+    // как у K.N. Rao).
     let bphs = genitura::vedic::chara_dasha(
         &chart,
         &CharaDashaOptions::new().with_antardasha_scheme(CharaAntardashaScheme::Bphs51),

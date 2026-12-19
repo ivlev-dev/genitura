@@ -6,9 +6,10 @@ use genitura_core::{
 };
 use genitura_time::{AmbiguityPolicy, CivilDateTime, Moment, TimeZone};
 use genitura_vedic::{
-    ArudhaOptions, CoLordPolicy, Graha, GrahaDignity, StrengthFactorKind, StrengthReason,
-    VedicChart, VedicOptions, arudha_padas, arudha_padas_from_graha_signs, co_lord_strength,
-    graha_strength,
+    ArudhaOptions, CoLordPolicy, Graha, GrahaDignity, NODE_VIRUPAS_PER_POINT, SaptavargajaScheme,
+    ShadbalaOptions, StrengthFactorKind, StrengthReason, VedicChart, VedicOptions, arudha_padas,
+    arudha_padas_from_graha_signs, co_lord_strength, co_lord_strength_with_options, graha_strength,
+    shadbala,
 };
 
 fn longitude(degrees: f64) -> EclipticLongitude {
@@ -262,8 +263,18 @@ fn co_lord_selection_stronger_and_tie_break() {
     assert_eq!(scorpio.sign(), Sign::Scorpio);
     assert_eq!(scorpio.primary(), Graha::Mars);
     assert_eq!(scorpio.co_lord(), Graha::Ketu);
+    // Упрощённое разложение сохранено для обратной совместимости.
     assert_eq!(scorpio.primary_strength().total(), 9);
     assert_eq!(scorpio.co_lord_strength().total(), -7);
+    // Сравнение идёт по вирупам: полная Шадбала Марса против узловой
+    // знаковой оценки Кету, пересчитанной по NODE_VIRUPAS_PER_POINT = 60.
+    let full = shadbala(&chart_a, &ShadbalaOptions::default()).expect("shadbala");
+    let mars_total = full.planet(Graha::Mars).unwrap().total_virupas();
+    assert_eq!(scorpio.primary_shadbala().unwrap().graha(), Graha::Mars);
+    assert!((scorpio.primary_shadbala().unwrap().total_virupas() - mars_total).abs() < 1e-9);
+    assert!((scorpio.primary_virupas() - mars_total).abs() < 1e-9);
+    assert!((scorpio.co_lord_virupas() - (-7.0 * NODE_VIRUPAS_PER_POINT)).abs() < 1e-9);
+    assert!((mars_total - 331.459_523_809_523_8).abs() < 1e-6);
     assert_eq!(scorpio.selected(), Graha::Mars);
     assert!(!scorpio.tie_broken());
 
@@ -272,32 +283,59 @@ fn co_lord_selection_stronger_and_tie_break() {
     assert_eq!(aquarius.co_lord(), Graha::Rahu);
     assert_eq!(aquarius.primary_strength().total(), 9);
     assert_eq!(aquarius.co_lord_strength().total(), -10);
+    let saturn_total = full.planet(Graha::Saturn).unwrap().total_virupas();
+    assert!((aquarius.primary_virupas() - saturn_total).abs() < 1e-9);
+    assert!((saturn_total - 481.154_761_904_761_9).abs() < 1e-6);
+    assert!((aquarius.co_lord_virupas() - (-10.0 * NODE_VIRUPAS_PER_POINT)).abs() < 1e-9);
     assert_eq!(aquarius.selected(), Graha::Saturn);
     assert!(!aquarius.tie_broken());
 
     let chart_b = chart_b_co_lords_win();
+    let full_b = shadbala(&chart_b, &ShadbalaOptions::default()).expect("shadbala b");
     let scorpio_b = co_lord_strength(&chart_b, Sign::Scorpio).expect("scorpio b");
     assert_eq!(scorpio_b.primary_strength().total(), -9);
     assert_eq!(scorpio_b.co_lord_strength().total(), 9);
+    assert!(
+        (scorpio_b.primary_virupas() - full_b.planet(Graha::Mars).unwrap().total_virupas()).abs()
+            < 1e-9
+    );
+    assert!((scorpio_b.co_lord_virupas() - 9.0 * NODE_VIRUPAS_PER_POINT).abs() < 1e-9);
     assert_eq!(scorpio_b.selected(), Graha::Ketu);
     assert!(!scorpio_b.tie_broken());
 
+    // Полная Шадбала Сатурна (дебитация в Овне, но 388 вируп) сильнее
+    // узловой оценки Раху (свой знак, 6 баллов = 360 вируп), поэтому
+    // выбор отличается от упрощённой модели (раньше побеждал Раху).
     let aquarius_b = co_lord_strength(&chart_b, Sign::Aquarius).expect("aquarius b");
     assert_eq!(aquarius_b.primary_strength().total(), -2);
     assert_eq!(aquarius_b.co_lord_strength().total(), 6);
-    assert_eq!(aquarius_b.selected(), Graha::Rahu);
+    let saturn_b = full_b.planet(Graha::Saturn).unwrap().total_virupas();
+    assert!((aquarius_b.primary_virupas() - saturn_b).abs() < 1e-9);
+    assert!((saturn_b - 387.988_095_238_095_24).abs() < 1e-6);
+    assert!((aquarius_b.co_lord_virupas() - 6.0 * NODE_VIRUPAS_PER_POINT).abs() < 1e-9);
+    assert_eq!(aquarius_b.selected(), Graha::Saturn);
     assert!(!aquarius_b.tie_broken());
 
-    // Равенство: Марс и Кету в Весах, Лагна Овен (7-й дом), обе — нейтрал.
-    let tie_chart = chart_from_sign_map(
+    // Явные опции Шадбалы передаются и влияют на итоговую вирупа-шкалу.
+    let alt_shadbala = ShadbalaOptions::new().with_saptavargaja_scheme(SaptavargajaScheme::Sripati);
+    let alt = co_lord_strength_with_options(&chart_a, Sign::Scorpio, &alt_shadbala)
+        .expect("alt shadbala");
+    let expected_alt = shadbala(&chart_a, &alt_shadbala)
+        .expect("alt shadbala direct")
+        .planet(Graha::Mars)
+        .unwrap()
+        .total_virupas();
+    assert!((alt.primary_virupas() - expected_alt).abs() < 1e-9);
+    assert!((alt.primary_virupas() - scorpio.primary_virupas()).abs() > 1e-6);
+
+    // Неполная карта (есть Марс и Кету, нет остальных семи грах): Шадбала
+    // требует все семь планет от Солнца до Сатурна.
+    let incomplete = chart_from_sign_map(
         Sign::Aries,
         &[(Graha::Mars, Sign::Libra), (Graha::Ketu, Sign::Libra)],
     );
-    let tie = co_lord_strength(&tie_chart, Sign::Scorpio).expect("tie");
-    assert_eq!(tie.primary_strength().total(), 3);
-    assert_eq!(tie.co_lord_strength().total(), 3);
-    assert_eq!(tie.selected(), Graha::Mars);
-    assert!(tie.tie_broken());
+    let error = co_lord_strength(&incomplete, Sign::Scorpio).expect_err("missing shadbala grahas");
+    assert_invalid_field(error, "shadbala.graha");
 
     // Сила соуправителей определена только для Скорпиона и Водолея.
     let error = co_lord_strength(&chart_a, Sign::Aries).expect_err("not co-lord sign");
@@ -329,16 +367,62 @@ fn arudha_stronger_uses_strength_engine_and_is_deterministic() {
     let padas_b = arudha_padas(&chart_b, &stronger).expect("stronger chart b");
     let padas_b_again = arudha_padas(&chart_b, &stronger).expect("deterministic b");
     assert_eq!(padas_b, padas_b_again);
-    let padas_ketu_rahu = arudha_padas(&chart_b, &ketu_rahu).expect("jaimini");
-    assert_eq!(padas_b, padas_ketu_rahu);
-    // Лагна Лев: Скорпион — 4-й дом, Водолей — 7-й.
+    // Лагна Лев: Скорпион — 4-й дом, Водолей — 7-й. Кету (9 баллов = 540
+    // вируп) сильнее Марса (Шадбала ~360.6), а Сатурн (Шадбала ~388.0)
+    // сильнее Раху (6 баллов = 360 вируп).
     assert_eq!(
         padas_b.lord_used(HouseNumber::new(4).unwrap()),
         Some(Graha::Ketu)
     );
     assert_eq!(
         padas_b.lord_used(HouseNumber::new(7).unwrap()),
+        Some(Graha::Saturn)
+    );
+    let padas_b_expected = arudha_padas(
+        &chart_b,
+        &ArudhaOptions::new().with_co_lord_policy(CoLordPolicy::Explicit {
+            scorpio: Graha::Ketu,
+            aquarius: Graha::Saturn,
+        }),
+    )
+    .expect("explicit expected");
+    assert_eq!(padas_b, padas_b_expected);
+    let padas_ketu_rahu = arudha_padas(&chart_b, &ketu_rahu).expect("jaimini");
+    assert_ne!(padas_b, padas_ketu_rahu);
+    assert_eq!(
+        padas_ketu_rahu.lord_used(HouseNumber::new(7).unwrap()),
         Some(Graha::Rahu)
+    );
+
+    // Опции Шадбалы в ArudhaOptions: по умолчанию None -> default().
+    let default_options = ArudhaOptions::new();
+    assert_eq!(default_options.shadbala_options(), None);
+    assert_eq!(
+        default_options.effective_shadbala_options(),
+        ShadbalaOptions::default()
+    );
+    let alt = ShadbalaOptions::new().with_mercury_benefic(false);
+    let with_options = ArudhaOptions::new()
+        .with_co_lord_policy(CoLordPolicy::Stronger)
+        .with_shadbala_options(alt);
+    assert_eq!(with_options.shadbala_options(), Some(alt));
+    assert_eq!(with_options.effective_shadbala_options(), alt);
+    assert_eq!(
+        with_options.without_shadbala_options().shadbala_options(),
+        None
+    );
+    let padas_alt = arudha_padas(&chart_a, &with_options).expect("alt arudha options");
+    let expected_scorpio =
+        co_lord_strength_with_options(&chart_a, Sign::Scorpio, &alt).expect("scorpio alt");
+    let expected_aquarius =
+        co_lord_strength_with_options(&chart_a, Sign::Aquarius, &alt).expect("aquarius alt");
+    assert_eq!(
+        padas_alt.lord_used(HouseNumber::new(8).unwrap()),
+        Some(expected_scorpio.selected())
+    );
+    assert_eq!(
+        padas_alt.lord_used(HouseNumber::new(11).unwrap()),
+        Some(expected_aquarius.selected())
     );
 
     // Чистая функция без карты по-прежнему отказывает для Stronger.
@@ -439,6 +523,48 @@ mod serde_tests {
             padas.lord_used(HouseNumber::new(11).unwrap()),
             Some(Graha::Saturn)
         );
+
+        // ArudhaOptions: новые опции Шадбалы сериализуются и roundtrip-ятся,
+        // старый JSON без поля shadbala_options совместим.
+        let alt = ShadbalaOptions::new().with_mercury_benefic(false);
+        let options = ArudhaOptions::new()
+            .with_co_lord_policy(CoLordPolicy::Stronger)
+            .with_shadbala_options(alt);
+        assert_roundtrip(&options);
+        let legacy: ArudhaOptions = serde_json::from_str(
+            r#"{"mode":"Sign","co_lord_policy":"PrimaryOnly","apply_exception":true}"#,
+        )
+        .expect("legacy ArudhaOptions");
+        assert_eq!(legacy, ArudhaOptions::new());
+        assert_eq!(legacy.shadbala_options(), None);
+
+        // CoLordStrength: старый JSON без полей Шадбалы совместим и
+        // использует явный fallback (упрощённая шкала * 60).
+        let mut legacy_co_lord = serde_json::to_value(&co_lord).unwrap();
+        for key in ["primary_shadbala", "primary_virupas", "co_lord_virupas"] {
+            legacy_co_lord.as_object_mut().unwrap().remove(key);
+        }
+        let restored: genitura_vedic::CoLordStrength =
+            serde_json::from_value(legacy_co_lord).expect("legacy CoLordStrength");
+        assert!(restored.primary_shadbala().is_none());
+        assert_eq!(restored.selected(), Graha::Mars);
+        assert!((restored.primary_virupas() - 9.0 * NODE_VIRUPAS_PER_POINT).abs() < 1e-9);
+        assert!((restored.co_lord_virupas() - (-7.0 * NODE_VIRUPAS_PER_POINT)).abs() < 1e-9);
+
+        // Негативные serde-кейсы CoLordStrength: неверный select/tie и
+        // несовпадение primary_virupas с встроенной Шадбалой.
+        let mut bad = serde_json::to_value(&co_lord).unwrap();
+        bad["selected"] = json!("Ketu");
+        assert!(serde_json::from_value::<genitura_vedic::CoLordStrength>(bad).is_err());
+        let mut bad = serde_json::to_value(&co_lord).unwrap();
+        bad["tie_broken"] = json!(true);
+        assert!(serde_json::from_value::<genitura_vedic::CoLordStrength>(bad).is_err());
+        let mut bad = serde_json::to_value(&co_lord).unwrap();
+        bad["primary_virupas"] = json!(1.0);
+        assert!(serde_json::from_value::<genitura_vedic::CoLordStrength>(bad).is_err());
+        let mut bad = serde_json::to_value(&co_lord).unwrap();
+        bad["sign"] = json!("Aries");
+        assert!(serde_json::from_value::<genitura_vedic::CoLordStrength>(bad).is_err());
 
         // Негативные serde-кейсы.
         let mut value = serde_json::to_value(&mars).unwrap();

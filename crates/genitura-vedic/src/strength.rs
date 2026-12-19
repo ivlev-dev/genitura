@@ -1,69 +1,86 @@
-//! Прозрачный упрощённый движок силы грах для выбора соуправителей
-//! Скорпиона (Марс/Кету) и Водолея (Сатурн/Раху) (`vedic.md` §4.3–4.4).
+//! Прозрачный движок силы грах для выбора соуправителей Скорпиона
+//! (Марс/Кету) и Водолея (Сатурн/Раху) (`vedic.md` §4.3–4.4).
 //!
-//! # Алгоритм
+//! # Два слоя силы
 //!
-//! Полная Шадбала в этом слое не реализуется: `VedicChart` не хранит
-//! скорость/ретроградность, сожжение, часовую силу и прочие компоненты
-//! Шадбалы. Вместо этого используется **аддитивная прозрачная оценка** из
-//! трёх факторов, доступных из `VedicChart`:
+//! 1. **Упрощённая знаковая оценка** ([`graha_strength`]) — аддитивная
+//!    прозрачная оценка из трёх факторов, доступных из `VedicChart`:
 //!
-//! 1. **Достоинство в знаке** (`Dignity`, `vedic.md` §4.3, BPHS 3/26):
-//!    - экзальтация `+6`;
-//!    - мулатрикона `+5`;
-//!    - собственный знак `+4`;
-//!    - друг `+2`;
-//!    - нейтрал `0`;
-//!    - враг `−2`;
-//!    - дебитация `−6`.
+//!    1. **Достоинство в знаке** (`Dignity`, `vedic.md` §4.3, BPHS 3/26):
+//!       экзальтация `+6`, мулатрикона `+5`, собственный знак `+4`,
+//!       друг `+2`, нейтрал `0`, враг `−2`, дебитация `−6`. Достоинство
+//!       определяется по знаку (без градусных подынтервалов мулатриконы).
+//!       Приоритет: экзальтация → дебитация → мулатрикона → собственный знак
+//!       → естественная дружба с управителем знака. Для узлов: Раху —
+//!       экзальтация Телец, дебитация Скорпион, собственный (со-)знак
+//!       Водолей; Кету — экзальтация Скорпион, дебитация Телец, собственный
+//!       (со-)знак Скорпион. Естественные отношения узлов зафиксированы
+//!       внутренней таблицей `natural_relation` (Раху: друзья Меркурий,
+//!       Венера, Сатурн; нейтралы Марс, Юпитер; враги Солнце, Луна. Кету:
+//!       друзья Солнце, Марс, Юпитер; нейтралы Меркурий, Венера; враги Луна,
+//!       Сатурн).
+//!    2. **Положение в доме** (`House`, целознаковые дома от Лагны):
+//!       1-й `+5`, 5-й/9-й `+4`, 3-й/11-й `+1`, 4-й/7-й/10-й `+3`, 2-й `0`,
+//!       6-й/8-й/12-й `−3`.
+//!    3. **Аспекты к знаку** (`Aspects`): учитываются граха-дришти
+//!       присутствующих в карте грах; каждый естественно благотворный
+//!       аспект (Луна, Меркурий, Юпитер, Венера) даёт `+1`, каждый
+//!       естественно вредительный (Солнце, Марс, Сатурн, Раху, Кету) — `−1`.
+//!       Дубли узлов схлопываются до первой точки в каноническом порядке.
 //!
-//!    Достоинство определяется по знаку (без градусных подынтервалов
-//!    мулатриконы). Приоритет: экзальтация → дебитация → мулатрикона →
-//!    собственный знак → естественная дружба с управителем знака. Для
-//!    узлов: Раху — экзальтация Телец, дебитация Скорпион, собственный
-//!    (со-)знак Водолей; Кету — экзальтация Скорпион, дебитация Телец,
-//!    собственный (со-)знак Скорпион. Естественные отношения узлов
-//!    зафиксированы внутренней таблицей `natural_relation` (Раху: друзья Меркурий,
-//!    Венера, Сатурн; нейтралы Марс, Юпитер; враги Солнце, Луна. Кету:
-//!    друзья Солнце, Марс, Юпитер; нейтралы Меркурий, Венера; враги Луна,
-//!    Сатурн).
+//!    Эта оценка **не является Шадбалой**: стхана-бала по градусам/варгам,
+//!    диг-бала, кала-бала, чешта-бала, наисиргья-бала, дрик-бала по орбисам,
+//!    сожжение и прочее не учитываются. Она сохраняется для обратной
+//!    совместимости [`graha_strength`] и как знаковая база узловой оценки.
 //!
-//! 2. **Положение в доме** (`House`, целознаковые дома от Лагны):
-//!    - 1-й (кендра + трикона) `+5`;
-//!    - 5-й, 9-й (трикона) `+4`;
-//!    - 4-й, 7-й, 10-й (кендра) `+3`;
-//!    - 3-й, 11-й (упачайя) `+1`;
-//!    - 2-й `0`;
-//!    - 6-й, 8-й, 12-й (дустхана) `−3`.
+//! 2. **Выбор соуправителя** ([`co_lord_strength`],
+//!    [`co_lord_strength_with_options`]) использует полную **Шадбалу** для
+//!    планетного управителя (Марс для Скорпиона, Сатурн для Водолея) и
+//!    явную **узловую вирупа-эквивалентную оценку** для узла (Кету/Раху):
 //!
-//! 3. **Аспекты к знаку** (`Aspects`): учитываются граха-дришти из
-//!    [`crate::VedicPoint::graha_drishti_signs`] присутствующих в карте
-//!    грах. Каждый естественно благотворный аспект (Луна, Меркурий,
-//!    Юпитер, Венера) даёт `+1`, каждый естественно вредительный (Солнце,
-//!    Марс, Сатурн, Раху, Кету) — `−1`. Дубли узлов (средний/истинный)
-//!    схлопываются до первой точки в каноническом порядке, как и в
-//!    [`crate::VedicChart::graha_sign`].
+//!    ```text
+//!    planet_virupas = shadbala(chart, options).planet(primary).total_virupas()
+//!    node_virupas   = graha_strength(chart, node).total() * NODE_VIRUPAS_PER_POINT
+//!    NODE_VIRUPAS_PER_POINT = VIRUPAS_PER_RUPA = 60.0
+//!    ```
 //!
-//! Итог — сумма трёх факторов с разложением [`GrahaStrength::factors`].
-//! **Не учитываются** (недоступны в `VedicChart` без астрономических
-//! данных): стхана-бала по градусам/варгам, диг-бала, кала-бала,
-//! чешта-бала (ретроградность/скорость), наисиргья-бала, дриг-бала по
-//! орбисам, сожжение, варга-дипадья. Это сознательно упрощённая
-//! детерминированная модель для выбора соуправителя, а не Шадбала.
+//!    То есть один условный балл трёхфакторной знаковой оценки узла
+//!    трактуется как одна рупа (60 вируп). Константа
+//!    [`NODE_VIRUPAS_PER_POINT`] публична и явно фиксирует пересчёт: шкалы
+//!    планетной Шадбалы и узловой оценки не смешиваются молча. Узловая
+//!    оценка — соглашение реализации, а не классическая Шадбала (классическая
+//!    Шадбала для Раху/Кету в BPHS не определена).
 //!
-//! # Выбор и tie-break
+//!    Сравнение идёт в вирупах: побеждает большее значение; при равенстве
+//!    (с допуском `1e-9` вирупы) детерминированно выбирается основной
+//!    управитель (Марс/Сатурн), а [`CoLordStrength::tie_broken`] равен
+//!    `true`. При равенстве без допуска — тот же результат.
 //!
-//! [`co_lord_strength`] сравнивает основной и дополнительный соуправители:
-//! для Скорпиона — Марс (основной) и Кету, для Водолея — Сатурн (основной) и
-//! Раху. При равенстве итоговых баллов детерминированно выбирается
-//! **основной** управитель (Марс/Сатурн), а [`CoLordStrength::tie_broken`]
-//! возвращает `true`.
+//!    Опции Шадбалы можно передать через
+//!    [`co_lord_strength_with_options`] или
+//!    [`crate::ArudhaOptions::with_shadbala_options`]; по умолчанию
+//!    используется [`ShadbalaOptions::default`].
+//!
+//! # Ошибки
+//!
+//! Если в карте отсутствует основной/дополнительный соуправитель, сначала
+//! проверяется [`graha_strength`] (поле `strength.graha`). Затем для Шадбалы
+//! требуются все семь грах от Солнца до Сатурна; при отсутствии любой из них
+//! возвращается [`Error::Input`] с полем `shadbala.graha` (узлы для Шадбалы
+//! не нужны, но оба соуправителя уже проверены выше).
 
 use genitura_core::{Error, HouseNumber, InputError, Sign};
 
 use crate::chart::VedicChart;
 use crate::drishti::Graha;
+use crate::shadbala::{PlanetShadbala, ShadbalaOptions, VIRUPAS_PER_RUPA, shadbala};
 use crate::sign_index;
+
+/// Сколько вируп приходится на один балл трёхфакторной знаковой оценки
+/// узла (1 рупа = 60 вируп). См. документацию модуля.
+pub const NODE_VIRUPAS_PER_POINT: f64 = VIRUPAS_PER_RUPA;
+
+const CO_LORD_TIE_EPSILON: f64 = 1e-9;
 
 /// Достоинство грахи в знаке (упрощённая знаковая градация).
 #[non_exhaustive]
@@ -283,15 +300,23 @@ impl GrahaStrength {
 }
 
 /// Результат сравнения соуправителей Скорпиона или Водолея.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+///
+/// Поля `primary_strength`/`co_lord_strength` — упрощённая знаковая оценка
+/// ([`graha_strength`]), сохранённая для обратной совместимости и разложения
+/// узловой оценки. Для выбора используется сравнение вируп:
+/// `primary_virupas` — полная Шадбала планеты (Марс/Сатурн),
+/// `co_lord_virupas` — пересчитанная узловая оценка
+/// (`co_lord_strength.total() * NODE_VIRUPAS_PER_POINT`).
+#[derive(Clone, Debug, PartialEq)]
 pub struct CoLordStrength {
     sign: Sign,
     primary: Graha,
     co_lord: Graha,
     primary_strength: GrahaStrength,
     co_lord_strength: GrahaStrength,
+    primary_shadbala: Option<PlanetShadbala>,
+    primary_virupas: f64,
+    co_lord_virupas: f64,
     selected: Graha,
     tie_broken: bool,
 }
@@ -315,16 +340,36 @@ impl CoLordStrength {
         self.co_lord
     }
 
-    /// Разложение силы основного управителя.
+    /// Разложение упрощённой знаковой силы основного управителя.
     #[must_use]
     pub fn primary_strength(&self) -> &GrahaStrength {
         &self.primary_strength
     }
 
-    /// Разложение силы дополнительного соуправителя.
+    /// Разложение упрощённой знаковой силы дополнительного соуправителя.
     #[must_use]
     pub fn co_lord_strength(&self) -> &GrahaStrength {
         &self.co_lord_strength
+    }
+
+    /// Полная Шадбала планетного соуправителя (Марс/Сатурн), использованная
+    /// для сравнения. Для старых serde-данных без Шадбалы — `None`.
+    #[must_use]
+    pub fn primary_shadbala(&self) -> Option<&PlanetShadbala> {
+        self.primary_shadbala.as_ref()
+    }
+
+    /// Эффективная сила основного управителя в вирупах (полная Шадбала).
+    #[must_use]
+    pub fn primary_virupas(&self) -> f64 {
+        self.primary_virupas
+    }
+
+    /// Эффективная сила дополнительного (узлового) соуправителя в вирупах:
+    /// `co_lord_strength.total() * NODE_VIRUPAS_PER_POINT`.
+    #[must_use]
+    pub fn co_lord_virupas(&self) -> f64 {
+        self.co_lord_virupas
     }
 
     /// Выбранный управитель (при равенстве — основной).
@@ -571,45 +616,236 @@ pub fn graha_strength(chart: &VedicChart, graha: Graha) -> Result<GrahaStrength,
     })
 }
 
+fn select_by_virupas(primary_virupas: f64, co_lord_virupas: f64) -> (bool, bool) {
+    let diff = primary_virupas - co_lord_virupas;
+    if diff.abs() <= CO_LORD_TIE_EPSILON {
+        (true, true)
+    } else {
+        (diff > 0.0, false)
+    }
+}
+
+fn co_lord_pair(sign: Sign) -> Result<(Graha, Graha), Error> {
+    match sign {
+        Sign::Scorpio => Ok((Graha::Mars, Graha::Ketu)),
+        Sign::Aquarius => Ok((Graha::Saturn, Graha::Rahu)),
+        _ => Err(Error::Input(InputError::InvalidValue {
+            field: "strength.sign",
+            message: "co-lord strength is defined only for Scorpio and Aquarius",
+        })),
+    }
+}
+
 /// Сравнивает основного и дополнительного соуправителя Скорпиона или
-/// Водолея.
+/// Водолея с опциями Шадбалы по умолчанию.
 ///
-/// При равенстве баллов выбирается основной управитель (Марс для Скорпиона,
-/// Сатурн для Водолея) и [`CoLordStrength::tie_broken`] равен `true`.
+/// Планетный управитель оценивается полной Шадбалой, узел — приведённой к
+/// вирупам знаковой оценкой (`NODE_VIRUPAS_PER_POINT` за балл). При равенстве
+/// выбирается основной управитель (Марс для Скорпиона, Сатурн для Водолея) и
+/// [`CoLordStrength::tie_broken`] равен `true`.
 ///
 /// # Ошибки
 ///
 /// [`Error::Input`] с `field = "strength.sign"` для знаков, кроме Скорпиона и
-/// Водолея, либо ошибка [`graha_strength`] при отсутствии одной из грах в
-/// карте.
+/// Водолея; `strength.graha` при отсутствии одной из грах в карте;
+/// `shadbala.*` при отсутствии любой из семи грах/некорректных опциях
+/// Шадбалы.
 pub fn co_lord_strength(chart: &VedicChart, sign: Sign) -> Result<CoLordStrength, Error> {
-    let (primary, co_lord) = match sign {
-        Sign::Scorpio => (Graha::Mars, Graha::Ketu),
-        Sign::Aquarius => (Graha::Saturn, Graha::Rahu),
-        _ => {
-            return Err(Error::Input(InputError::InvalidValue {
-                field: "strength.sign",
-                message: "co-lord strength is defined only for Scorpio and Aquarius",
-            }));
-        }
-    };
+    co_lord_strength_with_options(chart, sign, &ShadbalaOptions::default())
+}
+
+/// Сравнивает основного и дополнительного соуправителя Скорпиона или
+/// Водолея с явными опциями Шадбалы.
+///
+/// См. [`co_lord_strength`] и документацию модуля о модели сравнения.
+///
+/// # Ошибки
+///
+/// См. [`co_lord_strength`].
+pub fn co_lord_strength_with_options(
+    chart: &VedicChart,
+    sign: Sign,
+    shadbala_options: &ShadbalaOptions,
+) -> Result<CoLordStrength, Error> {
+    let (primary, co_lord) = co_lord_pair(sign)?;
     let primary_strength = graha_strength(chart, primary)?;
     let co_lord_strength = graha_strength(chart, co_lord)?;
-    let (selected, tie_broken) = if primary_strength.total() >= co_lord_strength.total() {
-        (
-            primary,
-            primary_strength.total() == co_lord_strength.total(),
-        )
-    } else {
-        (co_lord, false)
-    };
+    let computed = shadbala(chart, shadbala_options)?;
+    let planet = computed
+        .planet(primary)
+        .expect("primary co-lord is always one of the seven Shadbala grahas");
+    let primary_virupas = planet.total_virupas();
+    let co_lord_virupas = f64::from(co_lord_strength.total()) * NODE_VIRUPAS_PER_POINT;
+    let (primary_wins, tie_broken) = select_by_virupas(primary_virupas, co_lord_virupas);
+    let selected = if primary_wins { primary } else { co_lord };
     Ok(CoLordStrength {
         sign,
         primary,
         co_lord,
         primary_strength,
         co_lord_strength,
+        primary_shadbala: Some(planet.clone()),
+        primary_virupas,
+        co_lord_virupas,
         selected,
         tie_broken,
     })
+}
+
+#[cfg(feature = "serde")]
+mod serde_impl {
+    use super::*;
+    use genitura_core::{Error, InputError};
+
+    #[derive(Clone, serde::Serialize, serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct CoLordStrengthRaw {
+        sign: Sign,
+        primary: Graha,
+        co_lord: Graha,
+        primary_strength: GrahaStrength,
+        co_lord_strength: GrahaStrength,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        primary_shadbala: Option<PlanetShadbala>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        primary_virupas: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        co_lord_virupas: Option<f64>,
+        selected: Graha,
+        tie_broken: bool,
+    }
+
+    fn invalid(message: &'static str) -> Error {
+        Error::Input(InputError::InvalidValue {
+            field: "strength.co_lord",
+            message,
+        })
+    }
+
+    impl From<CoLordStrength> for CoLordStrengthRaw {
+        fn from(value: CoLordStrength) -> Self {
+            Self {
+                sign: value.sign,
+                primary: value.primary,
+                co_lord: value.co_lord,
+                primary_strength: value.primary_strength,
+                co_lord_strength: value.co_lord_strength,
+                primary_shadbala: value.primary_shadbala,
+                primary_virupas: Some(value.primary_virupas),
+                co_lord_virupas: Some(value.co_lord_virupas),
+                selected: value.selected,
+                tie_broken: value.tie_broken,
+            }
+        }
+    }
+
+    impl TryFrom<CoLordStrengthRaw> for CoLordStrength {
+        type Error = Error;
+
+        fn try_from(raw: CoLordStrengthRaw) -> Result<Self, Self::Error> {
+            let (expected_primary, expected_co_lord) = co_lord_pair(raw.sign)?;
+            if raw.primary != expected_primary || raw.co_lord != expected_co_lord {
+                return Err(invalid(
+                    "primary/co-lord do not match the sign pair for Scorpio/Aquarius",
+                ));
+            }
+            if raw.primary_strength.graha() != raw.primary
+                || raw.co_lord_strength.graha() != raw.co_lord
+            {
+                return Err(invalid(
+                    "embedded strength breakdown does not match co-lord grahas",
+                ));
+            }
+            if let Some(shadbala) = &raw.primary_shadbala {
+                if shadbala.graha() != raw.primary {
+                    return Err(invalid("Shadbala graha does not match primary co-lord"));
+                }
+                if let Some(primary_virupas) = raw.primary_virupas {
+                    if !primary_virupas.is_finite()
+                        || (primary_virupas - shadbala.total_virupas()).abs() > 1e-9
+                    {
+                        return Err(invalid(
+                            "primary_virupas does not match embedded Shadbala total",
+                        ));
+                    }
+                }
+            }
+            let primary_virupas = match (raw.primary_virupas, &raw.primary_shadbala) {
+                (Some(value), _) => value,
+                (None, Some(shadbala)) => shadbala.total_virupas(),
+                (None, None) => {
+                    // Совместимость со старым JSON без полей Шадбалы: обе
+                    // стороны приводятся к вирупам через ту же константу.
+                    f64::from(raw.primary_strength.total()) * NODE_VIRUPAS_PER_POINT
+                }
+            };
+            let co_lord_virupas = raw.co_lord_virupas.unwrap_or_else(|| {
+                f64::from(raw.co_lord_strength.total()) * NODE_VIRUPAS_PER_POINT
+            });
+            if !primary_virupas.is_finite() || !co_lord_virupas.is_finite() {
+                return Err(invalid("effective co-lord virupas must be finite"));
+            }
+            let (primary_wins, tie_broken) = select_by_virupas(primary_virupas, co_lord_virupas);
+            let selected = if primary_wins {
+                raw.primary
+            } else {
+                raw.co_lord
+            };
+            if raw.selected != selected || raw.tie_broken != tie_broken {
+                return Err(invalid(
+                    "selected/tie_broken do not match effective virupas comparison",
+                ));
+            }
+            Ok(CoLordStrength {
+                sign: raw.sign,
+                primary: raw.primary,
+                co_lord: raw.co_lord,
+                primary_strength: raw.primary_strength,
+                co_lord_strength: raw.co_lord_strength,
+                primary_shadbala: raw.primary_shadbala,
+                primary_virupas,
+                co_lord_virupas,
+                selected,
+                tie_broken,
+            })
+        }
+    }
+
+    impl serde::Serialize for CoLordStrength {
+        fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: serde::Serializer,
+        {
+            CoLordStrengthRaw::from(self.clone()).serialize(serializer)
+        }
+    }
+
+    impl<'de> serde::Deserialize<'de> for CoLordStrength {
+        fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+        where
+            D: serde::Deserializer<'de>,
+        {
+            let raw = CoLordStrengthRaw::deserialize(deserializer)?;
+            CoLordStrength::try_from(raw).map_err(serde::de::Error::custom)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn virupas_comparison_and_tie_break() {
+        assert_eq!(select_by_virupas(420.0, 360.0), (true, false));
+        assert_eq!(select_by_virupas(300.0, 420.0), (false, false));
+        assert_eq!(select_by_virupas(360.0, 360.0), (true, true));
+        assert_eq!(select_by_virupas(360.0, 360.0 + 1e-10), (true, true));
+    }
+
+    #[test]
+    fn node_virupas_scale_is_explicit() {
+        assert_eq!(NODE_VIRUPAS_PER_POINT, 60.0);
+        assert_eq!(VIRUPAS_PER_RUPA, 60.0);
+    }
 }

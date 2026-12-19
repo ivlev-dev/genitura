@@ -237,8 +237,9 @@ fn stronger_co_lord_policy_selects_deterministic_lord_on_chart() {
         2
     );
 
-    // Chart B: Кету (экзальтация, 4-й дом) сильнее Марса (дебитация, 12-й),
-    // Раху (свой знак, 7-й) сильнее Сатурна (дебитация, 9-й).
+    // Chart B: Кету (экзальтация, 4-й дом; 9 баллов = 540 вируп) сильнее
+    // Марса (Шадбала ~360.6); Сатурн (полная Шадбала ~388.0 несмотря на
+    // дебитацию в Овне) сильнее Раху (свой знак, 7-й; 6 баллов = 360 вируп).
     let chart_b = chart_co_lords_win();
     let padas_b = arudha_padas(&chart_b, &options).expect("Stronger on chart B");
     assert_eq!(
@@ -247,12 +248,12 @@ fn stronger_co_lord_policy_selects_deterministic_lord_on_chart() {
     );
     assert_eq!(
         padas_b.lord_used(HouseNumber::new(7).unwrap()),
-        Some(Graha::Rahu)
+        Some(Graha::Saturn)
     );
     // Пады совпадают с явной политикой с выбранными движком управителями.
     let explicit = ArudhaOptions::new().with_co_lord_policy(CoLordPolicy::Explicit {
         scorpio: Graha::Ketu,
-        aquarius: Graha::Rahu,
+        aquarius: Graha::Saturn,
     });
     assert_eq!(
         arudha_padas(&chart_b, &explicit).expect("explicit"),
