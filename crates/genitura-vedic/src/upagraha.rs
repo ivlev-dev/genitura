@@ -27,7 +27,13 @@
 //!   [`UpagrahaOptions::with_vara`].
 //! * **Восход** по умолчанию — видимый верхний край диска
 //!   (`horizon_events` с топоцентрическим порогом −0.8333°). Другие
-//!   определения — явные варианты [`SunriseDefinition`].
+//!   определения — явные варианты [`SunriseDefinition`];
+//!   [`SunriseDefinition::FixedSixEighteenLmt`] — неклассическая опция
+//!   JHora (`06:00`/`18:00` LMT без эфемеридного восхода/заката).
+//! * **6:00/18:00 LMT**: окно дня/ночи строится от последних 06:00 LMT до
+//!   18:00 LMT и до следующих 06:00 LMT по долготе наблюдателя (LMT =
+//!   `долгота/15` часов); дата берётся локальная. Это соглашение явно
+//!   неклассическое и включается только `with_sunrise_definition`.
 //! * **Полярные случаи**: если в окне ±7 суток вокруг рождения нет полного
 //!   цикла восход/закат/следующий восход, временные упаграхи недоступны:
 //!   результат содержит солнечные упаграхи и
@@ -454,15 +460,19 @@ pub enum SunriseDefinition {
     CenterWithoutRefraction,
     /// Кажущийся центр диска (рефракция ~34′, без полудиаметра; порог −34′).
     ApparentCenter,
+    /// Неклассическая опция JHora (`vedic.md` §3.5): день/ночь всегда
+    /// разграничены `06:00`/`18:00` местного среднего времени (LMT) по
+    /// долготе наблюдателя; восход/закат не запрашиваются у эфемерид.
+    FixedSixEighteenLmt,
 }
 
 impl SunriseDefinition {
     /// Явный порог высоты центра Солнца, градусы; `None` — стандартный
-    /// порог `horizon_events` (−0.8333°).
+    /// порог `horizon_events` (−0.8333°) или фиксированное окно LMT.
     #[must_use]
     pub fn horizon_altitude_degrees(self) -> Option<f64> {
         match self {
-            Self::VisibleUpperLimb => None,
+            Self::VisibleUpperLimb | Self::FixedSixEighteenLmt => None,
             Self::UpperLimbWithoutRefraction => Some(-16.0 / 60.0),
             Self::CenterWithoutRefraction => Some(0.0),
             Self::ApparentCenter => Some(-34.0 / 60.0),
@@ -1461,6 +1471,30 @@ fn fallback_raw_window(birth: &Moment, offset_hours: f64) -> Result<RawWindow, E
     })
 }
 
+/// Окно `06:00–18:00` LMT (неклассическая опция JHora): день от последних
+/// 06:00 LMT до 18:00, ночь до следующих 06:00.
+fn fixed_six_eighteen_window(birth: &Moment, offset_hours: f64) -> Result<RawWindow, Error> {
+    let birth_jd = birth.utc().to_jd();
+    let local_birth_jd = birth_jd + offset_hours / 24.0;
+    let civil = civil_from_julian_date(local_birth_jd)?;
+    let noon = CivilDateTime::new(civil.year(), civil.month(), civil.day(), 12, 0, 0)?;
+    let local_midnight_jd = julian_date_from_civil(&noon) - 0.5;
+    let local_six_jd = local_midnight_jd + 6.0 / 24.0;
+    let local_start_jd = if local_birth_jd < local_six_jd {
+        local_six_jd - 1.0
+    } else {
+        local_six_jd
+    };
+    let to_utc = |local_jd: f64| -> Result<JulianDate<Utc>, Error> {
+        JulianDate::<Utc>::from_jd(local_jd - offset_hours / 24.0)
+    };
+    Ok(RawWindow {
+        sunrise: to_utc(local_start_jd)?,
+        sunset: to_utc(local_start_jd + 0.5)?,
+        next_sunrise: to_utc(local_start_jd + 1.0)?,
+    })
+}
+
 fn fill_temporal(positions: &mut [Option<UpagrahaPosition>; 11], temporal: TemporalUpagrahas) {
     for position in temporal.positions {
         let index = position.upagraha.index();
@@ -1508,12 +1542,16 @@ pub fn upagrahas(
     let birth_jd = moment.utc().to_jd();
     let offset_hours = local_offset_hours(moment, observer);
 
-    let raw_window = match find_raw_window(ephemeris, observer, moment, options)? {
-        Some(window) => Some(window),
-        None => match options.polar_fallback {
-            PolarFallback::Unavailable => None,
-            PolarFallback::EqualDayNight => Some(fallback_raw_window(moment, offset_hours)?),
-        },
+    let raw_window = if options.sunrise_definition == SunriseDefinition::FixedSixEighteenLmt {
+        Some(fixed_six_eighteen_window(moment, offset_hours)?)
+    } else {
+        match find_raw_window(ephemeris, observer, moment, options)? {
+            Some(window) => Some(window),
+            None => match options.polar_fallback {
+                PolarFallback::Unavailable => None,
+                PolarFallback::EqualDayNight => Some(fallback_raw_window(moment, offset_hours)?),
+            },
+        }
     };
 
     let Some(raw) = raw_window else {
@@ -1884,5 +1922,26 @@ mod tests {
             weekday_from_local_jd(noon.julian_date()).unwrap(),
             Vara::Wednesday
         );
+    }
+
+    #[test]
+    fn fixed_six_eighteen_lmt_window_handles_day_and_pre_dawn() {
+        let noon = utc_moment("2000-01-01T12:00:00");
+        let window = fixed_six_eighteen_window(&noon, 0.0).unwrap();
+        assert!((window.sunrise.to_jd() - (noon.utc().to_jd() - 0.25)).abs() < 1e-9);
+        assert!((window.sunset.to_jd() - (noon.utc().to_jd() + 0.25)).abs() < 1e-9);
+        assert!((window.next_sunrise.to_jd() - (noon.utc().to_jd() + 0.75)).abs() < 1e-9);
+
+        // 03:00 UTC: ночь предыдущего дня (начало в 06:00 вчера).
+        let pre_dawn = utc_moment("2000-01-01T03:00:00");
+        let window = fixed_six_eighteen_window(&pre_dawn, 0.0).unwrap();
+        assert!((pre_dawn.utc().to_jd() - window.sunrise.to_jd() - 0.875).abs() < 1e-9);
+        assert!((pre_dawn.utc().to_jd() - window.sunset.to_jd() - 0.375).abs() < 1e-9);
+        assert!((window.next_sunrise.to_jd() - pre_dawn.utc().to_jd() - 0.125).abs() < 1e-9);
+
+        // Смещение LMT +3 ч сдвигает границы в UTC на 3 часа назад.
+        let window = fixed_six_eighteen_window(&noon, 3.0).unwrap();
+        assert!((noon.utc().to_jd() - window.sunrise.to_jd() - 0.375).abs() < 1e-9);
+        assert!((window.sunset.to_jd() - noon.utc().to_jd() - 0.125).abs() < 1e-9);
     }
 }

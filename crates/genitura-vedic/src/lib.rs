@@ -85,16 +85,19 @@ pub mod sudarshana;
 pub mod sudarshana_dasha;
 pub mod upagraha;
 pub mod varga;
+pub mod year;
 
 pub use arudha::{
-    ArudhaMode, ArudhaOptions, ArudhaPadas, CoLordPolicy, arudha_pada_for_sign, arudha_padas,
-    arudha_padas_from_graha_signs,
+    ArudhaLongitudePadas, ArudhaMode, ArudhaOptions, ArudhaPadas, CoLordPolicy,
+    arudha_longitude_padas, arudha_longitude_padas_from_graha_longitudes, arudha_pada_for_sign,
+    arudha_padas, arudha_padas_from_graha_signs,
 };
 pub use ashtakavarga::{
     ASHTAKAVARGA_BAV_TOTALS, ASHTAKAVARGA_LAGNA_CONTRIBUTIONS, ASHTAKAVARGA_SAV_TOTAL,
     ASHTAKAVARGA_SAV_WITH_LAGNA_TOTAL, Ashtakavarga, AshtakavargaChecks, AshtakavargaOptions,
     AshtakavargaPlanet, AshtakavargaTables, AshtakavargaTradition, ashtakavarga,
-    ashtakavarga_from_signs, ashtakavarga_with_options,
+    ashtakavarga_for_varga, ashtakavarga_for_varga_with_options, ashtakavarga_from_signs,
+    ashtakavarga_with_options,
 };
 pub use ashtakavarga_shodhana::{
     AshtakavargaReductionOptions, SHODHYA_GRAHA_MULTIPLIERS, SHODHYA_RASI_MULTIPLIERS,
@@ -110,7 +113,9 @@ pub use dasha::{
     DashaTree, DignityAdjustment, FirstPeriodMode, JULIAN_YEAR_DAYS, SAVANA_YEAR_DAYS,
     SankataLords, SecondCycleRule, SolarYearFrame, SolarYearMode, TROPICAL_YEAR_DAYS,
     VimshottariOptions, VimshottariSeed, YearLength, Yogini, YoginiOptions, YoginiStartRule,
-    chara_dasha, chara_dasha_from_signs, vimshottari_dasha, yogini_dasha,
+    chara_dasha, chara_dasha_from_signs, chara_dasha_from_signs_with_calendar,
+    chara_dasha_with_calendar, vimshottari_dasha, vimshottari_dasha_with_calendar, yogini_dasha,
+    yogini_dasha_with_calendar,
 };
 pub use drishti::{
     Graha, NodeAspectScheme, VedicAspectOptions, graha_drishti, graha_drishti_for_graha,
@@ -130,7 +135,8 @@ pub use panchanga::{
     panchanga_from_longitudes_with_vara, panchanga_with_options, panchanga_with_vara,
 };
 pub use shadbala::{
-    CheshtaBala, CheshtaMotion, CheshtaSource, DrikAspect, DrikBala, DrikBalaScheme, KalaBala,
+    BaladiAvastha, BaladiAvasthaRule, CheshtaBala, CheshtaMotion, CheshtaSource, CombustionInfo,
+    CombustionPolicy, DrikAspect, DrikBala, DrikBalaScheme, IshtaKashtaPhala, KalaBala,
     MissingCheshtaPolicy, MoolatrikonaScope, PlanetShadbala, SHADBALA_GRAHAS,
     SHADBALA_REQUIRED_MINIMUM_VIRUPAS, SaptavargajaDignity, SaptavargajaPart, SaptavargajaScheme,
     Shadbala, ShadbalaOptions, SthanaBala, VIRUPAS_PER_RUPA, VarshaMasaDinaHoraBala, YuddhaEvent,
@@ -145,6 +151,7 @@ pub use sudarshana::{SudarshanaChart, SudarshanaPoint, SudarshanaWheel, sudarsha
 pub use sudarshana_dasha::{
     SUDARSHANA_CYCLE_YEARS, SudarshanaAnchor, SudarshanaDasha, SudarshanaDashaChecks,
     SudarshanaDashaOptions, SudarshanaPeriod, sudarshana_dasha, sudarshana_dasha_from_signs,
+    sudarshana_dasha_from_signs_with_calendar, sudarshana_dasha_with_calendar,
     sudarshana_dasha_with_options,
 };
 pub use upagraha::{
@@ -157,6 +164,7 @@ pub use varga::{
     VargaPosition, VargaScheme, varga_longitude, varga_position, varga_position_with_options,
     varga_sign, varga_sign_with_options,
 };
+pub use year::{VariableYearCalendar, YearArithmetic, YearLongitudeProvider};
 
 use genitura_core::Sign;
 

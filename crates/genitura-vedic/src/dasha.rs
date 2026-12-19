@@ -14,8 +14,15 @@
 //! * Длительность «года» задаётся [`YearLength`]. По умолчанию —
 //!   `FixedDays(365.25)` (юлианский год, `vedic.md` §8.6/§13). Переменные
 //!   модели (`SolarReturn`, `SolarLongitude360`, `Tithi360`) требуют
-//!   эфемеридного слоя/`YearArithmetic` и в этом крейте явно отклоняются с
-//!   [`Error::Input`] (`field = "year_length"`), без тихой подмены 365.25.
+//!   календаря [`crate::year::YearArithmetic`] и передаются в функции
+//!   `*_with_calendar` (`vimshottari_dasha_with_calendar`,
+//!   `yogini_dasha_with_calendar`, `chara_dasha_with_calendar`); без
+//!   календаря они по-прежнему возвращают явную [`Error::Input`] с
+//!   `field = "year_length"` (без тихой подмены 365.25). В деревьях с
+//!   переменным годом `year_days` — средняя длина года за номинальный
+//!   пролёт дерева, а границы корней/циклов берутся из календаря;
+//!   подпериоды внутри периода делят его фактический интервал
+//!   пропорционально долям лет.
 //! * Узлы считаются по средним узлам, если в карте присутствуют и средние, и
 //!   истинные (тот же приоритет, что у [`crate::arudha`]).
 //! * Все системы даш всегда используют 27-накшатровую схему для Луны и
@@ -60,6 +67,7 @@ use crate::nakshatra::{
     Nakshatra, NakshatraPosition, NakshatraScheme, nakshatra_position,
     nakshatra_position_with_scheme,
 };
+use crate::year::YearArithmetic;
 use crate::{sign_from_index, sign_index};
 
 /// Минимальная длина юлианского года в сутках (`vedic.md` §8.6).
@@ -98,8 +106,9 @@ pub enum SolarYearMode {
 /// Модель длины года в дашах (`vedic.md` §8.6).
 ///
 /// По умолчанию — [`YearLength::FixedDays`] с 365.25 сутками.
-/// Переменные варианты зарезервированы в API, но требуют эфемеридного слоя и
-/// пока возвращают явную ошибку.
+/// Переменные варианты требуют [`crate::year::YearArithmetic`] и
+/// поддерживаются функциями `*_with_calendar`; без календаря они возвращают
+/// явную ошибку (`field = "year_length"`).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -140,7 +149,7 @@ impl YearLength {
         }
     }
 
-    /// Поддерживается ли модель в чисто математическом слое даш.
+    /// Поддерживается ли модель линейной арифметикой без календаря.
     #[must_use]
     pub fn is_supported(self) -> bool {
         matches!(self, Self::FixedDays(_))
@@ -172,6 +181,80 @@ impl YearLength {
                 message: "variable year length requires an ephemeris/YearArithmetic",
             })),
         }
+    }
+}
+
+pub(crate) enum YearScale<'a> {
+    Fixed {
+        anchor_jd: f64,
+        year_days: f64,
+    },
+    Variable {
+        anchor: JulianDate<Utc>,
+        calendar: &'a dyn YearArithmetic,
+    },
+}
+
+pub(crate) struct ResolvedYear<'a> {
+    pub(crate) scale: YearScale<'a>,
+    pub(crate) is_variable: bool,
+}
+
+impl<'a> ResolvedYear<'a> {
+    pub(crate) fn resolve(
+        year_length: YearLength,
+        anchor: JulianDate<Utc>,
+        calendar: Option<&'a dyn YearArithmetic>,
+    ) -> Result<Self, Error> {
+        match year_length {
+            YearLength::FixedDays(_) => {
+                let year_days = year_length.days()?;
+                Ok(Self {
+                    scale: YearScale::Fixed {
+                        anchor_jd: anchor.to_jd(),
+                        year_days,
+                    },
+                    is_variable: false,
+                })
+            }
+            _ => {
+                let Some(calendar) = calendar else {
+                    return Err(year_length
+                        .days()
+                        .expect_err("variable year length requires a calendar"));
+                };
+                if calendar.year_length() != year_length {
+                    return Err(Error::Input(InputError::InvalidValue {
+                        field: "dasha.year_calendar",
+                        message: "calendar year_length does not match options year_length",
+                    }));
+                }
+                Ok(Self {
+                    scale: YearScale::Variable { anchor, calendar },
+                    is_variable: true,
+                })
+            }
+        }
+    }
+}
+
+impl YearScale<'_> {
+    pub(crate) fn instant_at(&self, years: f64) -> Result<JulianDate<Utc>, Error> {
+        match self {
+            Self::Fixed {
+                anchor_jd,
+                year_days,
+            } => jd_from(anchor_jd + years * year_days),
+            Self::Variable {
+                anchor, calendar, ..
+            } => calendar.instant_at(*anchor, years),
+        }
+    }
+
+    pub(crate) fn span_days(&self, start_years: f64, end_years: f64) -> Result<f64, Error> {
+        let start = self.instant_at(start_years)?.to_jd();
+        let end = self.instant_at(end_years)?.to_jd();
+        Ok(end - start)
     }
 }
 
@@ -954,6 +1037,50 @@ impl DashaOptions {
         let options = self.chara.with_year_length(self.year_length);
         chara_dasha(chart, &options)
     }
+
+    /// Строит Вимшоттари-дерево с календарём переменной длины года.
+    ///
+    /// # Ошибки
+    ///
+    /// См. [`vimshottari_dasha_with_calendar`].
+    pub fn vimshottari_dasha_with_calendar(
+        &self,
+        chart: &VedicChart,
+        calendar: &dyn YearArithmetic,
+    ) -> Result<DashaTree, Error> {
+        let options = self.vimshottari.with_year_length_override(Some(
+            self.vimshottari.effective_year_length(self.year_length),
+        ));
+        vimshottari_dasha_with_calendar(chart, &options, calendar)
+    }
+
+    /// Строит Йогини-дерево с календарём переменной длины года.
+    ///
+    /// # Ошибки
+    ///
+    /// См. [`yogini_dasha_with_calendar`].
+    pub fn yogini_dasha_with_calendar(
+        &self,
+        chart: &VedicChart,
+        calendar: &dyn YearArithmetic,
+    ) -> Result<DashaTree, Error> {
+        let options = self.yogini.with_year_length(self.year_length);
+        yogini_dasha_with_calendar(chart, &options, calendar)
+    }
+
+    /// Строит Чара-дерево с календарём переменной длины года.
+    ///
+    /// # Ошибки
+    ///
+    /// См. [`chara_dasha_with_calendar`].
+    pub fn chara_dasha_with_calendar(
+        &self,
+        chart: &VedicChart,
+        calendar: &dyn YearArithmetic,
+    ) -> Result<DashaTree, Error> {
+        let options = self.chara.with_year_length(self.year_length);
+        chara_dasha_with_calendar(chart, &options, calendar)
+    }
 }
 
 /// Управитель периода даши: граха, йогиня или знак.
@@ -1291,6 +1418,7 @@ pub struct DashaTree {
     roots: Vec<DashaPeriod>,
     clip_to_birth: bool,
     checks: DashaChecks,
+    cycle_durations_days: Option<Vec<f64>>,
 }
 
 impl DashaTree {
@@ -1319,6 +1447,10 @@ impl DashaTree {
     }
 
     /// Длина года в сутках.
+    ///
+    /// Для `FixedDays` — точная длина года. Для переменных моделей — средняя
+    /// длина года за номинальный пролёт дерева (`nominal_root_days /
+    /// суммарные годы`). Точные границы периодов — в `start`/`end`.
     #[must_use]
     pub fn year_days(&self) -> f64 {
         self.year_days
@@ -1640,6 +1772,7 @@ fn finalize_tree(
     mut roots: Vec<DashaPeriod>,
     clip: bool,
     nominal_root_days: f64,
+    cycle_durations_days: Option<Vec<f64>>,
 ) -> Result<DashaTree, Error> {
     let birth_jd = anchor.to_jd();
     if clip {
@@ -1688,6 +1821,7 @@ fn finalize_tree(
         roots,
         clip_to_birth: clip,
         checks,
+        cycle_durations_days,
     })
 }
 
@@ -1717,7 +1851,9 @@ fn lagna_position_27(chart: &VedicChart) -> NakshatraPosition {
     }
 }
 
-/// Строит дерево Вимшоттари-даши по сидерической карте (`vedic.md` §8.2).
+/// Длина года: `options.year_length_override()`, иначе [`YearLength::default`]
+/// (365.25 суток). Переменные модели требуют календаря — см.
+/// [`vimshottari_dasha_with_calendar`].
 ///
 /// # Ошибки
 ///
@@ -1726,18 +1862,43 @@ fn lagna_position_27(chart: &VedicChart) -> NakshatraPosition {
 /// * [`Error::Input`] с `field = "dasha.levels"` — уровни вне `1..=6`.
 /// * [`Error::Input`] с `field = "dasha.cycles"` — `cycles == 0`.
 /// * [`Error::Input`] с `field = "year_length"` — неподдерживаемая модель года.
-///
-/// Длина года: `options.year_length_override()`, иначе [`YearLength::default`]
-/// (365.25 суток). Для общей настройки см. [`DashaOptions`] и
-/// [`DashaOptions::with_year_length`].
 pub fn vimshottari_dasha(
     chart: &VedicChart,
     options: &VimshottariOptions,
 ) -> Result<DashaTree, Error> {
+    vimshottari_dasha_inner(chart, options, None)
+}
+
+/// Строит дерево Вимшоттари-даши с календарём переменной длины года
+/// (`vedic.md` §8.6).
+///
+/// Для [`YearLength::FixedDays`] календарь не используется (линейная
+/// арифметика, как в [`vimshottari_dasha`]); для переменных моделей
+/// `calendar.year_length()` обязан совпадать с эффективной длиной года
+/// опций. Календарь создаётся через
+/// [`crate::year::VariableYearCalendar::from_ephemeris`] или
+/// [`crate::year::VariableYearCalendar::from_provider`].
+///
+/// # Ошибки
+///
+/// Те же, что у [`vimshottari_dasha`], плюс [`Error::Input`] с полем
+/// `dasha.year_calendar` при несовпадении модели/якоря календаря.
+pub fn vimshottari_dasha_with_calendar(
+    chart: &VedicChart,
+    options: &VimshottariOptions,
+    calendar: &dyn YearArithmetic,
+) -> Result<DashaTree, Error> {
+    vimshottari_dasha_inner(chart, options, Some(calendar))
+}
+
+fn vimshottari_dasha_inner(
+    chart: &VedicChart,
+    options: &VimshottariOptions,
+    calendar: Option<&dyn YearArithmetic>,
+) -> Result<DashaTree, Error> {
     validate_levels(options.levels, 6)?;
     validate_cycles(options.cycles)?;
     let year_length = options.effective_year_length(YearLength::default());
-    let year_days = year_length.days()?;
 
     let (nakshatra, remaining_fraction) = match options.seed {
         VimshottariSeed::Lagna => {
@@ -1767,12 +1928,11 @@ pub fn vimshottari_dasha(
         .expect("nakshatra lord belongs to Vimshottari order");
 
     let anchor = chart.moment().utc();
-    let birth_jd = anchor.to_jd();
+    let resolved = ResolvedYear::resolve(year_length, anchor, calendar)?;
     let first_years = f64::from(VIMSHOTTARI_YEARS[first_index]);
-    let first_duration = first_years * year_days;
     let elapsed = (1.0 - remaining_fraction).clamp(0.0, 1.0);
-    let first_start_jd = birth_jd - elapsed * first_duration;
-    let cycle_days = f64::from(VIMSHOTTARI_TOTAL_YEARS) * year_days;
+    let first_start_offset = -elapsed * first_years;
+    let cycle_years = f64::from(VIMSHOTTARI_TOTAL_YEARS);
 
     let lords: Vec<DashaLord> = VIMSHOTTARI_ORDER
         .iter()
@@ -1782,24 +1942,60 @@ pub fn vimshottari_dasha(
     let years: Vec<u16> = VIMSHOTTARI_YEARS.to_vec();
 
     let mut roots = Vec::new();
+    let mut cycle_durations = Vec::new();
     for cycle in 0..options.cycles {
-        let cycle_start_jd = first_start_jd + f64::from(cycle) * cycle_days;
-        let cycle_end_jd = first_start_jd + f64::from(cycle + 1) * cycle_days;
-        let cycle_roots = build_period_sequence(
-            &lords,
-            &years,
-            first_index,
-            f64::from(VIMSHOTTARI_TOTAL_YEARS),
-            jd_from(cycle_start_jd)?,
-            jd_from(cycle_end_jd)?,
-            1,
-            options.levels,
-        )?;
-        roots.extend(cycle_roots);
+        let cycle_start_offset = first_start_offset + f64::from(cycle) * cycle_years;
+        let cycle_end_offset = cycle_start_offset + cycle_years;
+        let cycle_start = resolved.scale.instant_at(cycle_start_offset)?;
+        let cycle_end = resolved.scale.instant_at(cycle_end_offset)?;
+        let cycle_days = cycle_end.to_jd() - cycle_start.to_jd();
+        let mut cursor: u32 = 0;
+        let mut previous_end = cycle_start;
+        for step in 0..VIMSHOTTARI_ORDER.len() {
+            let index = (first_index + step) % VIMSHOTTARI_ORDER.len();
+            let years_value = u32::from(years[index]);
+            let start = if step == 0 { cycle_start } else { previous_end };
+            let end_offset = cycle_start_offset + f64::from(cursor + years_value);
+            let end = if step + 1 == VIMSHOTTARI_ORDER.len() {
+                cycle_end
+            } else {
+                resolved.scale.instant_at(end_offset)?
+            };
+            let fraction = (end.to_jd() - start.to_jd()) / cycle_days;
+            let children = if options.levels >= 2 {
+                build_period_sequence(
+                    &lords,
+                    &years,
+                    index,
+                    cycle_years,
+                    start,
+                    end,
+                    2,
+                    options.levels,
+                )?
+            } else {
+                Vec::new()
+            };
+            roots.push(DashaPeriod {
+                lord: lords[index],
+                level: 1,
+                start,
+                end,
+                fraction,
+                children,
+                co_lord: None,
+                co_lord_reason: None,
+            });
+            cursor += years_value;
+            previous_end = end;
+        }
+        cycle_durations.push(cycle_days);
     }
 
     let clip = options.first_period_mode == FirstPeriodMode::ClipAtBirth;
-    let nominal_root_days = f64::from(options.cycles) * cycle_days;
+    let nominal_root_days: f64 = cycle_durations.iter().sum();
+    let nominal_years = f64::from(options.cycles) * cycle_years;
+    let year_days = nominal_root_days / nominal_years;
     let mut dasha_options = DashaOptions::default().with_year_length(year_length);
     dasha_options.vimshottari = *options;
 
@@ -1817,6 +2013,7 @@ pub fn vimshottari_dasha(
         roots,
         clip,
         nominal_root_days,
+        resolved.is_variable.then_some(cycle_durations),
     )
 }
 
@@ -1842,21 +2039,46 @@ fn yogini_start_index(nakshatra: Nakshatra, rule: YoginiStartRule) -> usize {
 /// * [`Error::Input`] с `field = "dasha.levels"` — уровни вне `1..=3`.
 /// * [`Error::Input`] с `field = "dasha.cycles"` — `cycles == 0`.
 /// * [`Error::Input`] с `field = "year_length"` — неподдерживаемая модель года.
+///
+/// Длина года: `options.year_length`; для переменных моделей используйте
+/// [`yogini_dasha_with_calendar`].
 pub fn yogini_dasha(chart: &VedicChart, options: &YoginiOptions) -> Result<DashaTree, Error> {
+    yogini_dasha_inner(chart, options, None)
+}
+
+/// Строит дерево Йогини-даши с календарём переменной длины года
+/// (`vedic.md` §8.3, §8.6).
+///
+/// # Ошибки
+///
+/// См. [`yogini_dasha`]; плюс [`Error::Input`] с полем `dasha.year_calendar`
+/// при несовпадении модели/якоря календаря.
+pub fn yogini_dasha_with_calendar(
+    chart: &VedicChart,
+    options: &YoginiOptions,
+    calendar: &dyn YearArithmetic,
+) -> Result<DashaTree, Error> {
+    yogini_dasha_inner(chart, options, Some(calendar))
+}
+
+fn yogini_dasha_inner(
+    chart: &VedicChart,
+    options: &YoginiOptions,
+    calendar: Option<&dyn YearArithmetic>,
+) -> Result<DashaTree, Error> {
     validate_levels(options.levels, 3)?;
     validate_cycles(options.cycles)?;
-    let year_days = options.year_length.days()?;
     let moon = chart_moon(chart)?;
     let nakshatra = moon.nakshatra();
     let remaining_fraction = moon.remaining_fraction();
     let start_index = yogini_start_index(nakshatra, options.start_rule);
 
     let anchor = chart.moment().utc();
-    let birth_jd = anchor.to_jd();
-    let first_duration = f64::from(Yogini::ALL[start_index].years()) * year_days;
+    let resolved = ResolvedYear::resolve(options.year_length, anchor, calendar)?;
+    let first_years = f64::from(Yogini::ALL[start_index].years());
     let elapsed = (1.0 - remaining_fraction).clamp(0.0, 1.0);
-    let first_start_jd = birth_jd - elapsed * first_duration;
-    let cycle_days = f64::from(YOGINI_TOTAL_YEARS) * year_days;
+    let first_start_offset = -elapsed * first_years;
+    let total_years = f64::from(YOGINI_TOTAL_YEARS);
 
     let lords: Vec<DashaLord> = Yogini::ALL.iter().copied().map(DashaLord::Yogini).collect();
     let years: Vec<u16> = Yogini::ALL
@@ -1864,69 +2086,41 @@ pub fn yogini_dasha(chart: &VedicChart, options: &YoginiOptions) -> Result<Dasha
         .map(|yogini| u16::from(yogini.years()))
         .collect();
 
-    let mut roots = Vec::new();
     let split_sankata = options.sankata_lords == SankataLords::RahuFirstHalfKetuSecond;
+    let mut roots = Vec::new();
+    let mut cycle_durations = Vec::new();
     for cycle in 0..options.cycles {
-        let cycle_start_jd = first_start_jd + f64::from(cycle) * cycle_days;
-        let cycle_end_jd = first_start_jd + f64::from(cycle + 1) * cycle_days;
-        if !split_sankata {
-            let cycle_roots = build_period_sequence(
-                &lords,
-                &years,
-                start_index,
-                f64::from(YOGINI_TOTAL_YEARS),
-                jd_from(cycle_start_jd)?,
-                jd_from(cycle_end_jd)?,
-                1,
-                options.levels,
-            )?;
-            roots.extend(cycle_roots);
-            continue;
-        }
-        let total_years = f64::from(YOGINI_TOTAL_YEARS);
-        let mut cursor_years: u32 = 0;
-        for offset in 0..8_usize {
-            let index = (start_index + offset) % 8;
-            if Yogini::ALL[index] == Yogini::Sankata {
-                let sankata_years = u32::from(Yogini::ALL[index].years());
-                let half_years = sankata_years / 2;
-                for half_lord in [Graha::Rahu, Graha::Ketu] {
-                    let start_jd = cycle_start_jd + f64::from(cursor_years) * year_days;
-                    let end_jd = cycle_start_jd + f64::from(cursor_years + half_years) * year_days;
-                    let start = jd_from(start_jd)?;
-                    let end = jd_from(end_jd)?;
-                    let children = if options.levels >= 2 {
-                        build_period_sequence(
-                            &lords,
-                            &years,
-                            index,
-                            total_years,
-                            start,
-                            end,
-                            2,
-                            options.levels,
-                        )?
-                    } else {
-                        Vec::new()
-                    };
-                    roots.push(DashaPeriod {
-                        lord: DashaLord::Graha(half_lord),
-                        level: 1,
-                        start,
-                        end,
-                        fraction: f64::from(half_years) / total_years,
-                        children,
-                        co_lord: None,
-                        co_lord_reason: None,
-                    });
-                    cursor_years += half_years;
+        let cycle_start_offset = first_start_offset + f64::from(cycle) * total_years;
+        let cycle_end_offset = cycle_start_offset + total_years;
+        let cycle_start = resolved.scale.instant_at(cycle_start_offset)?;
+        let cycle_end = resolved.scale.instant_at(cycle_end_offset)?;
+        let cycle_days = cycle_end.to_jd() - cycle_start.to_jd();
+        let mut cursor: u32 = 0;
+        let mut previous_end = cycle_start;
+        for offset in 0..Yogini::ALL.len() {
+            let index = (start_index + offset) % Yogini::ALL.len();
+            let segments: [(DashaLord, u32); 2] =
+                if split_sankata && Yogini::ALL[index] == Yogini::Sankata {
+                    let half = u32::from(Yogini::ALL[index].years()) / 2;
+                    [
+                        (DashaLord::Graha(Graha::Rahu), half),
+                        (DashaLord::Graha(Graha::Ketu), half),
+                    ]
+                } else {
+                    [(lords[index], u32::from(years[index])), (lords[index], 0)]
+                };
+            let last_segment_end = cursor + u32::from(years[index]);
+            for (lord, segment_years) in segments {
+                if segment_years == 0 {
+                    continue;
                 }
-            } else {
-                let years_value = u32::from(years[index]);
-                let start_jd = cycle_start_jd + f64::from(cursor_years) * year_days;
-                let end_jd = cycle_start_jd + f64::from(cursor_years + years_value) * year_days;
-                let start = jd_from(start_jd)?;
-                let end = jd_from(end_jd)?;
+                let start = previous_end;
+                let end_offset = cycle_start_offset + f64::from(cursor + segment_years);
+                let end = if last_segment_end == u32::from(YOGINI_TOTAL_YEARS) {
+                    cycle_end
+                } else {
+                    resolved.scale.instant_at(end_offset)?
+                };
                 let children = if options.levels >= 2 {
                     build_period_sequence(
                         &lords,
@@ -1941,23 +2135,28 @@ pub fn yogini_dasha(chart: &VedicChart, options: &YoginiOptions) -> Result<Dasha
                 } else {
                     Vec::new()
                 };
+                let fraction = (end.to_jd() - start.to_jd()) / cycle_days;
                 roots.push(DashaPeriod {
-                    lord: lords[index],
+                    lord,
                     level: 1,
                     start,
                     end,
-                    fraction: f64::from(years_value) / total_years,
+                    fraction,
                     children,
                     co_lord: None,
                     co_lord_reason: None,
                 });
-                cursor_years += years_value;
+                cursor += segment_years;
+                previous_end = end;
             }
         }
+        cycle_durations.push(cycle_days);
     }
 
     let clip = options.first_period_mode == FirstPeriodMode::ClipAtBirth;
-    let nominal_root_days = f64::from(options.cycles) * cycle_days;
+    let nominal_root_days: f64 = cycle_durations.iter().sum();
+    let nominal_years = f64::from(options.cycles) * total_years;
+    let year_days = nominal_root_days / nominal_years;
     let mut dasha_options = DashaOptions::default().with_year_length(options.year_length);
     dasha_options.yogini = *options;
 
@@ -1975,6 +2174,7 @@ pub fn yogini_dasha(chart: &VedicChart, options: &YoginiOptions) -> Result<Dasha
         roots,
         clip,
         nominal_root_days,
+        resolved.is_variable.then_some(cycle_durations),
     )
 }
 
@@ -2370,6 +2570,29 @@ pub fn chara_dasha(chart: &VedicChart, options: &CharaDashaOptions) -> Result<Da
         &graha_signs,
         chart.moment().utc(),
         options,
+        None,
+    )
+}
+
+/// Строит дерево Чара-даши с календарём переменной длины года
+/// (`vedic.md` §8.4, §8.6).
+///
+/// # Ошибки
+///
+/// См. [`chara_dasha`]; плюс [`Error::Input`] с полем `dasha.year_calendar`
+/// при несовпадении модели/якоря календаря.
+pub fn chara_dasha_with_calendar(
+    chart: &VedicChart,
+    options: &CharaDashaOptions,
+    calendar: &dyn YearArithmetic,
+) -> Result<DashaTree, Error> {
+    let graha_signs = gather_all_graha_signs(chart)?;
+    chara_dasha_from_lookup(
+        chart.lagna_sign(),
+        &graha_signs,
+        chart.moment().utc(),
+        options,
+        Some(calendar),
     )
 }
 
@@ -2385,6 +2608,32 @@ pub fn chara_dasha_from_signs(
     graha_signs: &[(Graha, Sign)],
     birth: JulianDate<Utc>,
     options: &CharaDashaOptions,
+) -> Result<DashaTree, Error> {
+    chara_dasha_from_signs_inner(lagna_sign, graha_signs, birth, options, None)
+}
+
+/// Строит Чара-дашу из явных знаков с календарём переменной длины года
+/// (`vedic.md` §8.4, §8.6).
+///
+/// # Ошибки
+///
+/// См. [`chara_dasha_from_signs`] и [`chara_dasha_with_calendar`].
+pub fn chara_dasha_from_signs_with_calendar(
+    lagna_sign: Sign,
+    graha_signs: &[(Graha, Sign)],
+    birth: JulianDate<Utc>,
+    options: &CharaDashaOptions,
+    calendar: &dyn YearArithmetic,
+) -> Result<DashaTree, Error> {
+    chara_dasha_from_signs_inner(lagna_sign, graha_signs, birth, options, Some(calendar))
+}
+
+fn chara_dasha_from_signs_inner(
+    lagna_sign: Sign,
+    graha_signs: &[(Graha, Sign)],
+    birth: JulianDate<Utc>,
+    options: &CharaDashaOptions,
+    calendar: Option<&dyn YearArithmetic>,
 ) -> Result<DashaTree, Error> {
     let mut lookup = [None; 9];
     for &(graha, sign) in graha_signs {
@@ -2405,7 +2654,7 @@ pub fn chara_dasha_from_signs(
             }));
         }
     }
-    chara_dasha_from_lookup(lagna_sign, &lookup, birth, options)
+    chara_dasha_from_lookup(lagna_sign, &lookup, birth, options, calendar)
 }
 
 fn chara_dasha_from_lookup(
@@ -2413,10 +2662,11 @@ fn chara_dasha_from_lookup(
     graha_signs: &[Option<Sign>; 9],
     anchor: JulianDate<Utc>,
     options: &CharaDashaOptions,
+    calendar: Option<&dyn YearArithmetic>,
 ) -> Result<DashaTree, Error> {
     validate_levels(options.levels, 3)?;
     validate_cycles(options.cycles)?;
-    let year_days = options.year_length.days()?;
+    let resolved = ResolvedYear::resolve(options.year_length, anchor, calendar)?;
 
     let mut occupancy = [0_u8; 12];
     for sign in graha_signs.iter().flatten() {
@@ -2431,8 +2681,8 @@ fn chara_dasha_from_lookup(
         sign_from_index(u8::try_from(index).expect("index fits in u8"))
     });
 
-    let birth_jd = anchor.to_jd();
     let mut roots = Vec::new();
+    let mut cycle_durations = Vec::new();
     let mut global_years: u32 = 0;
     for cycle in 0..options.cycles {
         let mut evaluations = Vec::with_capacity(12);
@@ -2452,14 +2702,24 @@ fn chara_dasha_from_lookup(
                 message: "cycle duration must be positive",
             }));
         }
-        let cycle_total_f64 = f64::from(cycle_total);
+        let cycle_start = resolved.scale.instant_at(f64::from(global_years))?;
+        let cycle_end = resolved
+            .scale
+            .instant_at(f64::from(global_years.saturating_add(cycle_total)))?;
+        let cycle_days = cycle_end.to_jd() - cycle_start.to_jd();
         let mut local_years: u32 = 0;
+        let mut previous_end = cycle_start;
         for evaluation in evaluations {
             let years_value = u32::from(evaluation.years);
-            let start_jd = birth_jd + f64::from(global_years + local_years) * year_days;
-            let end_jd = birth_jd + f64::from(global_years + local_years + years_value) * year_days;
-            let start = jd_from(start_jd)?;
-            let end = jd_from(end_jd)?;
+            let start = previous_end;
+            let end = if local_years + years_value == cycle_total {
+                cycle_end
+            } else {
+                resolved
+                    .scale
+                    .instant_at(f64::from(global_years + local_years + years_value))?
+            };
+            let fraction = (end.to_jd() - start.to_jd()) / cycle_days;
             let children = if options.levels >= 2 {
                 build_chara_subperiods(
                     evaluation.sign,
@@ -2478,17 +2738,20 @@ fn chara_dasha_from_lookup(
                 level: 1,
                 start,
                 end,
-                fraction: f64::from(years_value) / cycle_total_f64,
+                fraction,
                 children,
                 co_lord: evaluation.co_lord,
                 co_lord_reason: evaluation.reason,
             });
             local_years += years_value;
+            previous_end = end;
         }
-        global_years += cycle_total;
+        cycle_durations.push(cycle_days);
+        global_years = global_years.saturating_add(cycle_total);
     }
 
-    let nominal_root_days = f64::from(global_years) * year_days;
+    let nominal_root_days: f64 = cycle_durations.iter().sum();
+    let year_days = nominal_root_days / f64::from(global_years);
     let mut dasha_options = DashaOptions::default().with_year_length(options.year_length);
     dasha_options.chara = *options;
 
@@ -2503,6 +2766,7 @@ fn chara_dasha_from_lookup(
         roots,
         false,
         nominal_root_days,
+        resolved.is_variable.then_some(cycle_durations),
     )
 }
 
@@ -2996,6 +3260,8 @@ struct DashaTreeRaw {
     roots: Vec<DashaPeriod>,
     clip_to_birth: bool,
     checks: DashaChecks,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cycle_durations_days: Option<Vec<f64>>,
 }
 
 #[cfg(feature = "serde")]
@@ -3013,6 +3279,7 @@ impl From<DashaTree> for DashaTreeRaw {
             roots: tree.roots,
             clip_to_birth: tree.clip_to_birth,
             checks: tree.checks,
+            cycle_durations_days: tree.cycle_durations_days,
         }
     }
 }
@@ -3106,15 +3373,63 @@ impl TryFrom<DashaTreeRaw> for DashaTree {
                 raw.options.chara.cycles
             }
         };
-        let expected_year_days = raw.year_length.days()?;
-        if !raw.year_days.is_finite()
-            || raw.year_days <= 0.0
-            || (raw.year_days - expected_year_days).abs() > 1e-9
-        {
-            return Err(invalid_dasha(
-                "dasha_tree.year_days",
-                "year_days does not match year_length",
-            ));
+        let is_fixed = matches!(raw.year_length, YearLength::FixedDays(_));
+        if is_fixed {
+            let expected_year_days = raw.year_length.days()?;
+            if !raw.year_days.is_finite()
+                || raw.year_days <= 0.0
+                || (raw.year_days - expected_year_days).abs() > 1e-9
+            {
+                return Err(invalid_dasha(
+                    "dasha_tree.year_days",
+                    "year_days does not match year_length",
+                ));
+            }
+            if raw.cycle_durations_days.is_some() {
+                return Err(invalid_dasha(
+                    "dasha_tree.cycle_durations_days",
+                    "fixed year tree must not carry cycle_durations_days",
+                ));
+            }
+        } else {
+            if !raw.year_days.is_finite() || raw.year_days <= 0.0 {
+                return Err(invalid_dasha(
+                    "dasha_tree.year_days",
+                    "average year_days must be finite and positive",
+                ));
+            }
+            let valid_cycle_durations = matches!(
+                &raw.cycle_durations_days,
+                Some(values)
+                    if values.len() == usize::from(cycles)
+                        && values.iter().all(|value| value.is_finite() && *value > 0.0)
+            );
+            if !valid_cycle_durations {
+                return Err(invalid_dasha(
+                    "dasha_tree.cycle_durations_days",
+                    "variable year tree requires positive cycle durations per cycle",
+                ));
+            }
+            let total_years = match raw.system {
+                DashaSystem::Vimshottari => f64::from(VIMSHOTTARI_TOTAL_YEARS),
+                DashaSystem::Yogini => f64::from(YOGINI_TOTAL_YEARS),
+                DashaSystem::Chara => 0.0,
+            };
+            if total_years > 0.0 {
+                let nominal_span: f64 = raw
+                    .cycle_durations_days
+                    .as_ref()
+                    .expect("validated above")
+                    .iter()
+                    .sum();
+                let expected_average = nominal_span / (f64::from(cycles) * total_years);
+                if (raw.year_days - expected_average).abs() > 1e-9 {
+                    return Err(invalid_dasha(
+                        "dasha_tree.year_days",
+                        "average year_days does not match cycle durations",
+                    ));
+                }
+            }
         }
         if raw.roots.is_empty() {
             return Err(invalid_dasha("dasha_tree.roots", "tree has no roots"));
@@ -3194,14 +3509,22 @@ impl TryFrom<DashaTreeRaw> for DashaTree {
             validate_period_shape(root, raw.levels)?;
         }
         let root_total_days: f64 = raw.roots.iter().map(DashaPeriod::duration_days).sum();
-        let nominal_root_days = match raw.system {
-            DashaSystem::Vimshottari => {
-                f64::from(cycles) * f64::from(VIMSHOTTARI_TOTAL_YEARS) * raw.year_days
+        let nominal_root_days = if is_fixed {
+            match raw.system {
+                DashaSystem::Vimshottari => {
+                    f64::from(cycles) * f64::from(VIMSHOTTARI_TOTAL_YEARS) * raw.year_days
+                }
+                DashaSystem::Yogini => {
+                    f64::from(cycles) * f64::from(YOGINI_TOTAL_YEARS) * raw.year_days
+                }
+                DashaSystem::Chara => root_total_days,
             }
-            DashaSystem::Yogini => {
-                f64::from(cycles) * f64::from(YOGINI_TOTAL_YEARS) * raw.year_days
-            }
-            DashaSystem::Chara => root_total_days,
+        } else {
+            raw.cycle_durations_days
+                .as_ref()
+                .expect("validated above")
+                .iter()
+                .sum()
         };
         let continuous = siblings_continuous(&raw.roots);
         let children_sum_ok = raw.roots.iter().all(children_cover_parent);
@@ -3216,11 +3539,6 @@ impl TryFrom<DashaTreeRaw> for DashaTree {
         };
         let valid = continuous && children_sum_ok && bounds_valid && root_span_ok;
         let anchor_jd = raw.anchor.to_jd();
-        let nominal_cycle_days = match raw.system {
-            DashaSystem::Vimshottari => f64::from(VIMSHOTTARI_TOTAL_YEARS) * raw.year_days,
-            DashaSystem::Yogini => f64::from(YOGINI_TOTAL_YEARS) * raw.year_days,
-            DashaSystem::Chara => 0.0,
-        };
         for group_index in 0..usize::from(cycles) {
             let start = group_index * periods_per_cycle;
             let group = &raw.roots[start..start + periods_per_cycle];
@@ -3234,8 +3552,14 @@ impl TryFrom<DashaTreeRaw> for DashaTree {
             }
             let cycle_days = if raw.system == DashaSystem::Chara {
                 group_total
+            } else if is_fixed {
+                match raw.system {
+                    DashaSystem::Vimshottari => f64::from(VIMSHOTTARI_TOTAL_YEARS) * raw.year_days,
+                    DashaSystem::Yogini => f64::from(YOGINI_TOTAL_YEARS) * raw.year_days,
+                    DashaSystem::Chara => group_total,
+                }
             } else {
-                nominal_cycle_days
+                raw.cycle_durations_days.as_ref().expect("validated above")[group_index]
             };
             for period in group {
                 validate_period_duration_tree(
@@ -3298,6 +3622,7 @@ impl TryFrom<DashaTreeRaw> for DashaTree {
             roots: raw.roots,
             clip_to_birth: raw.clip_to_birth,
             checks,
+            cycle_durations_days: raw.cycle_durations_days,
         })
     }
 }

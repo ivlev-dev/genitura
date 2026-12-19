@@ -10,8 +10,9 @@
 //!   делят каждую антардашу так же (`levels` `1..=3`, по умолчанию 3).
 //! * Длина года — [`YearLength`], по умолчанию `FixedDays(365.25)`, как в
 //!   остальных дашах (`vedic.md` §8.6). Переменные модели года требуют
-//!   эфемерид/`YearArithmetic` и отклоняются с [`Error::Input`]
-//!   (`field = "year_length"`).
+//!   календаря [`crate::year::YearArithmetic`] и передаются в
+//!   `sudarshana_dasha_with_calendar` / `sudarshana_dasha_from_signs_with_calendar`;
+//!   без календаря они дают [`Error::Input`] (`field = "year_length"`).
 //! * Старт — момент карты (`chart.moment().utc()`), для чистой функции —
 //!   явный `JulianDate<Utc>`.
 //! * Границы полуоткрытые `[start, end)`; `end` одного периода равен `start`
@@ -45,8 +46,9 @@ use std::fmt;
 use genitura_core::{Body, ChartPoint, Error, HouseNumber, InputError, JulianDate, Sign, Utc};
 
 use crate::chart::VedicChart;
-use crate::dasha::YearLength;
+use crate::dasha::{ResolvedYear, YearLength};
 use crate::sudarshana::SudarshanaWheel;
+use crate::year::YearArithmetic;
 use crate::{sign_from_index, sign_index};
 
 /// Длительность полного цикла Сударшана-даши, лет.
@@ -426,6 +428,10 @@ impl SudarshanaDasha {
     }
 
     /// Длина года в сутках.
+    ///
+    /// Для `FixedDays` — точная длина года; для переменных моделей — средняя
+    /// длина года за номинальный пролёт дерева (`номинальные сутки / (циклы ·
+    /// 12)`).
     #[must_use]
     pub fn year_days(&self) -> f64 {
         self.year_days
@@ -764,49 +770,69 @@ fn sudarshana_dasha_from_parts(
     occupancy: &[u8; 12],
     anchor_instant: JulianDate<Utc>,
     options: &SudarshanaDashaOptions,
+    calendar: Option<&dyn YearArithmetic>,
 ) -> Result<SudarshanaDasha, Error> {
     validate_levels(options.levels)?;
     validate_cycles(options.cycles)?;
-    let year_days = options.year_length.days()?;
+    let resolved = ResolvedYear::resolve(options.year_length, anchor_instant, calendar)?;
     let reference_signs = [lagna_sign, moon_sign, sun_sign];
     let effective_wheel = select_effective_wheel(options.anchor, reference_signs, occupancy);
-    let birth_jd = anchor_instant.to_jd();
     let total_roots = usize::from(options.cycles) * usize::from(SUDARSHANA_CYCLE_YEARS);
     let mut roots = Vec::with_capacity(total_roots);
-    for index in 0..total_roots {
-        let house_index = u8::try_from(index % usize::from(SUDARSHANA_CYCLE_YEARS))
-            .expect("house index fits in u8");
-        let house = HouseNumber::new(house_index + 1).expect("house is in 1..=12");
-        let start_jd = birth_jd + index as f64 * year_days;
-        let end_jd = birth_jd + (index + 1) as f64 * year_days;
-        let start = jd_from(start_jd)?;
-        let end = jd_from(end_jd)?;
-        let children = if options.levels >= 2 {
-            build_subperiods(
+    for cycle in 0..usize::from(options.cycles) {
+        let cycle_start_offset = (cycle as f64) * f64::from(SUDARSHANA_CYCLE_YEARS);
+        let cycle_end_offset = cycle_start_offset + f64::from(SUDARSHANA_CYCLE_YEARS);
+        let cycle_start = resolved.scale.instant_at(cycle_start_offset)?;
+        let cycle_end = resolved.scale.instant_at(cycle_end_offset)?;
+        let cycle_days = cycle_end.to_jd() - cycle_start.to_jd();
+        let mut previous_end = cycle_start;
+        for house_index in 0..usize::from(SUDARSHANA_CYCLE_YEARS) {
+            let house =
+                HouseNumber::new(u8::try_from(house_index).expect("house index fits in u8") + 1)
+                    .expect("house is in 1..=12");
+            let start = previous_end;
+            let end = if house_index + 1 == usize::from(SUDARSHANA_CYCLE_YEARS) {
+                cycle_end
+            } else {
+                resolved
+                    .scale
+                    .instant_at(cycle_start_offset + (house_index + 1) as f64)?
+            };
+            let start_jd = start.to_jd();
+            let end_jd = end.to_jd();
+            let fraction = (end_jd - start_jd) / cycle_days;
+            let children = if options.levels >= 2 {
+                build_subperiods(
+                    house,
+                    start_jd,
+                    end_jd,
+                    2,
+                    options.levels,
+                    reference_signs,
+                    effective_wheel,
+                )?
+            } else {
+                Vec::new()
+            };
+            roots.push(SudarshanaPeriod {
                 house,
-                start_jd,
-                end_jd,
-                2,
-                options.levels,
-                reference_signs,
-                effective_wheel,
-            )?
-        } else {
-            Vec::new()
-        };
-        roots.push(SudarshanaPeriod {
-            house,
-            level: 1,
-            start,
-            end,
-            fraction: 1.0 / f64::from(SUDARSHANA_CYCLE_YEARS),
-            signs: signs_for_house(lagna_sign, moon_sign, sun_sign, house),
-            wheel: effective_wheel,
-            children,
-        });
+                level: 1,
+                start,
+                end,
+                fraction,
+                signs: signs_for_house(lagna_sign, moon_sign, sun_sign, house),
+                wheel: effective_wheel,
+                children,
+            });
+            previous_end = end;
+        }
     }
-    let nominal_root_days =
-        f64::from(options.cycles) * f64::from(SUDARSHANA_CYCLE_YEARS) * year_days;
+    let nominal_root_days = resolved.scale.span_days(
+        0.0,
+        f64::from(options.cycles) * f64::from(SUDARSHANA_CYCLE_YEARS),
+    )?;
+    let year_days =
+        nominal_root_days / (f64::from(options.cycles) * f64::from(SUDARSHANA_CYCLE_YEARS));
     let checks = compute_checks(&roots, options.levels, nominal_root_days);
     Ok(SudarshanaDasha {
         lagna_sign,
@@ -842,7 +868,35 @@ pub fn sudarshana_dasha_from_signs(
     birth: JulianDate<Utc>,
     options: &SudarshanaDashaOptions,
 ) -> Result<SudarshanaDasha, Error> {
-    sudarshana_dasha_from_parts(lagna_sign, moon_sign, sun_sign, &[0; 12], birth, options)
+    sudarshana_dasha_from_parts(
+        lagna_sign, moon_sign, sun_sign, &[0; 12], birth, options, None,
+    )
+}
+
+/// Строит Сударшана-дашу из явных знаков с календарём переменной длины
+/// года (`vedic.md` §7.2, §8.6).
+///
+/// # Ошибки
+///
+/// См. [`sudarshana_dasha_from_signs`]; плюс [`Error::Input`] с полем
+/// `dasha.year_calendar` при несовпадении модели/якоря календаря.
+pub fn sudarshana_dasha_from_signs_with_calendar(
+    lagna_sign: Sign,
+    moon_sign: Sign,
+    sun_sign: Sign,
+    birth: JulianDate<Utc>,
+    options: &SudarshanaDashaOptions,
+    calendar: &dyn YearArithmetic,
+) -> Result<SudarshanaDasha, Error> {
+    sudarshana_dasha_from_parts(
+        lagna_sign,
+        moon_sign,
+        sun_sign,
+        &[0; 12],
+        birth,
+        options,
+        Some(calendar),
+    )
 }
 
 /// Строит Сударшана-дашу по сидерической D-1 карте (`vedic.md` §7.2).
@@ -855,6 +909,29 @@ pub fn sudarshana_dasha_from_signs(
 pub fn sudarshana_dasha_with_options(
     chart: &VedicChart,
     options: &SudarshanaDashaOptions,
+) -> Result<SudarshanaDasha, Error> {
+    sudarshana_dasha_with_calendar_inner(chart, options, None)
+}
+
+/// Строит Сударшана-дашу с календарём переменной длины года
+/// (`vedic.md` §7.2, §8.6).
+///
+/// # Ошибки
+///
+/// См. [`sudarshana_dasha_with_options`]; плюс [`Error::Input`] с полем
+/// `dasha.year_calendar` при несовпадении модели/якоря календаря.
+pub fn sudarshana_dasha_with_calendar(
+    chart: &VedicChart,
+    options: &SudarshanaDashaOptions,
+    calendar: &dyn YearArithmetic,
+) -> Result<SudarshanaDasha, Error> {
+    sudarshana_dasha_with_calendar_inner(chart, options, Some(calendar))
+}
+
+fn sudarshana_dasha_with_calendar_inner(
+    chart: &VedicChart,
+    options: &SudarshanaDashaOptions,
+    calendar: Option<&dyn YearArithmetic>,
 ) -> Result<SudarshanaDasha, Error> {
     let moon = chart
         .point(ChartPoint::Body(Body::Moon))
@@ -882,6 +959,7 @@ pub fn sudarshana_dasha_with_options(
         &occupancy,
         chart.moment().utc(),
         options,
+        calendar,
     )
 }
 
@@ -1235,11 +1313,19 @@ impl TryFrom<SudarshanaDashaRaw> for SudarshanaDasha {
                 "options anchor does not match tree anchor",
             ));
         }
-        let expected_year_days = raw.year_length.days()?;
-        if !raw.year_days.is_finite() || !approx_eq(raw.year_days, expected_year_days) {
+        let is_fixed = matches!(raw.year_length, YearLength::FixedDays(_));
+        if is_fixed {
+            let expected_year_days = raw.year_length.days()?;
+            if !raw.year_days.is_finite() || !approx_eq(raw.year_days, expected_year_days) {
+                return Err(invalid_sudarshana(
+                    "sudarshana_dasha.year_days",
+                    "year_days does not match year_length",
+                ));
+            }
+        } else if !raw.year_days.is_finite() || raw.year_days <= 0.0 {
             return Err(invalid_sudarshana(
                 "sudarshana_dasha.year_days",
-                "year_days does not match year_length",
+                "average year_days must be finite and positive",
             ));
         }
         if !matches!(
@@ -1284,19 +1370,34 @@ impl TryFrom<SudarshanaDashaRaw> for SudarshanaDasha {
                     "non-terminal root must have 12 children",
                 ));
             }
-            let expected_start = birth_jd + index as f64 * raw.year_days;
-            let expected_end = birth_jd + (index + 1) as f64 * raw.year_days;
-            if !approx_eq(root.start.to_jd(), expected_start)
-                || !approx_eq(root.end.to_jd(), expected_end)
-            {
-                return Err(invalid_sudarshana(
-                    "sudarshana_dasha.roots",
-                    "root bounds do not match anchor and year length",
-                ));
+            if is_fixed {
+                let expected_start = birth_jd + index as f64 * raw.year_days;
+                let expected_end = birth_jd + (index + 1) as f64 * raw.year_days;
+                if !approx_eq(root.start.to_jd(), expected_start)
+                    || !approx_eq(root.end.to_jd(), expected_end)
+                {
+                    return Err(invalid_sudarshana(
+                        "sudarshana_dasha.roots",
+                        "root bounds do not match anchor and year length",
+                    ));
+                }
             }
         }
-        let nominal_root_days =
-            f64::from(raw.options.cycles) * f64::from(SUDARSHANA_CYCLE_YEARS) * raw.year_days;
+        if !is_fixed
+            && (!approx_eq(raw.roots[0].start.to_jd(), birth_jd)
+                || !siblings_continuous(&raw.roots))
+        {
+            return Err(invalid_sudarshana(
+                "sudarshana_dasha.roots",
+                "variable year roots must start at anchor and be continuous",
+            ));
+        }
+        let root_total_days: f64 = raw.roots.iter().map(SudarshanaPeriod::duration_days).sum();
+        let nominal_root_days = if is_fixed {
+            f64::from(raw.options.cycles) * f64::from(SUDARSHANA_CYCLE_YEARS) * raw.year_days
+        } else {
+            root_total_days
+        };
         let computed = compute_checks(&raw.roots, raw.levels, nominal_root_days);
         if raw.checks != computed {
             return Err(invalid_sudarshana(

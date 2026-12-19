@@ -7,6 +7,14 @@
 //! (`P := (P + 9) mod 12`). Исключение применяется к каждой паде независимо,
 //! включая 1-й и 10-й дома.
 //!
+//! Знаки грах берутся из D-1 карты. Режим [`ArudhaMode::ExactLongitude`]
+//! реализует непрерывный аналог правила §4.1: опорная долгота дома `h` —
+//! `A_h = Лагна + 30°·(h − 1)`, пада = `P = (2·L − A_h) mod 360°`, где `L` —
+//! долгота управителя. Исключение «пада в знаке дома или 7-м от него»
+//! проверяется по знаку `P` и переносит долготу на 10-й знак от неё
+//! (`P := (P + 270°) mod 360°`). При долготах в начале знаков (Лагна и
+//! управитель 0°) результат по знаку совпадает со знаковым алгоритмом.
+//!
 //! Скорпион и Водолей имеют соуправителей (Марс/Кету и Сатурн/Раху); выбор
 //! задаётся [`CoLordPolicy`]. По умолчанию используются основные управители
 //! (`PrimaryOnly`: Марс и Сатурн). Политика [`CoLordPolicy::Stronger`]
@@ -22,7 +30,7 @@
 //! применяет движок. При равенстве вируп детерминированно выбирается
 //! основной управитель (Марс/Сатурн).
 
-use genitura_core::{Error, HouseNumber, InputError, Sign};
+use genitura_core::{EclipticLongitude, Error, HouseNumber, InputError, Sign};
 
 use crate::chart::VedicChart;
 use crate::drishti::Graha;
@@ -35,12 +43,14 @@ use crate::{sign_from_index, sign_index};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ArudhaMode {
-    /// Знаковый алгоритм (`vedic.md` §4.1), основной и единственный
-    /// реализованный в v0.2.
+    /// Знаковый алгоритм (`vedic.md` §4.1); по умолчанию.
     #[default]
     Sign,
-    /// Точнодолготный вариант зарезервирован, но его алгоритм в
-    /// `vedic.md` §4.4 не специфицирован; вызов даёт [`Error::Input`].
+    /// Точнодолготный вариант: `P = (2·L − A_h) mod 360°`, где `A_h` —
+    /// долгота `Лагна + 30°·(h − 1)`, `L` — долгота управителя; исключение
+    /// 1-го/7-го сдвигает долготу на `+270°` (10-й знак) без потери градуса.
+    /// Требует долгот грах; [`arudha_padas`] возвращает знаки полученных
+    /// пад, [`arudha_longitude_padas`] — точные долготы.
     ExactLongitude,
 }
 
@@ -299,6 +309,115 @@ impl TryFrom<ArudhaPadasRaw> for ArudhaPadas {
     }
 }
 
+/// Результат точнодолготного расчёта 12 арудха-пад
+/// ([`ArudhaMode::ExactLongitude`]).
+///
+/// `longitudes[h - 1]` — долгота пады дома `h` (`A1 = AL … A12 = UL`);
+/// `sign()` — знак этой долготы. `co_lord_used` совпадает по смыслу с
+/// [`ArudhaPadas::co_lord_used`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "ArudhaLongitudePadasRaw", into = "ArudhaLongitudePadasRaw")
+)]
+pub struct ArudhaLongitudePadas {
+    longitudes: [EclipticLongitude; 12],
+    co_lord_used: [Option<Graha>; 12],
+}
+
+impl ArudhaLongitudePadas {
+    fn new(longitudes: [EclipticLongitude; 12], co_lord_used: [Option<Graha>; 12]) -> Self {
+        Self {
+            longitudes,
+            co_lord_used,
+        }
+    }
+
+    /// Все 12 долгот пад (`0` — A1, `11` — A12).
+    #[must_use]
+    pub fn longitudes(&self) -> [EclipticLongitude; 12] {
+        self.longitudes
+    }
+
+    /// Долгота пады дома `house` (`1..=12`).
+    #[must_use]
+    pub fn get(&self, house: HouseNumber) -> EclipticLongitude {
+        self.longitudes[usize::from(house.get()) - 1]
+    }
+
+    /// Знак пады дома `house` (`1..=12`).
+    #[must_use]
+    pub fn sign(&self, house: HouseNumber) -> Sign {
+        self.get(house).sign()
+    }
+
+    /// Знаки всех пад.
+    #[must_use]
+    pub fn signs(&self) -> [Sign; 12] {
+        self.longitudes.map(EclipticLongitude::sign)
+    }
+
+    /// Итерирует `(дом, долгота пады)` для домов `1..=12`.
+    pub fn iter(&self) -> impl Iterator<Item = (HouseNumber, EclipticLongitude)> + '_ {
+        (1..=12_u8).map(|number| {
+            let house = HouseNumber::new(number).expect("house number is in 1..=12");
+            (house, self.longitudes[usize::from(number) - 1])
+        })
+    }
+
+    /// Управитель, использованный для дома `house` (только Скорпион и
+    /// Водолей).
+    #[must_use]
+    pub fn lord_used(&self, house: HouseNumber) -> Option<Graha> {
+        self.co_lord_used[usize::from(house.get()) - 1]
+    }
+
+    /// Массив использованных соуправителей по домам `1..=12`.
+    #[must_use]
+    pub fn co_lord_used(&self) -> [Option<Graha>; 12] {
+        self.co_lord_used
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArudhaLongitudePadasRaw {
+    longitudes: [EclipticLongitude; 12],
+    co_lord_used: [Option<Graha>; 12],
+}
+
+#[cfg(feature = "serde")]
+impl From<ArudhaLongitudePadas> for ArudhaLongitudePadasRaw {
+    fn from(padas: ArudhaLongitudePadas) -> Self {
+        Self {
+            longitudes: padas.longitudes,
+            co_lord_used: padas.co_lord_used,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<ArudhaLongitudePadasRaw> for ArudhaLongitudePadas {
+    type Error = Error;
+
+    fn try_from(raw: ArudhaLongitudePadasRaw) -> Result<Self, Self::Error> {
+        let co_lord_count = raw
+            .co_lord_used
+            .iter()
+            .filter(|value| value.is_some())
+            .count();
+        if co_lord_count != 2 {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "arudha_longitude_padas",
+                message: "co-lords must be present for exactly Scorpio and Aquarius houses",
+            }));
+        }
+        Ok(Self::new(raw.longitudes, raw.co_lord_used))
+    }
+}
+
 /// Включительный знаковый счёт от `house_sign` до `lord_sign` и обратно:
 /// `P = (2·L − A) mod 12` с опциональным исключением 1-го/7-го.
 #[must_use]
@@ -395,9 +514,123 @@ fn validate_mode(options: ArudhaOptions) -> Result<(), Error> {
         ArudhaMode::Sign => Ok(()),
         ArudhaMode::ExactLongitude => Err(Error::Input(InputError::InvalidValue {
             field: "arudha.mode",
-            message: "exact-longitude arudha is not specified for v0.2",
+            message: "ExactLongitude requires graha longitudes; use arudha_longitude_padas",
         })),
     }
+}
+
+fn exact_arudha_longitude(
+    lagna_longitude: EclipticLongitude,
+    house_index: usize,
+    lord_longitude: EclipticLongitude,
+    apply_exception: bool,
+) -> Result<EclipticLongitude, Error> {
+    let house_sign_index =
+        (u16::from(sign_index(lagna_longitude.sign())) + house_index as u16) % 12;
+    let house_reference = (lagna_longitude.degrees() + 30.0 * house_index as f64).rem_euclid(360.0);
+    let lord = lord_longitude.degrees();
+    let mut pada = (2.0 * lord - house_reference).rem_euclid(360.0);
+    if apply_exception {
+        let pada_sign_index = ((pada / 30.0).floor() as u16).min(11);
+        if pada_sign_index == house_sign_index || pada_sign_index == (house_sign_index + 6) % 12 {
+            pada = (pada + 270.0).rem_euclid(360.0);
+        }
+    }
+    EclipticLongitude::from_degrees(pada)
+}
+
+fn compute_longitude_padas(
+    lagna_longitude: EclipticLongitude,
+    lookup: &[Option<EclipticLongitude>; 9],
+    options: ArudhaOptions,
+    chart: Option<&VedicChart>,
+) -> Result<ArudhaLongitudePadas, Error> {
+    let mut longitudes = [EclipticLongitude::from_degrees(0.0)?; 12];
+    let mut co_lord_used = [None; 12];
+    let lagna_index = sign_index(lagna_longitude.sign());
+    for house_index in 0..12_usize {
+        let house_sign = sign_from_index((lagna_index + house_index as u8) % 12);
+        let (lord, is_co_lord) = resolve_lord(house_sign, options, chart)?;
+        let lord_longitude =
+            lookup[graha_index(lord)].ok_or(Error::Input(InputError::InvalidValue {
+                field: "arudha.lord_longitude",
+                message: "missing required graha longitude",
+            }))?;
+        let longitude = match options.mode {
+            ArudhaMode::Sign => {
+                let sign = arudha_pada_for_sign(
+                    house_sign,
+                    lord_longitude.sign(),
+                    options.apply_exception,
+                );
+                EclipticLongitude::from_degrees(f64::from(sign_index(sign)) * 30.0)?
+            }
+            ArudhaMode::ExactLongitude => exact_arudha_longitude(
+                lagna_longitude,
+                house_index,
+                lord_longitude,
+                options.apply_exception,
+            )?,
+        };
+        longitudes[house_index] = longitude;
+        if is_co_lord {
+            co_lord_used[house_index] = Some(lord);
+        }
+    }
+    Ok(ArudhaLongitudePadas::new(longitudes, co_lord_used))
+}
+
+/// Строит точнодолготные арудха-пады из явных долгот Лагны и грах (чистое
+/// ядро).
+///
+/// В режиме [`ArudhaMode::ExactLongitude`] действует правило модуля:
+/// `P = (2·L − (Лагна + 30°·(h − 1))) mod 360°` с исключением 1-го/7-го
+/// (`+270°`). В режиме [`ArudhaMode::Sign`] долготы пад равны началу знака
+/// (0° знака), полученного знаковым алгоритмом. Политика
+/// [`CoLordPolicy::Stronger`] без [`VedicChart`] недоступна и возвращает
+/// [`Error::Input`] с полем `arudha.co_lord_policy`.
+pub fn arudha_longitude_padas_from_graha_longitudes(
+    lagna_longitude: EclipticLongitude,
+    graha_longitudes: &[(Graha, EclipticLongitude)],
+    options: impl Into<ArudhaOptions>,
+) -> Result<ArudhaLongitudePadas, Error> {
+    let options = options.into();
+    let mut lookup = [None; 9];
+    for &(graha, longitude) in graha_longitudes {
+        let slot = &mut lookup[graha_index(graha)];
+        if slot.is_some() {
+            return Err(Error::Input(InputError::InvalidValue {
+                field: "arudha.graha_longitudes",
+                message: "duplicate graha in graha_longitudes",
+            }));
+        }
+        *slot = Some(longitude);
+    }
+    compute_longitude_padas(lagna_longitude, &lookup, options, None)
+}
+
+/// Строит точнодолготные арудха-пады по сидерической D-1 карте
+/// [`VedicChart`].
+///
+/// Долготы грах берутся в каноническом порядке точек (первый вариант для
+/// каждой грахи). В [`ArudhaMode::ExactLongitude`] применяется точное
+/// правило модуля, в [`ArudhaMode::Sign`] — знаковый алгоритм с долготами в
+/// начале знаков пад.
+pub fn arudha_longitude_padas(
+    chart: &VedicChart,
+    options: &ArudhaOptions,
+) -> Result<ArudhaLongitudePadas, Error> {
+    let mut lookup: [Option<EclipticLongitude>; 9] = [None; 9];
+    for point in chart.points() {
+        let Some(graha) = point.graha() else {
+            continue;
+        };
+        let slot = &mut lookup[graha_index(graha)];
+        if slot.is_none() {
+            *slot = Some(point.longitude());
+        }
+    }
+    compute_longitude_padas(chart.lagna_longitude(), &lookup, *options, Some(chart))
 }
 
 fn compute_padas(
@@ -476,6 +709,13 @@ pub fn arudha_padas_from_graha_signs(
 /// движку [`crate::strength::co_lord_strength_with_options`] (Шадбала против
 /// узловой вирупа-оценки; опции — [`ArudhaOptions::effective_shadbala_options`]).
 pub fn arudha_padas(chart: &VedicChart, options: &ArudhaOptions) -> Result<ArudhaPadas, Error> {
+    if options.mode == ArudhaMode::ExactLongitude {
+        let exact = arudha_longitude_padas(chart, options)?;
+        return Ok(ArudhaPadas::new(
+            exact.longitudes.map(EclipticLongitude::sign),
+            exact.co_lord_used,
+        ));
+    }
     let mut lookup: [Option<Sign>; 9] = [None; 9];
     for point in chart.points() {
         let Some(graha) = point.graha() else {

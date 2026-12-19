@@ -659,6 +659,60 @@ pub fn ashtakavarga_with_options(
     Ok(compute_ashtakavarga(&signs, *options))
 }
 
+/// Строит Аштакаваргу по знакам выбранной варги (`vedic.md` §10; расширение).
+///
+/// Знаки семи грах и Лагны берутся из карты в варге `varga` (с учётом
+/// настроек варг карты): те же позиции подставляются в таблицы BAV/SAV
+/// вместо D-1. Это соглашение «варга-Аштакаварга»: отдельные классические
+/// таблицы для варг не используются, поэтому контрольные суммы те же
+/// (BAV Σ 48…56, SAV 337).
+///
+/// # Ошибки
+///
+/// [`Error::Input`] с `field = "ashtakavarga.graha_signs"`, если в карте
+/// отсутствует одна из семи грах.
+pub fn ashtakavarga_for_varga(
+    chart: &VedicChart,
+    varga: crate::varga::Varga,
+) -> Result<Ashtakavarga, Error> {
+    ashtakavarga_for_varga_with_options(chart, varga, &AshtakavargaOptions::default())
+}
+
+/// Строит Аштакаваргу по знакам выбранной варги с опциями.
+///
+/// # Ошибки
+///
+/// См. [`ashtakavarga_for_varga`].
+pub fn ashtakavarga_for_varga_with_options(
+    chart: &VedicChart,
+    varga: crate::varga::Varga,
+    options: &AshtakavargaOptions,
+) -> Result<Ashtakavarga, Error> {
+    let mut signs = [Sign::Aries; 8];
+    for planet in [
+        AshtakavargaPlanet::Sun,
+        AshtakavargaPlanet::Moon,
+        AshtakavargaPlanet::Mars,
+        AshtakavargaPlanet::Mercury,
+        AshtakavargaPlanet::Jupiter,
+        AshtakavargaPlanet::Venus,
+        AshtakavargaPlanet::Saturn,
+    ] {
+        let graha = planet.as_graha().expect("planet maps to graha");
+        let point = chart
+            .points()
+            .iter()
+            .find(|point| point.graha() == Some(graha))
+            .ok_or(Error::Input(InputError::InvalidValue {
+                field: "ashtakavarga.graha_signs",
+                message: "missing required graha sign",
+            }))?;
+        signs[planet.index()] = point.varga_sign(varga);
+    }
+    signs[AshtakavargaPlanet::Lagna.index()] = chart.lagna_varga_sign(varga);
+    Ok(compute_ashtakavarga(&signs, *options))
+}
+
 /// Строит Аштакаваргу из явного знака Лагны и знаков грах (чистое ядро).
 ///
 /// Узлы в `graha_signs` игнорируются. Дубликат или отсутствие одной из 7

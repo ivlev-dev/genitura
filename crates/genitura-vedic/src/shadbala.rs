@@ -160,6 +160,26 @@
 //! соединения/сожжение не оцениваются); Солнце, Марс, Сатурн — вредительные.
 //! Дрик-бала может быть отрицательной.
 //!
+//! ## Ишта/Каштха-пхала, сожжение и Балади-авастха (расширения)
+//!
+//! * **Ишта/Каштха-пхала**: `Ishta = sqrt(Uchcha × Cheshta)`, `Kashta =
+//!   sqrt((60 − Uchcha) × (60 − Cheshta))`, где `Uchcha` — учча-бала `[0,
+//!   60]`, `Cheshta` — чешта-бала, ограниченная `[0, 60]` (у Солнца/Луны
+//!   чешта может достигать 120; для формулы берётся `min(cheshta, 60)`).
+//!   Формула распространённой традиции (BPHS/Phaladeepika); явного вывода
+//!   в проверенных главах BPHS 27 нет — это помеченное расширение.
+//! * **Сожжение**: угловое расстояние `d = min((λ − λ_Sun) mod 360, 360 −
+//!   …)` сравнивается с орбисом: Луна 12°, Марс 17°, Меркурий 14° (12° при
+//!   ретроградности), Юпитер 11°, Венера 10° (8° при ретроградности),
+//!   Сатурн 15° (стандартные орбисы BPHS/Phaladeepika). Для Солнца —
+//!   `None`; отключается [`CombustionPolicy::Disabled`].
+//! * **Балади-авастха**: по градусу внутри знака `[0, 30)`: `Bala` `[0, 6)`,
+//!   `Kumara` `[6, 12)`, `Yuva` `[12, 18)`, `Vriddha` `[18, 24)`, `Mrita`
+//!   `[24, 30)`. По умолчанию прямой отсчёт (`Direct`);
+//!   [`BaladiAvasthaRule::OddForwardEvenReverse`] отсчитывает от конца знака
+//!   в чётных знаках (`30° − градус`). Деептади и прочие школы авастх не
+//!   реализованы.
+//!
 //! ## Минимальные требования (BPHS 27.32–33)
 //!
 //! Солнце 390, Луна 360, Марс 300, Меркурий 420, Юпитер 390, Венера 330,
@@ -501,6 +521,134 @@ pub enum DrikBalaScheme {
     QuarterOnly,
 }
 
+/// Политка расчёта сожжения (combustion) в [`PlanetShadbala`].
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum CombustionPolicy {
+    /// Не рассчитывать сожжение (`combustion()` — `None`).
+    Disabled,
+    /// Стандартные орбисы: Луна 12°, Марс 17°, Меркурий 14°/12° (ретро),
+    /// Юпитер 11°, Венера 10°/8° (ретро), Сатурн 15° (по умолчанию).
+    #[default]
+    Standard,
+}
+
+/// Правило Балади-авастхи от градуса в знаке.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum BaladiAvasthaRule {
+    /// Прямой отсчёт от начала знака (по умолчанию).
+    #[default]
+    Direct,
+    /// В нечётных (мужских) знаках прямой отсчёт, в чётных (женских) —
+    /// обратный (`30° − градус`).
+    OddForwardEvenReverse,
+}
+
+/// Балади-авастха планеты (BPHS-традиция; состояние «возраста»).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum BaladiAvastha {
+    /// Младенчество `[0°, 6°)`.
+    Bala,
+    /// Детство `[6°, 12°)`.
+    Kumara,
+    /// Юность/зрелость `[12°, 18°)`.
+    Yuva,
+    /// Старость `[18°, 24°)`.
+    Vriddha,
+    /// Смерть/исчерпание `[24°, 30°)`.
+    Mrita,
+}
+
+impl BaladiAvastha {
+    /// Каноническое имя.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Bala => "Bala",
+            Self::Kumara => "Kumara",
+            Self::Yuva => "Yuva",
+            Self::Vriddha => "Vriddha",
+            Self::Mrita => "Mrita",
+        }
+    }
+}
+
+/// Ишта- и Каштха-пхала планеты в вирупах.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+pub struct IshtaKashtaPhala {
+    ishta_virupas: f64,
+    kashta_virupas: f64,
+}
+
+impl IshtaKashtaPhala {
+    /// Ишта-пхала (благотворный результат) в вирупах.
+    #[must_use]
+    pub fn ishta_virupas(self) -> f64 {
+        self.ishta_virupas
+    }
+
+    /// Ишта-пхала в рупах.
+    #[must_use]
+    pub fn ishta_rupas(self) -> f64 {
+        self.ishta_virupas / VIRUPAS_PER_RUPA
+    }
+
+    /// Каштха-пхала (вредоносный результат) в вирупах.
+    #[must_use]
+    pub fn kashta_virupas(self) -> f64 {
+        self.kashta_virupas
+    }
+
+    /// Каштха-пхала в рупах.
+    #[must_use]
+    pub fn kashta_rupas(self) -> f64 {
+        self.kashta_virupas / VIRUPAS_PER_RUPA
+    }
+
+    /// Разность `Ishta − Kashta` в вирупах.
+    #[must_use]
+    pub fn difference_virupas(self) -> f64 {
+        self.ishta_virupas - self.kashta_virupas
+    }
+}
+
+/// Сведения о сожжении планеты (combustion).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+pub struct CombustionInfo {
+    combust: bool,
+    separation_deg: f64,
+    orb_deg: f64,
+}
+
+impl CombustionInfo {
+    /// Находится ли планета в орбисе сожжения.
+    #[must_use]
+    pub fn is_combust(self) -> bool {
+        self.combust
+    }
+
+    /// Угловое расстояние от Солнца `[0, 180]`, градусы.
+    #[must_use]
+    pub fn separation_deg(self) -> f64 {
+        self.separation_deg
+    }
+
+    /// Использованный орбис, градусы.
+    #[must_use]
+    pub fn orb_deg(self) -> f64 {
+        self.orb_deg
+    }
+}
+
 /// Опции и явный контекст для расчёта Шадбалы.
 ///
 /// Поля приватные; используйте [`Default`]/[`ShadbalaOptions::new`] и
@@ -527,6 +675,8 @@ pub struct ShadbalaOptions {
     missing_cheshta: MissingCheshtaPolicy,
     yuddha_rule: YuddhaRule,
     drik_scheme: DrikBalaScheme,
+    combustion_policy: CombustionPolicy,
+    baladi_rule: BaladiAvasthaRule,
 }
 
 impl Default for ShadbalaOptions {
@@ -546,6 +696,8 @@ impl Default for ShadbalaOptions {
             missing_cheshta: MissingCheshtaPolicy::Zero,
             yuddha_rule: YuddhaRule::NorthernLatitudeWithVenus,
             drik_scheme: DrikBalaScheme::Bphs27_19,
+            combustion_policy: CombustionPolicy::Standard,
+            baladi_rule: BaladiAvasthaRule::Direct,
         }
     }
 }
@@ -756,6 +908,52 @@ impl ShadbalaOptions {
         self
     }
 
+    /// Политика расчёта сожжения.
+    #[must_use]
+    pub fn combustion_policy(self) -> CombustionPolicy {
+        self.combustion_policy
+    }
+
+    /// Задаёт политику сожжения.
+    #[must_use]
+    pub fn with_combustion_policy(mut self, policy: CombustionPolicy) -> Self {
+        self.combustion_policy = policy;
+        self
+    }
+
+    /// Правило Балади-авастхи.
+    #[must_use]
+    pub fn baladi_rule(self) -> BaladiAvasthaRule {
+        self.baladi_rule
+    }
+
+    /// Задаёт правило Балади-авастхи.
+    #[must_use]
+    pub fn with_baladi_rule(mut self, rule: BaladiAvasthaRule) -> Self {
+        self.baladi_rule = rule;
+        self
+    }
+
+    /// Задаёт чешта-кендру по средней долготе и долготе сигхроччи
+    /// (`mean − sighrochcha mod 360°`); формула BPHS 27.24–25 применяется в
+    /// [`shadbala`] как `folded_kendra / 3`.
+    #[must_use]
+    pub fn with_mean_longitude_and_sighrochcha(
+        mut self,
+        graha: Graha,
+        mean_longitude_deg: f64,
+        sighrochcha_deg: f64,
+    ) -> Self {
+        let kendra = if mean_longitude_deg.is_finite() && sighrochcha_deg.is_finite() {
+            let value = (mean_longitude_deg - sighrochcha_deg).rem_euclid(360.0);
+            if value == 360.0 { 0.0 } else { value }
+        } else {
+            f64::NAN
+        };
+        self.cheshta_kendra_deg[graha_all_index(graha)] = Some(kendra);
+        self
+    }
+
     fn validate(self) -> Result<(), Error> {
         if let Some(hours) = self.hours_from_midnight {
             if !hours.is_finite() {
@@ -852,6 +1050,8 @@ struct ShadbalaOptionsRaw {
     missing_cheshta: MissingCheshtaPolicy,
     yuddha_rule: YuddhaRule,
     drik_scheme: DrikBalaScheme,
+    combustion_policy: CombustionPolicy,
+    baladi_rule: BaladiAvasthaRule,
 }
 
 #[cfg(feature = "serde")]
@@ -872,6 +1072,8 @@ impl From<ShadbalaOptions> for ShadbalaOptionsRaw {
             missing_cheshta: options.missing_cheshta,
             yuddha_rule: options.yuddha_rule,
             drik_scheme: options.drik_scheme,
+            combustion_policy: options.combustion_policy,
+            baladi_rule: options.baladi_rule,
         }
     }
 }
@@ -896,6 +1098,8 @@ impl TryFrom<ShadbalaOptionsRaw> for ShadbalaOptions {
             missing_cheshta: raw.missing_cheshta,
             yuddha_rule: raw.yuddha_rule,
             drik_scheme: raw.drik_scheme,
+            combustion_policy: raw.combustion_policy,
+            baladi_rule: raw.baladi_rule,
         };
         options.validate()?;
         Ok(options)
@@ -1329,6 +1533,9 @@ pub struct PlanetShadbala {
     cheshta: CheshtaBala,
     naisargika_bala: f64,
     drik: DrikBala,
+    ishta_kashta: IshtaKashtaPhala,
+    combustion: Option<CombustionInfo>,
+    baladi_avastha: BaladiAvastha,
     total_virupas: f64,
     required_minimum_virupas: f64,
     ratio: f64,
@@ -1406,6 +1613,25 @@ impl PlanetShadbala {
     #[must_use]
     pub fn drik(&self) -> &DrikBala {
         &self.drik
+    }
+
+    /// Ишта- и Каштха-пхала (расширение; формула в документации модуля).
+    #[must_use]
+    pub fn ishta_kashta(&self) -> IshtaKashtaPhala {
+        self.ishta_kashta
+    }
+
+    /// Сведения о сожжении; `None` для Солнца и при
+    /// [`CombustionPolicy::Disabled`].
+    #[must_use]
+    pub fn combustion(&self) -> Option<CombustionInfo> {
+        self.combustion
+    }
+
+    /// Балади-авастха (по градусу в знаке).
+    #[must_use]
+    pub fn baladi_avastha(&self) -> BaladiAvastha {
+        self.baladi_avastha
     }
 
     /// Итоговая Шадбала в вирупах (сумма шести компонентов).
@@ -2112,9 +2338,80 @@ fn drik_bala_for(
     }
 }
 
-/// Отношение `total / required` и предел прочности с малым допуском.
+/// Отношение `total / required` и предел прочности с малой погрешностью.
 fn meets_required(total_virupas: f64, required_virupas: f64) -> bool {
     total_virupas + EPSILON >= required_virupas
+}
+
+fn ishta_kashta_phala(uchcha: f64, cheshta: f64) -> IshtaKashtaPhala {
+    let u = uchcha.clamp(0.0, 60.0);
+    let c = cheshta.clamp(0.0, 60.0);
+    IshtaKashtaPhala {
+        ishta_virupas: (u * c).sqrt(),
+        kashta_virupas: ((60.0 - u) * (60.0 - c)).sqrt(),
+    }
+}
+
+fn combustion_orb(graha: Graha, retrograde: bool) -> Option<f64> {
+    match graha {
+        Graha::Sun => None,
+        Graha::Moon => Some(12.0),
+        Graha::Mars => Some(17.0),
+        Graha::Mercury => Some(if retrograde { 12.0 } else { 14.0 }),
+        Graha::Jupiter => Some(11.0),
+        Graha::Venus => Some(if retrograde { 8.0 } else { 10.0 }),
+        Graha::Saturn => Some(15.0),
+        Graha::Rahu | Graha::Ketu => None,
+    }
+}
+
+fn combustion_info(
+    graha: Graha,
+    sun_lon: f64,
+    graha_lon: f64,
+    retrograde: bool,
+    policy: CombustionPolicy,
+) -> Option<CombustionInfo> {
+    if policy == CombustionPolicy::Disabled {
+        return None;
+    }
+    let orb = combustion_orb(graha, retrograde)?;
+    let raw = (graha_lon - sun_lon).rem_euclid(360.0);
+    let separation = if raw > 180.0 { 360.0 - raw } else { raw };
+    Some(CombustionInfo {
+        combust: separation <= orb + EPSILON,
+        separation_deg: separation,
+        orb_deg: orb,
+    })
+}
+
+fn baladi_avastha_for(
+    sign: Sign,
+    longitude: EclipticLongitude,
+    rule: BaladiAvasthaRule,
+) -> BaladiAvastha {
+    let degree = longitude.degree_in_sign();
+    let effective = match rule {
+        BaladiAvasthaRule::Direct => degree,
+        BaladiAvasthaRule::OddForwardEvenReverse => {
+            if sign_index(sign) % 2 == 0 {
+                degree
+            } else {
+                (30.0 - degree).clamp(0.0, 30.0)
+            }
+        }
+    };
+    if effective < 6.0 {
+        BaladiAvastha::Bala
+    } else if effective < 12.0 {
+        BaladiAvastha::Kumara
+    } else if effective < 18.0 {
+        BaladiAvastha::Yuva
+    } else if effective < 24.0 {
+        BaladiAvastha::Vriddha
+    } else {
+        BaladiAvastha::Mrita
+    }
 }
 
 fn find_graha_point(chart: &VedicChart, graha: Graha) -> Option<&VedicPoint> {
@@ -2333,6 +2630,19 @@ pub fn shadbala(chart: &VedicChart, options: &ShadbalaOptions) -> Result<Shadbal
         let required = SHADBALA_REQUIRED_MINIMUM_VIRUPAS[index];
         let ratio = total / required;
         let is_strong = meets_required(total, required);
+        let retrograde = point.motion() == Some(genitura_core::Motion::Retrograde)
+            || point.speed_deg_per_day().is_some_and(|speed| speed < 0.0);
+        let combustion = combustion_info(
+            graha,
+            sun_lon,
+            point.longitude().degrees(),
+            retrograde,
+            options.combustion_policy(),
+        );
+        let ishta_kashta =
+            ishta_kashta_phala(sthanas[index].uchcha_bala(), cheshtas[index].virupas());
+        let baladi_avastha =
+            baladi_avastha_for(point.sign(), point.longitude(), options.baladi_rule());
         results.push(PlanetShadbala {
             graha,
             sign: signs[index],
@@ -2344,6 +2654,9 @@ pub fn shadbala(chart: &VedicChart, options: &ShadbalaOptions) -> Result<Shadbal
             cheshta: cheshtas[index],
             naisargika_bala: NAISARGIKA_VIRUPAS[index],
             drik: drik_balas[index].clone(),
+            ishta_kashta,
+            combustion,
+            baladi_avastha,
             total_virupas: total,
             required_minimum_virupas: required,
             ratio,
