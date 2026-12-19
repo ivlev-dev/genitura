@@ -9,6 +9,113 @@
 Разделы ниже фиксируют этапы v0.2 и v0.3, реализованные и подключённые к
 фасаду; после повышения версии они станут `[0.2.0]` и `[0.3.0]`.
 
+### Добавлено — калибровка против JPL DE440 (1600–2400)
+
+- **Отчёт `docs/calibration/accuracy-de440.md`:** независимая калибровка
+  видимых геоцентрических/топоцентрических положений (20 дат 1600–2400,
+  одинаковые TT/TDB и UT1, оракул Skyfield 1.55 + полный `de440.bsp`, без
+  гравитационного отклонения). Фактические максимумы `|Δλ|`: Sun 0.259″,
+  Moon 14.924″ (1900–2026 — 0.746″), Mercury 0.208″, Venus 0.648″, Mars
+  0.224″, Jupiter 0.057″, Saturn 0.062″, Uranus 2.807″ (дрейф TOP2013),
+  Neptune 0.506″, Pluto 46.952″; топо-Луна 14.972″ (совр. 0.750″);
+  `|ΔGAST|` 0.00837″, `|Δε_true|` 0.00392″, `|ΔASC|` 0.0184″, `|ΔMC|`
+  0.0086″. Оговорки: без гравитационного отклонения (до ~0.54″ у Юпитера в
+  1700), в DE440 нет сегментов центров Марса…Плутона (остаток спутников
+  ~0.01–0.05″), сетка 20 дат, формальная таблица допусков не утверждена.
+- **Документация:** `docs/calibration/accuracy-v2.md` дополнен ссылкой и
+  помечен как исторический Moshier-отчёт (Swiss 2.10.03 `FLG_MOSEPH`, не
+  DE440); README обновляет раздел точности — основным отчётом является
+  DE440. Runtime-код и пороги тестов не менялись.
+
+### Добавлено — Vedic-Remaining: переменная длина года, точные арудхи, Шадбала, варга-Аштакаварга
+
+- **Переменная длина даша-года (`genitura-vedic`, `year`):** `YearLongitudeProvider`,
+  `YearArithmetic`, `VariableYearCalendar::{from_ephemeris, from_provider}`;
+  модели `YearLength::{SolarReturn { frame, mean_or_true }, SolarLongitude360,
+  Tithi360}` (границы лет — численный поиск с кэшем, внутри года линейная
+  интерполяция; `year_days()` для переменной модели — средняя длина года;
+  подпериоды делят фактический интервал пропорционально долям лет).
+  Функции с календарём: `vimshottari_dasha_with_calendar`,
+  `yogini_dasha_with_calendar`, `chara_dasha_with_calendar`,
+  `chara_dasha_from_signs_with_calendar`,
+  `sudarshana_dasha_with_calendar`,
+  `sudarshana_dasha_from_signs_with_calendar` (и методы `DashaOptions`).
+  Старые функции без календаря для переменных моделей возвращают
+  `Error::Input` с полем `year_length`.
+- **Точнодолготные арудхи:** `ArudhaMode::ExactLongitude`,
+  `ArudhaLongitudePadas`, `arudha_longitude_padas`,
+  `arudha_longitude_padas_from_graha_longitudes` — правило
+  `P = (2·L − A_h) mod 360°` с исключением по знаку (`+270°`);
+  `arudha_padas` в этом режиме возвращает знаки точных пад.
+- **Шадбала:** `IshtaKashtaPhala` (`ishta_kashta()`), сожжение
+  `CombustionPolicy::{Standard, Disabled}` / `CombustionInfo`
+  (`combustion()`), `BaladiAvastha` / `BaladiAvasthaRule::{Direct,
+  OddForwardEvenReverse}` (`baladi_avastha()`), точная Чешта через
+  `ShadbalaOptions::with_mean_longitude_and_sighrochcha` (кендра
+  `(средняя − сигхрочча) mod 360°`, `/3`).
+- **Варга-Аштакаварга:** `ashtakavarga_for_varga`,
+  `ashtakavarga_for_varga_with_options` — знаки грах/Лагны выбранной варги
+  подставляются в те же таблицы Парашары (соглашение, контрольные суммы
+  BAV/SAV те же).
+- **Упаграхи:** `SunriseDefinition::FixedSixEighteenLmt` (неклассическая
+  опция JHora, окно 06:00/18:00 LMT по долготе наблюдателя) и
+  `UpagrahaOptions::with_sunrise_definition`.
+- **Фасад и тесты:** перечисленные типы/функции экспортированы в корень и
+  `prelude` (`genitura::vedic::*` покрывает всё); обновлены док-комментарии;
+  тесты `genitura-vedic` (`variable_year.rs`, `extras_v2.rs`) и фасада
+  `extensions_v6.rs` (синтетика + vendor Octant).
+
+### Добавлено — Western-Remaining: септиль/новиль, планетарные возвраты, converse/аспектные дирекции
+
+- **Гармонические аспекты (`genitura-core`):** `AspectKind::{Septile,
+  Novile}` (точные углы `360/7°` и `40°`), константы
+  `DEFAULT_ORB_SEPTILE_DEG`/`DEFAULT_ORB_NOVILE_DEG` (1.5°),
+  `AspectOptions::{harmonics, complete}`: `all()` по-прежнему 11 классических
+  видов, `complete()` — все 13, `harmonics()` — только септиль/новиль;
+  serde `AspectOptions` хранит 13 орбисов.
+- **Планетарные возвраты (`genitura-predictive`):** `ReturnKind::Planetary(Body)`,
+  `planetary_return`/`planetary_return_after` — первый момент `t >= target`,
+  когда видимая геоцентрическая тропическая долгота тела равна натальной
+  (первое пересечение в любом направлении, включая ретроградное; окна поиска
+  по телам Mercury 240 сут … Pluto 92000 сут). `Sun`/`Moon` делегируют
+  соляру/лунару; Pluto требует данных эфемериды. Реальные данные проверяют
+  возвраты Mars, Jupiter, Saturn; остальные тела реализованы, но не все
+  проверены реальными данными.
+- **Первичные дирекции (`genitura-predictive`):** `DirectionMode::{Direct,
+  Converse, Both}` (converse-дуга `(360° − прямая) mod 360°`),
+  `DirectionAspect::{Conjunction, Sextile, Square, Trine, Opposition}` (лучи
+  `±A`, кроме оппозиции `180°`), `PrimaryDirectionOptions::{direction_mode,
+  aspects, max_orb_degrees}`; поля `PrimaryDirection::{direction_mode,
+  aspect, ray_degrees}`. `max_orb_degrees` — фильтр по остаточной
+  эклиптической долготе луча; дата и дуга дирекции остаются точными.
+- **Фасад и тесты:** новые имена экспортированы в корень/prelude
+  (`genitura::predictive::*` покрывает всё); обновлены док-комментарии;
+  тесты `genitura-core`, `genitura-predictive`
+  (`aspect_harmonics.rs`, `planetary_returns.rs`, `primary_directions.rs`),
+  фасада `minor_aspects.rs` и `extensions_v6.rs`.
+
+### Ограничения (актуально после v0.6)
+
+- **Ведические:** переменные модели года поддержаны только через
+  `*_with_calendar`/`YearArithmetic`; в `SolarReturn` модели
+  `SolarYearFrame::{Sidereal, Tropical}` при постоянной айанамше дают
+  одинаковые границы; нет граха-арудх и арудх варг; нет Деептади-авастх и
+  других школ авастх, варга-дипадьи, отдельных классических таблиц для
+  варга-Аштакаварги и пороговой классификации BAV/SAV; для сожжения доступны
+  только стандартные орбисы (`Standard`/`Disabled`); без явной средней
+  долготы/сигхроччи Чешта Марса–Сатурна остаётся упрощённой шкалой; йоги и
+  специальные лагны не реализованы; внешний численный оракул для школьных
+  правил не использовался.
+- **Западные:** проверены реальными данными только возвраты Mars, Jupiter,
+  Saturn (остальные тела реализованы без полной реальной проверки); Pluto
+  требует контейнера/теории; нет других гармоник кроме септиля/новиля,
+  синастрии/композитов, профекций других уровней и интерпретаций; `Applying
+  Unknown` сохраняется для точек без скорости/точного аспекта.
+- **Калибровка:** DE440-отчёт — сетка 20 дат без гравитационного отклонения
+  и без сегментов центров Марса…Плутона; формальная таблица допусков не
+  утверждена, пороги тестов на полной сетке не обновлялись; внешние
+  школьные правила не калибровались.
+
 ### Добавлено — Stronger через Шадбалу, BPHS 51, раздельная Санката и калибровка v2 (`genitura-vedic`, `genitura`)
 
 - **`CoLordPolicy::Stronger` через Шадбалу (`genitura-vedic`):**
