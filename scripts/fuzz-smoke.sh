@@ -17,6 +17,7 @@ TARGETS=(
     serde_types
     serde_natal_chart
     serde_vedic
+    serde_advanced
 )
 
 if ! cargo +nightly fuzz --version >/dev/null 2>&1; then

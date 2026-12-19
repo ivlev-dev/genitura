@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::cmp::Ordering;
 use std::fmt::Debug;
 
 use genitura::astro::{
@@ -25,13 +26,15 @@ use genitura::vedic::{
     ASHTAKAVARGA_BAV_TOTALS, ASHTAKAVARGA_LAGNA_CONTRIBUTIONS, ASHTAKAVARGA_SAV_TOTAL,
     ASHTAKAVARGA_SAV_WITH_LAGNA_TOTAL, AshtakavargaOptions, AshtakavargaPlanet, CharaDashaOptions,
     GocharaOptions, GocharaReference, HoraScheme, NodeGocharaScheme, ShashtiamsaScheme,
-    VargaOptions, VimshottariOptions, YoginiOptions, ashtakavarga, ashtakavarga_from_signs,
-    chara_dasha, gochara, gochara_with_ashtakavarga, nakshatra_position, varga_longitude,
+    TrikonaZeroRule, VargaOptions, VimshottariOptions, YoginiOptions, ashtakavarga,
+    ashtakavarga_from_signs, chara_dasha, ekadhipati_shodhana_row, gochara,
+    gochara_with_ashtakavarga, nakshatra_position, trikona_shodhana_row, varga_longitude,
     varga_position, varga_sign, varga_sign_with_options, vimshottari_dasha, yogini_dasha,
 };
 use genitura::{
     Accuracy, BarycentricState, BodyInfo, DashaSystem, EphemerisError, EphemerisInfo, HouseError,
-    HouseOptions, HouseSystem, InputError, ObserverError, RangeError, ValidityWindow,
+    HouseOptions, HouseSystem, InputError, ObserverError, RangeError,
+    TROPICAL_PROGRESSION_YEAR_DAYS, ValidityWindow,
 };
 use proptest::prelude::*;
 use proptest::test_runner::{Config as ProptestConfig, RngSeed, TestCaseError, TestRunner};
@@ -70,6 +73,53 @@ const ASPECT_KINDS: [AspectKind; 5] = [
     AspectKind::Square,
     AspectKind::Trine,
     AspectKind::Opposition,
+];
+
+const MINOR_ASPECT_KINDS: [AspectKind; 6] = [
+    AspectKind::Semisextile,
+    AspectKind::Semisquare,
+    AspectKind::Quintile,
+    AspectKind::Sesquiquadrate,
+    AspectKind::Biquintile,
+    AspectKind::Quincunx,
+];
+
+const ALL_ASPECT_KINDS: [AspectKind; 11] = [
+    AspectKind::Conjunction,
+    AspectKind::Sextile,
+    AspectKind::Square,
+    AspectKind::Trine,
+    AspectKind::Opposition,
+    AspectKind::Semisextile,
+    AspectKind::Semisquare,
+    AspectKind::Quintile,
+    AspectKind::Sesquiquadrate,
+    AspectKind::Biquintile,
+    AspectKind::Quincunx,
+];
+
+const ALL_LOTS: [LotKind; 7] = [
+    LotKind::Fortune,
+    LotKind::Spirit,
+    LotKind::Eros,
+    LotKind::Victory,
+    LotKind::Necessity,
+    LotKind::Courage,
+    LotKind::Nemesis,
+];
+
+const DEFAULT_ASPECT_ORBS: [(AspectKind, f64); 11] = [
+    (AspectKind::Conjunction, 8.0),
+    (AspectKind::Sextile, 5.0),
+    (AspectKind::Square, 7.0),
+    (AspectKind::Trine, 7.0),
+    (AspectKind::Opposition, 8.0),
+    (AspectKind::Semisextile, 2.0),
+    (AspectKind::Semisquare, 2.0),
+    (AspectKind::Quintile, 1.5),
+    (AspectKind::Sesquiquadrate, 2.0),
+    (AspectKind::Biquintile, 1.5),
+    (AspectKind::Quincunx, 3.0),
 ];
 
 const AYANAMSHAS: [Ayanamsha; 5] = [
@@ -2364,7 +2414,975 @@ fn property_solar_and_lunar_returns_match_target_longitude() {
 }
 
 // ---------------------------------------------------------------------------
-// 8. serde round-trip (под фичей `serde`)
+// 8. Минорные аспекты, семь жребиев, гелиоцентрика, Селена, Сабиан,
+//    профекции, первичные дирекции, шодхана/пинда и движок силы
+// ---------------------------------------------------------------------------
+
+fn expected_exact_degrees(kind: AspectKind) -> f64 {
+    match kind {
+        AspectKind::Conjunction => 0.0,
+        AspectKind::Sextile => 60.0,
+        AspectKind::Square => 90.0,
+        AspectKind::Trine => 120.0,
+        AspectKind::Opposition => 180.0,
+        AspectKind::Semisextile => 30.0,
+        AspectKind::Semisquare => 45.0,
+        AspectKind::Quintile => 72.0,
+        AspectKind::Sesquiquadrate => 135.0,
+        AspectKind::Biquintile => 144.0,
+        AspectKind::Quincunx => 150.0,
+        _ => panic!("unknown aspect kind in test"),
+    }
+}
+
+#[test]
+fn property_aspect_profiles_minor_all_and_eleven_kinds() {
+    assert_eq!(AspectOptions::default(), AspectOptions::major());
+    let major = AspectOptions::major();
+    let minor = AspectOptions::minor();
+    let all = AspectOptions::all();
+    let none = AspectOptions::none();
+
+    for options in [&major, &minor, &all, &none] {
+        assert!(!options.includes_angles());
+        assert!(!options.includes_nodes());
+        assert!(!options.includes_lots());
+    }
+
+    let constants = [
+        DEFAULT_ORB_CONJUNCTION_DEG,
+        DEFAULT_ORB_SEXTILE_DEG,
+        DEFAULT_ORB_SQUARE_DEG,
+        DEFAULT_ORB_TRINE_DEG,
+        DEFAULT_ORB_OPPOSITION_DEG,
+        DEFAULT_ORB_SEMISEXTILE_DEG,
+        DEFAULT_ORB_SEMISQUARE_DEG,
+        DEFAULT_ORB_QUINTILE_DEG,
+        DEFAULT_ORB_SESQUIQUADRATE_DEG,
+        DEFAULT_ORB_BIQUINTILE_DEG,
+        DEFAULT_ORB_QUINCUNX_DEG,
+    ];
+    for (index, (kind, expected_orb)) in DEFAULT_ASPECT_ORBS.iter().copied().enumerate() {
+        assert_eq!(
+            expected_orb, constants[index],
+            "default orb constant {index}"
+        );
+        assert_eq!(kind.exact_degrees(), expected_exact_degrees(kind));
+        let is_major = index < 5;
+        assert_eq!(major.orb_degrees(kind), is_major.then_some(expected_orb));
+        assert_eq!(minor.orb_degrees(kind), (!is_major).then_some(expected_orb));
+        assert_eq!(all.orb_degrees(kind), Some(expected_orb));
+        assert_eq!(none.orb_degrees(kind), None);
+    }
+    assert_eq!(ALL_ASPECT_KINDS.len(), 11);
+    assert_eq!(MINOR_ASPECT_KINDS.len(), 6);
+    for kind in MINOR_ASPECT_KINDS {
+        assert_eq!(major.orb_degrees(kind), None);
+        assert!(minor.orb_degrees(kind).is_some());
+    }
+    for kind in ASPECT_KINDS {
+        assert!(major.orb_degrees(kind).is_some());
+        assert_eq!(minor.orb_degrees(kind), None);
+    }
+
+    // Валидация орбиса и замена существующего аспекта.
+    for kind in ALL_ASPECT_KINDS {
+        assert!(AspectOptions::none().with_aspect(kind, 0.0).is_ok());
+        assert!(AspectOptions::none().with_aspect(kind, 180.0).is_ok());
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.001, 180.001] {
+            assert!(AspectOptions::none().with_aspect(kind, bad).is_err());
+        }
+    }
+    let replaced = AspectOptions::all()
+        .with_aspect(AspectKind::Quincunx, 9.5)
+        .expect("valid replacement orb");
+    assert_eq!(replaced.orb_degrees(AspectKind::Quincunx), Some(9.5));
+    assert_eq!(
+        replaced.orb_degrees(AspectKind::Semisextile),
+        Some(DEFAULT_ORB_SEMISEXTILE_DEG)
+    );
+
+    check_property(
+        0x5EED_0012,
+        384,
+        (
+            (0usize..ALL_ASPECT_KINDS.len()),
+            distinct_point_pair(),
+            separation_strategy(),
+        ),
+        |(kind_index, (first, second), separation)| {
+            let kind = ALL_ASPECT_KINDS[kind_index];
+            let aspect = Aspect::new(first, second, kind, separation).expect("valid aspect");
+            assert_eq!(aspect.kind(), kind);
+            assert_eq!(aspect.exact_degrees(), expected_exact_degrees(kind));
+            assert!(aspect.first() < aspect.second());
+            assert!((0.0..=180.0).contains(&aspect.separation_degrees()));
+            assert_close(
+                aspect.orb_degrees(),
+                (aspect.separation_degrees() - aspect.exact_degrees()).abs(),
+                1.0e-12,
+                "minor/all aspect orb",
+            );
+            let reversed = Aspect::new(second, first, kind, separation).expect("symmetric");
+            assert_eq!(aspect, reversed);
+
+            let orb = separation.abs().min(180.0);
+            let options = AspectOptions::none()
+                .with_aspect(kind, orb)
+                .expect("valid orb");
+            let stored = options.orb_degrees(kind).expect("enabled kind");
+            assert_eq!(stored, if orb == 0.0 { 0.0 } else { orb });
+            assert!(!stored.is_sign_negative());
+            for other in ALL_ASPECT_KINDS {
+                if other != kind {
+                    assert_eq!(options.orb_degrees(other), None);
+                }
+            }
+        },
+    );
+}
+
+fn chart_body_longitude(chart: &NatalChart, body: Body) -> f64 {
+    chart
+        .position(ChartPoint::Body(body))
+        .unwrap_or_else(|| panic!("missing body {body:?}"))
+        .longitude()
+        .degrees()
+}
+
+#[test]
+fn property_hermetic_lots_formulas_and_fortune_spirit_sum() {
+    let ephemeris = SyntheticEphemeris::new();
+    check_property(
+        0x5EED_0013,
+        12,
+        prop_oneof![
+            range_f64(J2000_JD - 200.0, J2000_JD + 200.0),
+            Just(J2000_JD),
+            Just(J2000_JD + 182.625),
+        ],
+        |jd| {
+            let chart = make_chart(&ephemeris, jd, 51.5, 0.0, &ChartOptions::default());
+            let asc = chart.ascendant().degrees();
+            for lot in ALL_LOTS {
+                assert!(
+                    chart.position(ChartPoint::Lot(lot)).is_some(),
+                    "lot {lot:?} must be present in Positions"
+                );
+            }
+            let sun = chart_body_longitude(&chart, Body::Sun);
+            let moon = chart_body_longitude(&chart, Body::Moon);
+            let mercury = chart_body_longitude(&chart, Body::Mercury);
+            let venus = chart_body_longitude(&chart, Body::Venus);
+            let mars = chart_body_longitude(&chart, Body::Mars);
+            let jupiter = chart_body_longitude(&chart, Body::Jupiter);
+            let saturn = chart_body_longitude(&chart, Body::Saturn);
+
+            let is_day = horizontal_position(
+                &ephemeris,
+                chart.moment(),
+                chart.birth().observer(),
+                Body::Sun,
+            )
+            .expect("sun horizontal")
+            .altitude_deg()
+                > 0.0;
+            let fortune = if is_day {
+                asc + moon - sun
+            } else {
+                asc + sun - moon
+            };
+            let spirit = if is_day {
+                asc + sun - moon
+            } else {
+                asc + moon - sun
+            };
+            let (eros, victory, necessity, courage, nemesis) = if is_day {
+                (
+                    asc + venus - spirit,
+                    asc + jupiter - spirit,
+                    asc + fortune - mercury,
+                    asc + fortune - mars,
+                    asc + fortune - saturn,
+                )
+            } else {
+                (
+                    asc + spirit - venus,
+                    asc + spirit - jupiter,
+                    asc + mercury - fortune,
+                    asc + mars - fortune,
+                    asc + saturn - fortune,
+                )
+            };
+            let expected = [
+                (LotKind::Fortune, fortune),
+                (LotKind::Spirit, spirit),
+                (LotKind::Eros, eros),
+                (LotKind::Victory, victory),
+                (LotKind::Necessity, necessity),
+                (LotKind::Courage, courage),
+                (LotKind::Nemesis, nemesis),
+            ];
+            for (lot, degrees) in expected {
+                let actual = chart.lot(lot);
+                let value = actual.degrees();
+                assert!(
+                    value.is_finite() && (0.0..360.0).contains(&value),
+                    "lot {lot:?} out of range: {value}"
+                );
+                assert_eq!(
+                    chart.position(ChartPoint::Lot(lot)).map(|p| p.longitude()),
+                    Some(actual),
+                    "lot {lot:?} must be present in Positions"
+                );
+                assert!(
+                    angular_difference_deg(value, degrees).abs() < 1.0e-9,
+                    "lot {lot:?}: actual {value}, expected {degrees}"
+                );
+            }
+            // Fortune + Spirit = 2 * ASC по обеим формулам (день/ночь).
+            let sum = (chart.lot(LotKind::Fortune).degrees()
+                + chart.lot(LotKind::Spirit).degrees())
+            .rem_euclid(360.0);
+            let twice_asc = (2.0 * asc).rem_euclid(360.0);
+            assert!(
+                angular_difference_deg(sum, twice_asc).abs() < 1.0e-9,
+                "Fortune + Spirit = {sum}, 2*ASC = {twice_asc}"
+            );
+        },
+    );
+}
+
+#[test]
+fn property_heliocentric_invariants_batch_and_frames() {
+    let ephemeris = SyntheticEphemeris::new();
+    let body_list = [
+        Body::Moon,
+        Body::Mercury,
+        Body::Venus,
+        Body::Mars,
+        Body::Jupiter,
+        Body::Saturn,
+        Body::Uranus,
+        Body::Neptune,
+    ];
+
+    // Sun отклоняется с типизированной ошибкой и в одиночном, и в пакетном вызове.
+    let sun_error = heliocentric_position(
+        &ephemeris,
+        &fixed_moment(),
+        Body::Sun,
+        HeliocentricFrame::EclipticJ2000,
+    )
+    .expect_err("Sun has no heliocentric position");
+    match sun_error {
+        Error::Ephemeris(EphemerisError::UnsupportedBody { body, engine }) => {
+            assert_eq!(body, Body::Sun);
+            assert_eq!(engine, ephemeris.info().engine());
+        }
+        other => panic!("unexpected Sun heliocentric error: {other:?}"),
+    }
+    let batch_sun_error = heliocentric_positions(
+        &ephemeris,
+        &[fixed_moment()],
+        &[Body::Moon, Body::Sun],
+        HeliocentricFrame::EclipticJ2000,
+    )
+    .expect_err("Sun in batch must fail");
+    assert!(matches!(
+        batch_sun_error,
+        Error::Ephemeris(EphemerisError::UnsupportedBody {
+            body: Body::Sun,
+            ..
+        })
+    ));
+
+    // Пустые батчи валидны.
+    for frame in [
+        HeliocentricFrame::EclipticJ2000,
+        HeliocentricFrame::TrueEclipticOfDate,
+    ] {
+        assert!(
+            heliocentric_positions(&ephemeris, &[], &body_list, frame)
+                .expect("empty moments")
+                .is_empty()
+        );
+        assert!(
+            heliocentric_positions(&ephemeris, &[fixed_moment()], &[], frame)
+                .expect("empty bodies")
+                .is_empty()
+        );
+    }
+
+    // J2000: фреймы практически совпадают (frame bias/прецессия/нутация малы).
+    let j2000 = fixed_moment();
+    for body in body_list {
+        let ecliptic =
+            heliocentric_position(&ephemeris, &j2000, body, HeliocentricFrame::EclipticJ2000)
+                .expect("J2000 heliocentric");
+        let of_date = heliocentric_position(
+            &ephemeris,
+            &j2000,
+            body,
+            HeliocentricFrame::TrueEclipticOfDate,
+        )
+        .expect("of-date heliocentric");
+        assert_eq!(ecliptic.frame(), HeliocentricFrame::EclipticJ2000);
+        assert_eq!(of_date.frame(), HeliocentricFrame::TrueEclipticOfDate);
+        assert_close(
+            ecliptic.distance_au(),
+            of_date.distance_au(),
+            1.0e-12,
+            "J2000 frame distance parity",
+        );
+        assert!(
+            angular_difference_deg(
+                ecliptic.longitude().degrees(),
+                of_date.longitude().degrees()
+            )
+            .abs()
+                < 0.01,
+            "J2000 frame longitude separation for {body:?}"
+        );
+        assert!(
+            (ecliptic.latitude().degrees() - of_date.latitude().degrees()).abs() < 0.05,
+            "J2000 frame latitude separation for {body:?}"
+        );
+    }
+
+    check_property(
+        0x5EED_0014,
+        48,
+        (
+            prop::collection::vec(range_f64(2_420_000.5, 2_470_000.5), 1..=4),
+            prop::collection::vec(1usize..SYNTHETIC_BODIES.len(), 1..=3),
+            any::<bool>(),
+        ),
+        |(jds, body_indices, of_date)| {
+            let moments: Vec<Moment> = jds
+                .iter()
+                .map(|&jd| {
+                    Moment::from_utc(JulianDate::<Utc>::from_jd(jd).expect("UTC JD"))
+                        .expect("moment")
+                })
+                .collect();
+            let bodies: Vec<Body> = body_indices
+                .iter()
+                .map(|&index| SYNTHETIC_BODIES[index])
+                .collect();
+            let frame = if of_date {
+                HeliocentricFrame::TrueEclipticOfDate
+            } else {
+                HeliocentricFrame::EclipticJ2000
+            };
+            let batch = heliocentric_positions(&ephemeris, &moments, &bodies, frame)
+                .expect("batch heliocentric positions");
+            assert_eq!(batch.len(), moments.len() * bodies.len());
+            for (moment_index, moment) in moments.iter().enumerate() {
+                for (body_index, &body) in bodies.iter().enumerate() {
+                    let single =
+                        heliocentric_position(&ephemeris, moment, body, frame).expect("single");
+                    let batched = batch[moment_index * bodies.len() + body_index];
+                    assert_eq!(batched, single, "batch/single mismatch");
+                    assert_eq!(batched.frame(), frame);
+                    let distance = batched.distance_au();
+                    assert!(
+                        distance.is_finite() && distance > 0.0,
+                        "distance {distance}"
+                    );
+                    let longitude = batched.longitude().degrees();
+                    assert!(
+                        longitude.is_finite() && (0.0..360.0).contains(&longitude),
+                        "longitude {longitude}"
+                    );
+                    let latitude = batched.latitude().degrees();
+                    assert!(
+                        latitude.is_finite() && (-90.0..=90.0).contains(&latitude),
+                        "latitude {latitude}"
+                    );
+                    let speed = batched.longitude_speed_deg_per_day();
+                    assert!(speed.is_finite(), "speed {speed}");
+                    let expected_motion = if speed < 0.0 {
+                        Motion::Retrograde
+                    } else {
+                        Motion::Direct
+                    };
+                    assert_eq!(
+                        batched.motion(),
+                        expected_motion,
+                        "motion must match speed {speed}"
+                    );
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn property_selena_convention_linearity_and_periodicity() {
+    let default = SelenaConvention::default();
+    assert_eq!(default.epoch_jd_tt(), 2_451_544.5);
+    assert_eq!(default.longitude_at_epoch_deg(), 242.22);
+    assert_eq!(default.period_days(), 7.0 * 365.25);
+    assert_close(
+        default.speed_deg_per_day(),
+        360.0 / (7.0 * 365.25),
+        1.0e-15,
+        "default selena speed",
+    );
+    assert_eq!(
+        SelenaConvention::mean_seven_year(2_451_544.5, 242.22).expect("mean seven year"),
+        default
+    );
+
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(SelenaConvention::mean_seven_year(bad, 0.0).is_err());
+        assert!(SelenaConvention::mean_seven_year(0.0, bad).is_err());
+        assert!(SelenaConvention::uniform(0.0, 0.0, bad).is_err());
+    }
+    for bad_period in [0.0, -0.0, -1.0] {
+        assert!(SelenaConvention::uniform(0.0, 0.0, bad_period).is_err());
+    }
+    assert!(default.longitude_at(f64::NAN).is_err());
+    assert!(default.longitude_at(f64::INFINITY).is_err());
+
+    check_property(
+        0x5EED_0015,
+        256,
+        (
+            range_f64(2_400_000.0, 2_500_000.0),
+            range_f64(-720.0, 720.0),
+            range_f64(10.0, 5_000.0),
+        ),
+        |(epoch, longitude_at_epoch, period)| {
+            let convention = SelenaConvention::uniform(epoch, longitude_at_epoch, period)
+                .expect("valid convention");
+            assert_eq!(convention.epoch_jd_tt(), epoch);
+            assert_eq!(convention.longitude_at_epoch_deg(), longitude_at_epoch);
+            assert_eq!(convention.period_days(), period);
+            let speed = convention.speed_deg_per_day();
+            assert_close(speed, 360.0 / period, 1.0e-12, "selena speed = 360/period");
+
+            let at_epoch = convention.longitude_at(epoch).expect("at epoch");
+            let expected_epoch =
+                EclipticLongitude::from_degrees(longitude_at_epoch).expect("expected epoch");
+            assert_eq!(at_epoch, expected_epoch);
+            let value = at_epoch.degrees();
+            assert!(value.is_finite() && (0.0..360.0).contains(&value));
+
+            let quarter = convention
+                .longitude_at(epoch + period / 4.0)
+                .expect("quarter period");
+            let expected_quarter =
+                EclipticLongitude::from_degrees(longitude_at_epoch + 90.0).expect("quarter lon");
+            assert!(
+                angular_difference_deg(quarter.degrees(), expected_quarter.degrees()).abs()
+                    < 1.0e-6,
+                "quarter period must advance 90 degrees"
+            );
+
+            let next_period = convention
+                .longitude_at(epoch + period)
+                .expect("next period");
+            assert!(
+                angular_difference_deg(next_period.degrees(), at_epoch.degrees()).abs() < 1.0e-6,
+                "periodicity failed for epoch {epoch}, period {period}"
+            );
+
+            let future = epoch + 1_234.567;
+            let future_lon = convention.longitude_at(future).expect("future");
+            let future_next = convention
+                .longitude_at(future + period)
+                .expect("future periodic");
+            assert!(
+                angular_difference_deg(future_lon.degrees(), future_next.degrees()).abs() < 1.0e-6,
+                "future periodicity failed"
+            );
+            let expected_future =
+                EclipticLongitude::from_degrees(longitude_at_epoch + speed * (future - epoch))
+                    .expect("expected future");
+            assert!(
+                angular_difference_deg(future_lon.degrees(), expected_future.degrees()).abs()
+                    < 1.0e-6,
+                "linear model mismatch at future epoch"
+            );
+        },
+    );
+}
+
+struct TestSabianSource;
+
+const SIGN_NAMES: [&str; 12] = [
+    "Aries",
+    "Taurus",
+    "Gemini",
+    "Cancer",
+    "Leo",
+    "Virgo",
+    "Libra",
+    "Scorpio",
+    "Sagittarius",
+    "Capricorn",
+    "Aquarius",
+    "Pisces",
+];
+
+impl SabianSymbolSource for TestSabianSource {
+    fn symbol(&self, degree: &SabianDegree) -> Option<&str> {
+        let sign_index = usize::from((degree.index() - 1) / 30);
+        SIGN_NAMES.get(sign_index).copied()
+    }
+}
+
+#[test]
+fn property_sabian_degree_indexing_coverage_and_source() {
+    // Все 360 целых градусов покрыты ровно один раз без пропусков.
+    let mut seen = [false; 360];
+    for whole in 0..360u16 {
+        let longitude = EclipticLongitude::from_degrees(f64::from(whole) + 0.5).expect("lon");
+        let degree = sabian_degree(longitude);
+        assert_eq!(degree.index(), whole + 1);
+        assert_eq!(degree.sign(), SIGN_LIST[usize::from(whole / 30)]);
+        assert_eq!(degree.degree_in_sign(), (whole % 30) as u8);
+        assert_eq!(degree.degree_number(), (whole % 30) as u8 + 1);
+        assert!(degree.degree_in_sign() <= 29);
+        assert!((1..=360).contains(&degree.index()));
+        assert_eq!(degree.longitude(), longitude);
+        let slot = usize::from(degree.index() - 1);
+        assert!(!seen[slot], "duplicate Sabian index {}", degree.index());
+        seen[slot] = true;
+    }
+    assert!(seen.iter().all(|&value| value));
+    assert_eq!(
+        sabian_degree(EclipticLongitude::from_degrees(359.999_999).expect("near 360")).index(),
+        360
+    );
+    assert_eq!(
+        sabian_degree(EclipticLongitude::from_degrees(360.0).expect("360")).index(),
+        1
+    );
+
+    let source = TestSabianSource;
+    check_property(0x5EED_0016, 512, longitude_strategy(), |longitude| {
+        let degree = sabian_degree(longitude);
+        let whole = (longitude.degrees().floor() as u16).min(359);
+        assert_eq!(degree.index(), whole + 1);
+        assert!((1..=360).contains(&degree.index()));
+        assert!(degree.degree_in_sign() <= 29);
+        assert_eq!(degree.degree_number(), degree.degree_in_sign() + 1);
+        assert_eq!(degree.sign(), longitude.sign());
+        assert_eq!(degree.sign(), SIGN_LIST[usize::from(whole / 30)]);
+        assert_eq!(degree.longitude(), longitude);
+        let expected_name = SIGN_NAMES[usize::from(whole / 30)];
+        assert_eq!(sabian_symbol(longitude, &source), Some(expected_name));
+        assert_eq!(sabian_symbol(longitude, &source), source.symbol(&degree));
+    });
+}
+
+#[test]
+fn property_profections_invariants() {
+    let ephemeris = SyntheticEphemeris::new();
+    let natal = make_chart(&ephemeris, J2000_JD, 51.5, 0.0, &ChartOptions::default());
+    let birth_jd = natal.moment().utc().to_jd();
+    let options = ProfectionOptions::new();
+    assert_eq!(options, ProfectionOptions::default());
+
+    let before = JulianDate::<Utc>::from_jd(birth_jd - 2.0).expect("before birth JD");
+    let error = annual_profection(&natal, before, &options).expect_err("before birth");
+    assert!(matches!(
+        error,
+        Error::Input(InputError::InvalidValue {
+            field: "profections.target",
+            ..
+        })
+    ));
+    let error = monthly_profection(&natal, before, &options).expect_err("before birth monthly");
+    assert!(matches!(
+        error,
+        Error::Input(InputError::InvalidValue {
+            field: "profections.target",
+            ..
+        })
+    ));
+
+    check_property(
+        0x5EED_0017,
+        32,
+        prop_oneof![
+            range_f64(0.0, 29_000.0),
+            Just(0.0),
+            Just(365.0),
+            Just(365.25),
+            Just(366.0),
+            Just(3_652.425),
+        ],
+        |offset_days| {
+            let target_jd = birth_jd + offset_days;
+            let target = JulianDate::<Utc>::from_jd(target_jd).expect("target JD");
+            let annual = annual_profection(&natal, target, &options).expect("annual profection");
+            assert_eq!(annual.level(), ProfectionLevel::Annual);
+            assert_eq!(annual.month_index(), None);
+            let house = annual.house().get();
+            assert!((1..=12).contains(&house));
+            assert_eq!(house, (annual.age_years() % 12) as u8 + 1);
+            let expected_sign = EclipticLongitude::from_degrees(
+                natal.ascendant().degrees() + 30.0 * f64::from(house - 1),
+            )
+            .expect("expected sign longitude")
+            .sign();
+            assert_eq!(annual.sign(), expected_sign);
+            assert_eq!(annual.lord(), sign_lord(expected_sign));
+            let start = annual.period().start_utc().to_jd();
+            let end = annual.period().end_utc().to_jd();
+            assert!(start.is_finite() && end.is_finite() && start < end);
+            assert!(
+                start <= target_jd && target_jd < end,
+                "target {target_jd} outside annual period [{start}, {end})"
+            );
+            let duration = end - start;
+            assert!(
+                (duration - 365.0).abs() < 1.0e-6 || (duration - 366.0).abs() < 1.0e-6,
+                "annual profection duration {duration}"
+            );
+
+            let monthly = monthly_profection(&natal, target, &options).expect("monthly");
+            assert_eq!(monthly.level(), ProfectionLevel::Monthly);
+            let month_index = monthly.month_index().expect("month index");
+            assert!(month_index <= 11);
+            assert_eq!(monthly.age_years(), annual.age_years());
+            let monthly_house = monthly.house().get();
+            assert!((1..=12).contains(&monthly_house));
+            assert_eq!(
+                monthly_house,
+                ((house - 1 + month_index) % 12) + 1,
+                "monthly house must follow annual house and month index"
+            );
+            let monthly_sign = EclipticLongitude::from_degrees(
+                natal.ascendant().degrees() + 30.0 * f64::from(monthly_house - 1),
+            )
+            .expect("monthly sign longitude")
+            .sign();
+            assert_eq!(monthly.sign(), monthly_sign);
+            assert_eq!(monthly.lord(), sign_lord(monthly_sign));
+            let start = monthly.period().start_utc().to_jd();
+            let end = monthly.period().end_utc().to_jd();
+            assert!(start.is_finite() && end.is_finite() && start < end);
+            assert!(
+                start <= target_jd && target_jd < end,
+                "target {target_jd} outside monthly period [{start}, {end})"
+            );
+            let duration = end - start;
+            assert!(
+                (28.0 - 1.0e-6..=31.0 + 1.0e-6).contains(&duration),
+                "monthly profection duration {duration}"
+            );
+        },
+    );
+}
+
+fn assert_directions_sorted(directions: &[PrimaryDirection]) {
+    for pair in directions.windows(2) {
+        let left = &pair[0];
+        let right = &pair[1];
+        let order = left.date_utc().to_jd().total_cmp(&right.date_utc().to_jd());
+        let canonical =
+            (left.promissor(), left.significator()) <= (right.promissor(), right.significator());
+        assert!(
+            order == Ordering::Less || (order == Ordering::Equal && canonical),
+            "directions are not sorted: {:?} then {:?}",
+            left.promissor(),
+            right.promissor()
+        );
+    }
+}
+
+#[test]
+fn property_primary_directions_invariants() {
+    let ephemeris = SyntheticEphemeris::new();
+    let natal = make_chart(&ephemeris, J2000_JD, 51.5, 0.0, &ChartOptions::default());
+    let birth_jd = natal.moment().utc().to_jd();
+
+    let base = PrimaryDirectionOptions::default();
+    assert_eq!(base.get_method(), PrimaryDirectionMethod::PlacidusSemiArc);
+    assert_eq!(base.get_key(), DirectionKey::Naibod);
+    assert_eq!(base.get_max_age_years(), 100.0);
+    assert_eq!(
+        base.get_significators(),
+        &[
+            ChartPoint::Angle(ChartAngle::Ascendant),
+            ChartPoint::Angle(ChartAngle::Midheaven),
+        ]
+    );
+    assert_eq!(base.get_promissors().len(), 7);
+    assert!(base.clone().max_age_years(0.0).is_err());
+    assert!(base.clone().max_age_years(-1.0).is_err());
+    assert!(base.clone().max_age_years(f64::NAN).is_err());
+    assert!(base.clone().max_age_years(f64::INFINITY).is_err());
+    assert!(base.clone().significators(Vec::new()).is_err());
+    assert!(base.clone().promissors(Vec::new()).is_err());
+    assert!(
+        base.clone()
+            .promissors(vec![
+                ChartPoint::Body(Body::Sun),
+                ChartPoint::Body(Body::Sun),
+            ])
+            .is_err()
+    );
+    assert!(
+        base.clone()
+            .significators(vec![
+                ChartPoint::Angle(ChartAngle::Ascendant),
+                ChartPoint::Angle(ChartAngle::Ascendant),
+            ])
+            .is_err()
+    );
+    assert!(
+        base.clone()
+            .significators(vec![
+                ChartPoint::Angle(ChartAngle::Midheaven),
+                ChartPoint::Angle(ChartAngle::Ascendant),
+            ])
+            .is_ok()
+    );
+
+    // Ключ Птолемея и предел 361° дают все 2 × 7 = 14 пар.
+    let ptolemy = base
+        .clone()
+        .key(DirectionKey::Ptolemy)
+        .max_age_years(361.0)
+        .expect("max age");
+    let all = primary_directions(&natal, &ptolemy).expect("all directions");
+    assert_eq!(all.len(), 14);
+    assert_directions_sorted(&all);
+    let mut pairs = std::collections::BTreeSet::new();
+    for direction in &all {
+        assert!(pairs.insert((direction.promissor(), direction.significator())));
+    }
+
+    check_property(
+        0x5EED_0018,
+        16,
+        (any::<bool>(), range_f64(1.0, 361.0)),
+        |(use_ptolemy, max_age)| {
+            let key = if use_ptolemy {
+                DirectionKey::Ptolemy
+            } else {
+                DirectionKey::Naibod
+            };
+            let options = PrimaryDirectionOptions::default()
+                .key(key)
+                .max_age_years(max_age)
+                .expect("valid max age");
+            let directions = primary_directions(&natal, &options).expect("directions");
+            assert_directions_sorted(&directions);
+            let mut seen = std::collections::BTreeSet::new();
+            for direction in &directions {
+                assert_ne!(direction.promissor(), direction.significator());
+                assert_eq!(direction.method(), PrimaryDirectionMethod::PlacidusSemiArc);
+                assert_eq!(direction.key(), key);
+                assert!(
+                    matches!(
+                        direction.significator(),
+                        ChartPoint::Angle(ChartAngle::Ascendant)
+                            | ChartPoint::Angle(ChartAngle::Midheaven)
+                    ),
+                    "unexpected significator {:?}",
+                    direction.significator()
+                );
+                assert!(matches!(direction.promissor(), ChartPoint::Body(_)));
+                assert!(seen.insert((direction.promissor(), direction.significator())));
+                let arc = direction.arc_degrees();
+                assert!(arc.is_finite() && (0.0..360.0).contains(&arc));
+                let years = direction.years();
+                assert!(years.is_finite() && years >= 0.0);
+                assert!(
+                    years <= max_age + 1.0e-9,
+                    "years {years} exceed max age {max_age}"
+                );
+                let expected_years = arc / key.degrees_per_year();
+                assert_close(
+                    years,
+                    expected_years,
+                    1.0e-9 * (1.0 + expected_years),
+                    "years = arc / degrees_per_year",
+                );
+                let expected_jd = birth_jd + years * TROPICAL_PROGRESSION_YEAR_DAYS;
+                let date_jd = direction.date_utc().to_jd();
+                assert!(date_jd.is_finite());
+                assert!(
+                    (date_jd - expected_jd).abs() < 1.0e-8,
+                    "date {date_jd} vs expected {expected_jd}"
+                );
+            }
+            if key == DirectionKey::Ptolemy && max_age >= 360.0 {
+                assert_eq!(directions.len(), 14);
+            }
+        },
+    );
+}
+
+#[test]
+fn property_shodhana_pinda_and_strength_invariants() {
+    let moment = fixed_moment();
+    check_property(
+        0x5EED_0019,
+        24,
+        (
+            range_f64(0.0, 360.0),
+            prop::collection::vec(range_f64(0.0, 360.0), 9),
+        ),
+        |(lagna, longitudes)| {
+            let array: [f64; 9] = longitudes.try_into().expect("9 longitudes");
+            let chart = synthetic_vedic_chart(&moment, lagna, &array);
+            let source = ashtakavarga(&chart).expect("ashtakavarga");
+            assert!(source.checks().valid());
+            let options = ShodhanaOptions::new().with_pinda(true);
+            let result =
+                ashtakavarga_with_shodhana(&chart, &AshtakavargaOptions::default(), &options)
+                    .expect("ashtakavarga with shodhana");
+            assert_eq!(result.source(), &source);
+            assert!(result.options().pinda());
+            assert!(
+                result.checks().valid(),
+                "shodhana checks: {:?}",
+                result.checks()
+            );
+            assert_eq!(result.iter().count(), 8);
+            assert_eq!(result.iter_soav().count(), 8);
+            for planet in AshtakavargaPlanet::ALL {
+                let source_row = source.bav(planet);
+                let soav = result.soav(planet);
+                let ekadhipati = result.ekadhipati(planet);
+                assert_eq!(result.rav(planet), soav);
+                for sign in 0..12 {
+                    assert!(
+                        soav[sign] <= source_row[sign],
+                        "trikona increased bindu for {planet:?} sign {sign}"
+                    );
+                    assert!(
+                        ekadhipati[sign] <= soav[sign],
+                        "ekadhipati increased bindu for {planet:?} sign {sign}"
+                    );
+                }
+                let source_sum: u16 = source_row.iter().map(|&value| u16::from(value)).sum();
+                let final_sum: u16 = ekadhipati.iter().map(|&value| u16::from(value)).sum();
+                assert_eq!(result.checks().source_totals()[planet.index()], source_sum);
+                assert_eq!(
+                    result.checks().ekadhipati_totals()[planet.index()],
+                    final_sum
+                );
+            }
+
+            let pindas = result.pindas().expect("stored pindas");
+            assert_eq!(pindas.len(), 7);
+            assert_eq!(shodhya_pindas(&result).expect("all pindas"), *pindas);
+            let totals = result.checks().pinda_totals().expect("pinda totals");
+            for (index, pinda) in pindas.iter().enumerate() {
+                let planet = AshtakavargaPlanet::ALL[index];
+                assert_eq!(
+                    Some(pinda.total()),
+                    pinda.rasi_pinda().checked_add(pinda.graha_pinda())
+                );
+                assert_eq!(result.pinda(planet), Some(*pinda));
+                assert_eq!(shodhya_pinda(&result, planet).expect("pinda"), *pinda);
+                assert_eq!(totals[index], pinda.total());
+            }
+            assert!(shodhya_pinda(&result, AshtakavargaPlanet::Lagna).is_err());
+            assert_eq!(
+                shodhana_from_chart(&chart, &source, &options).expect("from chart"),
+                result
+            );
+            assert_eq!(
+                shodhana(&source, &result.options()).expect("direct shodhana"),
+                result
+            );
+
+            // Движок силы: разложение и сумма согласованы для всех грах.
+            for graha in GRAHAS {
+                let strength = graha_strength(&chart, graha).expect("graha strength");
+                assert_eq!(strength.graha(), graha);
+                assert_eq!(strength.factors().len(), 3);
+                let factor_sum: i32 = strength.factors().iter().map(|f| f.points()).sum();
+                assert_eq!(strength.total(), factor_sum);
+                assert_eq!(
+                    strength.factor_points(StrengthFactorKind::Dignity),
+                    Some(strength.dignity().points())
+                );
+                assert_eq!(
+                    strength.factor_points(StrengthFactorKind::House),
+                    Some(strength.factors()[1].points())
+                );
+                assert_eq!(
+                    strength
+                        .factors()
+                        .iter()
+                        .map(|factor| factor.kind())
+                        .collect::<Vec<_>>(),
+                    vec![
+                        StrengthFactorKind::Dignity,
+                        StrengthFactorKind::House,
+                        StrengthFactorKind::Aspects,
+                    ]
+                );
+            }
+            for (sign, primary, co_lord) in [
+                (Sign::Scorpio, Graha::Mars, Graha::Ketu),
+                (Sign::Aquarius, Graha::Saturn, Graha::Rahu),
+            ] {
+                let result = co_lord_strength(&chart, sign).expect("co-lord strength");
+                assert_eq!(result.sign(), sign);
+                assert_eq!(result.primary(), primary);
+                assert_eq!(result.co_lord(), co_lord);
+                let primary_total = result.primary_strength().total();
+                let co_total = result.co_lord_strength().total();
+                if primary_total >= co_total {
+                    assert_eq!(result.selected(), primary);
+                    assert_eq!(result.tie_broken(), primary_total == co_total);
+                } else {
+                    assert_eq!(result.selected(), co_lord);
+                    assert!(!result.tie_broken());
+                }
+            }
+            assert!(co_lord_strength(&chart, Sign::Aries).is_err());
+        },
+    );
+
+    // Строчные шодханы никогда не увеличивают бинду.
+    check_property(
+        0x5EED_001A,
+        128,
+        (
+            prop::collection::vec(any::<u8>(), 12).prop_map(|values| {
+                let array: [u8; 12] = values.try_into().expect("12 bindus");
+                array
+            }),
+            any::<bool>(),
+            any::<u16>(),
+        ),
+        |(row, zero_rule_alt, mask)| {
+            let rule = if zero_rule_alt {
+                TrikonaZeroRule::ZeroThirdIfTwoZeros
+            } else {
+                TrikonaZeroRule::PreserveIfAnyZero
+            };
+            let trikona = trikona_shodhana_row(&row, rule);
+            for sign in 0..12 {
+                assert!(trikona[sign] <= row[sign]);
+            }
+            let mut occupied = [false; 12];
+            for (index, occupied_sign) in occupied.iter_mut().enumerate() {
+                *occupied_sign = ((mask >> index) & 1) != 0;
+            }
+            let ekadhipati = ekadhipati_shodhana_row(&row, &occupied);
+            for sign in 0..12 {
+                assert!(ekadhipati[sign] <= row[sign]);
+            }
+        },
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 9. serde round-trip (под фичей `serde`)
 // ---------------------------------------------------------------------------
 
 #[cfg(feature = "serde")]
@@ -2468,6 +3486,156 @@ mod serde_properties {
                     let position = varga_position(varga, longitude);
                     assert_json_round_trip(&position);
                 }
+            },
+        );
+    }
+
+    fn assert_json_stable_round_trip<T>(value: &T)
+    where
+        T: serde::Serialize + DeserializeOwned + PartialEq + Debug,
+    {
+        let first = serde_json::to_string(value).expect("serialize");
+        assert!(!first.is_empty());
+        assert!(
+            !first.contains("NaN") && !first.contains("inf"),
+            "non-finite number leaked into JSON: {first}"
+        );
+        let restored: T = serde_json::from_str(&first).expect("deserialize");
+        assert_eq!(&restored, value, "serde round-trip mismatch: {first}");
+        let second = serde_json::to_string(&restored).expect("re-serialize");
+        assert_eq!(first, second, "serde round-trip is not stable: {first}");
+    }
+
+    #[test]
+    fn property_serde_round_trip_advanced_types() {
+        for kind in ALL_ASPECT_KINDS {
+            assert_json_stable_round_trip(&kind);
+        }
+        for options in [
+            AspectOptions::major(),
+            AspectOptions::minor(),
+            AspectOptions::all(),
+            AspectOptions::none(),
+            AspectOptions::all()
+                .include_angles(true)
+                .include_nodes(true)
+                .include_lots(true),
+        ] {
+            assert_json_stable_round_trip(&options);
+        }
+        for lot in ALL_LOTS {
+            assert_json_stable_round_trip(&lot);
+        }
+        for frame in [
+            HeliocentricFrame::EclipticJ2000,
+            HeliocentricFrame::TrueEclipticOfDate,
+        ] {
+            assert_json_stable_round_trip(&frame);
+        }
+        assert_json_stable_round_trip(&ProfectionOptions::new());
+        assert_json_stable_round_trip(&TrikonaZeroRule::PreserveIfAnyZero);
+        assert_json_stable_round_trip(&TrikonaZeroRule::ZeroThirdIfTwoZeros);
+
+        let ephemeris = SyntheticEphemeris::new();
+        let natal = make_chart(&ephemeris, J2000_JD, 51.5, 0.0, &ChartOptions::default());
+        let birth_jd = natal.moment().utc().to_jd();
+        let profection_options = ProfectionOptions::new();
+        for offset_days in [0.0, 100.0, 365.0, 3_652.425, 10_000.0] {
+            let target = JulianDate::<Utc>::from_jd(birth_jd + offset_days).expect("target");
+            let annual = annual_profection(&natal, target, &profection_options).expect("annual");
+            assert_json_stable_round_trip(&annual);
+            assert_json_stable_round_trip(&annual.period());
+            let monthly = monthly_profection(&natal, target, &profection_options).expect("monthly");
+            assert_json_stable_round_trip(&monthly);
+        }
+        let direction_options = PrimaryDirectionOptions::default()
+            .key(DirectionKey::Ptolemy)
+            .max_age_years(361.0)
+            .expect("max age");
+        assert_json_stable_round_trip(&direction_options);
+        let directions = primary_directions(&natal, &direction_options).expect("directions");
+        assert!(!directions.is_empty());
+        for direction in &directions {
+            assert_json_stable_round_trip(direction);
+        }
+
+        check_property(
+            0x5EED_0080,
+            24,
+            (
+                longitude_strategy(),
+                range_f64(2_400_000.0, 2_500_000.0),
+                range_f64(-100.0, 100.0),
+                range_f64(10.0, 5_000.0),
+                any::<bool>(),
+                (0usize..ALL_ASPECT_KINDS.len()),
+                prop::collection::vec(range_f64(0.0, 360.0), 9),
+                (0usize..12),
+            ),
+            |(
+                longitude,
+                epoch,
+                longitude_at_epoch,
+                period,
+                use_date_frame,
+                kind_index,
+                longitudes,
+                lagna_index,
+            )| {
+                let convention = SelenaConvention::uniform(epoch, longitude_at_epoch, period)
+                    .expect("valid convention");
+                assert_json_stable_round_trip(&convention);
+
+                let sabian = sabian_degree(longitude);
+                assert_json_stable_round_trip(&sabian);
+
+                let frame = if use_date_frame {
+                    HeliocentricFrame::TrueEclipticOfDate
+                } else {
+                    HeliocentricFrame::EclipticJ2000
+                };
+                let latitude = EclipticLatitude::from_degrees(longitude_at_epoch % 90.0)
+                    .expect("valid latitude");
+                let heliocentric = HeliocentricPosition::new(
+                    longitude,
+                    latitude,
+                    0.1 + (period / 5_000.0),
+                    if use_date_frame { -0.25 } else { 0.5 },
+                    frame,
+                )
+                .expect("valid heliocentric position");
+                assert_json_stable_round_trip(&heliocentric);
+
+                let kind = ALL_ASPECT_KINDS[kind_index];
+                let options = AspectOptions::none()
+                    .with_aspect(kind, longitude_at_epoch.abs() % 180.0)
+                    .expect("valid orb")
+                    .include_angles(use_date_frame)
+                    .include_nodes(!use_date_frame)
+                    .include_lots(use_date_frame);
+                assert_json_stable_round_trip(&options);
+
+                let lagna = f64::from(lagna_index as u8) * 30.0 + 3.0;
+                let array: [f64; 9] = longitudes.try_into().expect("9 longitudes");
+                let chart = synthetic_vedic_chart(&fixed_moment(), lagna, &array);
+                let shodhana_options = ShodhanaOptions::new().with_pinda(true);
+                assert_json_stable_round_trip(&shodhana_options);
+                let result = ashtakavarga_with_shodhana(
+                    &chart,
+                    &AshtakavargaOptions::default(),
+                    &shodhana_options,
+                )
+                .expect("shodhana with pinda");
+                assert_json_stable_round_trip(&result);
+                let pinda = result.pinda(AshtakavargaPlanet::Sun).expect("sun pinda");
+                assert_json_stable_round_trip(&pinda);
+                let mars = graha_strength(&chart, Graha::Mars).expect("mars strength");
+                assert_json_stable_round_trip(&mars);
+                for factor in mars.factors() {
+                    assert_json_stable_round_trip(factor);
+                }
+                let co_lord = co_lord_strength(&chart, Sign::Scorpio).expect("scorpio");
+                assert_json_stable_round_trip(&co_lord);
             },
         );
     }

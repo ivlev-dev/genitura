@@ -12,8 +12,9 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use genitura::astro::{
-    Epoch, Matrix3, Nutation, apparent_positions_at, nutation_iau2000b, nutations_iau2000b,
-    precession_nutation_matrices, precession_nutation_matrix,
+    Epoch, Matrix3, Nutation, apparent_positions_at, heliocentric_position, heliocentric_positions,
+    nutation_iau2000b, nutations_iau2000b, precession_nutation_matrices,
+    precession_nutation_matrix,
 };
 use genitura::prelude::*;
 
@@ -130,10 +131,76 @@ fn bench_apparent_positions(c: &mut Criterion) {
     group.finish();
 }
 
+const HELIOCENTRIC_BODIES: [Body; 8] = [
+    Body::Moon,
+    Body::Mercury,
+    Body::Venus,
+    Body::Mars,
+    Body::Jupiter,
+    Body::Saturn,
+    Body::Uranus,
+    Body::Neptune,
+];
+
+fn bench_heliocentric(c: &mut Criterion) {
+    let ephemeris = common::SyntheticEphemeris::new();
+    let moments: Vec<Moment> = (0..EPOCHS)
+        .map(|index| common::moment_from_utc_jd(common::J2000_JD + index as f64 * 123.4))
+        .collect();
+    let mut group = c.benchmark_group("astro/heliocentric");
+    group.throughput(criterion::Throughput::Elements(
+        (EPOCHS * HELIOCENTRIC_BODIES.len()) as u64,
+    ));
+    group.bench_function("batch_8_epochs_x_8_bodies_j2000", |b| {
+        b.iter(|| {
+            let positions = heliocentric_positions(
+                black_box(&ephemeris),
+                black_box(&moments),
+                &HELIOCENTRIC_BODIES,
+                HeliocentricFrame::EclipticJ2000,
+            )
+            .expect("heliocentric J2000 positions");
+            black_box(positions);
+        });
+    });
+    group.bench_function("batch_8_epochs_x_8_bodies_of_date", |b| {
+        b.iter(|| {
+            let positions = heliocentric_positions(
+                black_box(&ephemeris),
+                black_box(&moments),
+                &HELIOCENTRIC_BODIES,
+                HeliocentricFrame::TrueEclipticOfDate,
+            )
+            .expect("heliocentric of-date positions");
+            black_box(positions);
+        });
+    });
+    group.throughput(criterion::Throughput::Elements(EPOCHS as u64));
+    group.bench_function("single_mars_of_date_x8", |b| {
+        b.iter(|| {
+            let mut last = None;
+            for moment in black_box(&moments) {
+                last = Some(
+                    heliocentric_position(
+                        black_box(&ephemeris),
+                        moment,
+                        Body::Mars,
+                        HeliocentricFrame::TrueEclipticOfDate,
+                    )
+                    .expect("heliocentric position"),
+                );
+            }
+            black_box(last);
+        });
+    });
+    group.finish();
+}
+
 criterion_group!(
     astro_benches,
     bench_nutations,
     bench_precession_nutation,
-    bench_apparent_positions
+    bench_apparent_positions,
+    bench_heliocentric
 );
 criterion_main!(astro_benches);

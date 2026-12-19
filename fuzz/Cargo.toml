@@ -62,5 +62,12 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "serde_advanced"
+path = "fuzz_targets/serde_advanced.rs"
+test = false
+doc = false
+bench = false
+
 [profile.release]
 debug = 1

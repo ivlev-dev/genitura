@@ -26,6 +26,7 @@ ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run serde_birth_data -- -detect_
 ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run serde_types -- -detect_leaks=1 -runs=1000
 ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run serde_natal_chart -- -detect_leaks=1 -runs=1000
 ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run serde_vedic -- -detect_leaks=1 -runs=1000
+ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run serde_advanced -- -detect_leaks=1 -runs=1000
 ```
 
 LeakSanitizer включён (для ASan-сборок `detect_leaks=1` — значение по
@@ -62,6 +63,7 @@ ASAN_OPTIONS=detect_leaks=1 cargo fuzz run civil_datetime -- -detect_leaks=1 -ru
 | `serde_types` | байт-селектор `% 12` + JSON | По очереди `Moment`, `Observer`, `ChartOptions`, `Houses`, `Angles`, `Positions`, `AspectOptions`, `CivilDateTime`, `TimeZone`, `Aspect`, `PointPosition`, `Provenance` (до 64 КБ). Для `Ok`: сериализация → повторная десериализация → сериализация даёт тот же канонический JSON. |
 | `serde_natal_chart` | до 64 КБ JSON | `serde_json::from_slice::<NatalChart>`; для `Ok`: roundtrip и стабильная сериализация, конечность JD момента, границ домов и долгот позиций. |
 | `serde_vedic` | байт-селектор `% 10` + JSON | По очереди `NakshatraPosition`, `VedicChart`, `DashaTree`, `Ashtakavarga`, `Panchanga`, `Upagrahas`, `SudarshanaChart`, `TransitChart`, `ReturnChart`, `ProgressedChart` (до 64 КБ). Для `Ok`: roundtrip и стабильная сериализация. |
+| `serde_advanced` | байт-селектор `% 17` + JSON | По очереди `ShodhanaOptions`, `ShodhanaAshtakavarga`, `ShodhyaPinda`, `GrahaStrength`, `CoLordStrength`, `StrengthFactor`, `Profection`, `ProfectionPeriod`, `ProfectionOptions`, `PrimaryDirection`, `PrimaryDirectionOptions`, `SelenaConvention`, `SabianDegree`, `HeliocentricPosition`, `HeliocentricFrame`, `LotKind`, `AspectKind` (до 64 КБ). Для `Ok`: roundtrip и стабильная сериализация; дополнительно проверяются доменные инварианты валидируемых типов: `ShodhanaAshtakavarga::checks().valid()` и согласованность `pindas`/`options`, `total = rasi + graha` у `ShodhyaPinda`, дом/месяц/управитель у `Profection`, `years = arc / key` у `PrimaryDirection`, положительность `period_days` у `SelenaConvention`, согласованность полей `SabianDegree` с `sabian_degree`, положительное расстояние и `motion` по знаку скорости у `HeliocentricPosition`, точные углы 11 видов `AspectKind`. |
 
 Ограничение длины для JSON-целей (64 КБ) защищает от затрат памяти на
 заведомо огромных входах; `-max_len` libFuzzer поднимает до размера
@@ -72,11 +74,18 @@ ASAN_OPTIONS=detect_leaks=1 cargo fuzz run civil_datetime -- -detect_leaks=1 -ru
 Seed-корпус `fuzz/corpus/` сгенерирован из публичного API `genitura`:
 валидные ISO-даты, IANA/fixed-смещения, JSON `BirthData`, `Moment`,
 `Observer`, `ChartOptions`, `Houses`, `Angles`, `Positions`, `Aspect`,
-`PointPosition`, `Provenance`, тропическая/сидерическая/драконическая
-`NatalChart`, ведические и прогнозные типы. Для генерации `NatalChart`,
-`TransitChart`, `ReturnChart`, `ProgressedChart` и `Upagrahas` одноразово
-использовалась фича `octant` с `vendor/octant/data`; сами цели фаззинга
-`octant` не требуют.
+`PointPosition`, `Provenance`, профили `AspectOptions` (`major`, `minor`,
+`all`, `all` с углами/узлами/жребиями), тропическая/сидерическая/драконическая
+`NatalChart`, ведические и прогнозные типы, а также типы расширений
+`serde_advanced`: `ShodhanaOptions`/`ShodhanaAshtakavarga`/`ShodhyaPinda`
+(включая пинду), `GrahaStrength`/`CoLordStrength`/`StrengthFactor`,
+профекции (годовая/месячная/период/опции), первичная дирекция и опции,
+`SelenaConvention` (по умолчанию и кастомная), `SabianDegree`,
+`HeliocentricPosition` (оба фрейма), `HeliocentricFrame`, `LotKind`,
+`AspectKind`. Для генерации `NatalChart`, `TransitChart`, `ReturnChart`,
+`ProgressedChart`, `Upagrahas`, `Profection*` и `PrimaryDirection*`
+одноразово использовалась фича `octant` с `vendor/octant/data`; сами цели
+фаззинга `octant` не требуют.
 
 ## Исправленная находка: утечка памяти при десериализации `Provenance`
 
