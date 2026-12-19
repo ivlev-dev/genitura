@@ -9,6 +9,95 @@
 Разделы ниже фиксируют этапы v0.2 и v0.3, реализованные и подключённые к
 фасаду; после повышения версии они станут `[0.2.0]` и `[0.3.0]`.
 
+### Добавлено — Шадбала и Дрик-бала (`genitura-vedic`, `genitura`)
+
+- **Модуль `shadbala` (`genitura-vedic`):** полная Шадбала (шесть сил) и
+  Дрик-бала для семи грах (`SHADBALA_GRAHAS`; Раху/Кету не входят).
+  Реализованы стхана-бала (учча, саптаваргаджа по D1/D2/D3/D7/D9/D12/D30 с
+  разложением `SaptavargajaPart`, оджа-югма-рашьянша, кендради, дреккана),
+  диг-бала, кала-бала (натхоннатха, пакша, трибхага,
+  варша-маса-дина-хора, аяна, юддха), чешта-бала (Солнце = аяна, Луна =
+  пакша, Марс–Сатурн — кендра из опции или шкала движения по скорости),
+  найсаргика-бала и дрик-бала (спхута-дришти, схема `Bphs27_19` по
+  умолчанию или `QuarterOnly`). Единицы — вирупы (`VIRUPAS_PER_RUPA = 60`);
+  минимумы BPHS 27.32–33 (`SHADBALA_REQUIRED_MINIMUM_VIRUPAS`,
+  `required_minimum_virupas`) и `PlanetShadbala::{total_virupas,
+  total_rupas, required_minimum_*, ratio, is_strong}`.
+- **Опции и метаданные:** `ShadbalaOptions` с явным контекстом времени
+  (`with_hours_from_midnight`, `with_day_window` по умолчанию 06:00–18:00,
+  `with_vara`), явными варша/маса-управителями, айанамшой, кендрой Чешты,
+  `MissingCheshtaPolicy::{Zero, Error}`, схемами `SaptavargajaScheme`
+  (`BphsSanthanam`/`Sripati`), `MoolatrikonaScope` (`D1Only`/`AllVargas`),
+  `YuddhaRule` и `DrikBalaScheme`. `VedicChart`/`VedicPoint` получили
+  метаданные эфемерид (`PointEphemeris`: широта, расстояние, скорость,
+  `Motion`) и сдвиг зодиака (`ephemeris`, `latitude`, `distance_au`,
+  `speed_deg_per_day`, `motion`, `with_point_ephemeris`,
+  `zodiac_offset_degrees`, `with_zodiac_offset_degrees`); `from_natal`
+  заполняет их из `NatalChart`.
+- **Фасад (`genitura`):** в корень реэкспортированы `Shadbala`,
+  `ShadbalaOptions`, `PlanetShadbala`, `SthanaBala`, `KalaBala`,
+  `CheshtaBala`, `DrikBala`, `DrikAspect`, `YuddhaEvent`, `SaptavargajaPart`,
+  `SaptavargajaDignity`, `SaptavargajaScheme`, `MoolatrikonaScope`,
+  `CheshtaSource`, `CheshtaMotion`, `MissingCheshtaPolicy`, `YuddhaRule`,
+  `DrikBalaScheme`, `VarshaMasaDinaHoraBala`, `shadbala`,
+  `required_minimum_virupas`, `SHADBALA_GRAHAS`,
+  `SHADBALA_REQUIRED_MINIMUM_VIRUPAS`, `VIRUPAS_PER_RUPA`; в `prelude` —
+  основное подмножество (`Shadbala`, `ShadbalaOptions`, `PlanetShadbala`,
+  `SthanaBala`, `KalaBala`, `CheshtaBala`, `DrikBala`, `shadbala`).
+  Документация корня/`vedic` обновлена; `genitura::vedic::*` по-прежнему
+  покрывает весь API.
+- **Тесты:** новый интеграционный тест фасада
+  `crates/genitura/tests/shadbala.rs` (доступность через
+  корень/prelude/`vedic`, инварианты 7 планет и единиц, опции и ошибки,
+  метаданные `VedicChart`, реальная карта на vendor Octant без `local-data`,
+  serde round-trip под `feature = "serde"`), а также 12 интеграционных
+  (9 без `serde` + 3 под `serde`) и 12 юнит-тестов в `genitura-vedic` (ручные
+  BPHS-расчёты, схемы, ошибки, serde).
+- **Ограничения:** точная Чешта для Марса–Сатурна требует средней долготы/
+  сигхроччи (без них используется явно упрощённая шкала скорости либо
+  кендра); нет Ишта/Каштха-пхал, сожжения/авастх и варга-дипадьи; Шадбала не
+  интегрирована в `CoLordPolicy::Stronger` (там остаётся упрощённый движок
+  `graha_strength`/`co_lord_strength`); внешний численный оракул не
+  использовался — контрольные значения сверены с формулами BPHS и ручными
+  расчётами.
+
+### Изменено — оптимизация гелиоцентрики (`genitura-astro`)
+
+- **Кэширование матрицы фрейма на эпоху:** в
+  `heliocentric_positions_for_epochs` матрица «J2000 → истинная эклиптика
+  даты» и её производная (`FrameTransform`) теперь вычисляются один раз на
+  момент и применяются ко всем телам эпохи (ранее — на каждое тело×эпоху, с
+  повторным вычислением базовой матрицы внутри производной); состояние
+  Солнца по-прежнему запрашивается один раз на момент. Публичные сигнатуры,
+  семантика, дата-мажорный порядок, ошибки, границы диапазона и
+  односторонняя производная у границ сохранены; батч по-прежнему бит-в-бит
+  равен одиночным вызовам (добавлен unit-тест на границах диапазона).
+- **Замеры (быстрый режим criterion, 2026-12-19, тот же CPU):** батч
+  `8 эпох × 8 тел` в `TrueEclipticOfDate` — **441.91 µs** [393.92; 477.17]
+  против **6.8945 ms** до оптимизации (~15.6×); `single_mars_of_date_x8` —
+  **378.64 µs** [362.35; 400.28] против 694.57 µs; `EclipticJ2000` —
+  **10.758 µs** [9.6698; 11.828] (в пределах шума быстрого прогона).
+  Подробности и оговорки — `docs/calibration/benchmarks-v2.md` §2.
+
+### Изменено — fuzz, property-тесты, бенчмарки и документация
+
+- **Fuzz:** корпус `fuzz/` расширен до **7** целей (`serde_advanced`
+  добавлена ранее) и **72** seed-файлов (6 + 12 + 2 + 17 + 3 + 10 + 22);
+  `fuzz/README.md` и `README.md` отражают фактические числа и цели.
+  **Property-тесты:** `crates/genitura/tests/properties.rs` содержит
+  **36** тестов (**34** без `serde` + **2** под `serde`), включая
+  гелиоцентрику, Селену/Сабиан, профекции/дирекции и шодхану/пинду/силу.
+- **Бенчмарки и отчёты:** обновлены `docs/calibration/benchmarks-v2.md`
+  (новые цифры гелиоцентрики после оптимизации), `README.md` (раздел
+  «Шадбала и Дрик-бала», ограничения, дорожная карта, тестирование,
+  актуальные числа fuzz/property), `docs/calibration/v0.2-v0.3.md` (§9
+  «Шадбала/Дрик-бала» с фактическими проверками и замерами).
+- **Ограничения (актуально):** полная Шадбала и Дрик-бала реализованы, но
+  нет Ишта/Каштха-пхал, сожжения/авастх, точной Чешты без средней
+  долготы/сигхроччи и интеграции Шадбалы в `CoLordPolicy::Stronger`; нет
+  варга-Аштакаварги; упрощённый `graha_strength`/`CoLordPolicy::Stronger`
+  сохранён для выбора соуправителей.
+
 ### Добавлено — минорные аспекты, семь герметических жребиев и гелиоцентрические положения
 
 - **Минорные аспекты (`genitura-core`, `genitura-chart`):**

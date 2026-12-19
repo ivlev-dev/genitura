@@ -193,24 +193,34 @@ fn matrix_at_jd(jd: f64) -> Result<Option<Matrix3>, Error> {
     }
 }
 
-/// Производная матрицы «J2000 → истинная эклиптика даты» по суткам TT.
+/// Матрица «J2000 → истинная эклиптика даты» и её производная по суткам TT
+/// на одну эпоху.
+#[derive(Clone, Copy)]
+struct FrameTransform {
+    matrix: Matrix3,
+    derivative: [[f64; 3]; 3],
+}
+
+/// Вычисляет матрицу фрейма и её производную за один проход по эпохе:
+/// базовая матрица используется и для поворота, и для конечной разности.
 ///
-/// Центральная разность по матрице; у границ гарантированного диапазона —
-/// односторонняя.
-fn frame_matrix_derivative(tt: JulianDate<Tt>) -> Result<[[f64; 3]; 3], Error> {
+/// Производная — центральная разность по матрице; у границ гарантированного
+/// диапазона — односторонняя.
+fn frame_transform_at(tt: JulianDate<Tt>) -> Result<FrameTransform, Error> {
     let jd = tt.to_jd();
     let h = FRAME_MATRIX_STEP_DAYS;
-    let base = ecliptic_j2000_to_ecliptic_of_date_matrix(tt)?.rows();
+    let matrix = ecliptic_j2000_to_ecliptic_of_date_matrix(tt)?;
+    let base = matrix.rows();
     let plus = matrix_at_jd(jd + h)?;
     let minus = matrix_at_jd(jd - h)?;
-    let mut out = [[0.0_f64; 3]; 3];
+    let mut derivative = [[0.0_f64; 3]; 3];
     match (plus, minus) {
         (Some(plus), Some(minus)) => {
             let plus = plus.rows();
             let minus = minus.rows();
             for row in 0..3 {
                 for column in 0..3 {
-                    out[row][column] = (plus[row][column] - minus[row][column]) / (2.0 * h);
+                    derivative[row][column] = (plus[row][column] - minus[row][column]) / (2.0 * h);
                 }
             }
         }
@@ -218,7 +228,7 @@ fn frame_matrix_derivative(tt: JulianDate<Tt>) -> Result<[[f64; 3]; 3], Error> {
             let plus = plus.rows();
             for row in 0..3 {
                 for column in 0..3 {
-                    out[row][column] = (plus[row][column] - base[row][column]) / h;
+                    derivative[row][column] = (plus[row][column] - base[row][column]) / h;
                 }
             }
         }
@@ -226,7 +236,7 @@ fn frame_matrix_derivative(tt: JulianDate<Tt>) -> Result<[[f64; 3]; 3], Error> {
             let minus = minus.rows();
             for row in 0..3 {
                 for column in 0..3 {
-                    out[row][column] = (base[row][column] - minus[row][column]) / h;
+                    derivative[row][column] = (base[row][column] - minus[row][column]) / h;
                 }
             }
         }
@@ -237,7 +247,7 @@ fn frame_matrix_derivative(tt: JulianDate<Tt>) -> Result<[[f64; 3]; 3], Error> {
             }));
         }
     }
-    if out
+    if derivative
         .iter()
         .any(|row| row.iter().any(|component| !component.is_finite()))
     {
@@ -245,7 +255,7 @@ fn frame_matrix_derivative(tt: JulianDate<Tt>) -> Result<[[f64; 3]; 3], Error> {
             field: "heliocentric.frame_derivative",
         }));
     }
-    Ok(out)
+    Ok(FrameTransform { matrix, derivative })
 }
 
 fn mul_rows(rows: [[f64; 3]; 3], vector: [f64; 3]) -> [f64; 3] {
@@ -263,6 +273,7 @@ fn heliocentric_position_from_states(
     frame: HeliocentricFrame,
     target: BarycentricState,
     sun: BarycentricState,
+    frame_transform: &mut Option<FrameTransform>,
 ) -> Result<HeliocentricPosition, Error> {
     let r_j2000 = vector_sub(target.position_au(), sun.position_au());
     let v_j2000 = vector_sub(target.velocity_au_per_day(), sun.velocity_au_per_day());
@@ -275,15 +286,18 @@ fn heliocentric_position_from_states(
     let (position, velocity) = match frame {
         HeliocentricFrame::EclipticJ2000 => (r_j2000, v_j2000),
         HeliocentricFrame::TrueEclipticOfDate => {
-            let matrix = ecliptic_j2000_to_ecliptic_of_date_matrix(epoch.tt())?;
+            if frame_transform.is_none() {
+                *frame_transform = Some(frame_transform_at(epoch.tt())?);
+            }
+            let transform = frame_transform.expect("frame transform was just computed");
+            let matrix = transform.matrix;
             let position = matrix
                 .mul_vec(r_j2000)
                 .map_err(|_| invalid_output(ephemeris, body))?;
             let rotated_velocity = matrix
                 .mul_vec(v_j2000)
                 .map_err(|_| invalid_output(ephemeris, body))?;
-            let derivative = frame_matrix_derivative(epoch.tt())?;
-            let frame_velocity = mul_rows(derivative, r_j2000);
+            let frame_velocity = mul_rows(transform.derivative, r_j2000);
             let velocity = [
                 rotated_velocity[0] + frame_velocity[0],
                 rotated_velocity[1] + frame_velocity[1],
@@ -339,6 +353,7 @@ fn heliocentric_positions_for_epochs(
     let mut out = Vec::with_capacity(expected);
     for &epoch in epochs {
         let mut sun_state: Option<BarycentricState> = None;
+        let mut frame_transform: Option<FrameTransform> = None;
         for &body in bodies {
             if body == Body::Sun {
                 return Err(unsupported_sun(ephemeris));
@@ -357,7 +372,13 @@ fn heliocentric_positions_for_epochs(
                 }
             };
             out.push(heliocentric_position_from_states(
-                ephemeris, epoch, body, frame, target, sun,
+                ephemeris,
+                epoch,
+                body,
+                frame,
+                target,
+                sun,
+                &mut frame_transform,
             )?);
         }
     }
@@ -1043,6 +1064,51 @@ mod tests {
                 assert_eq!(engine, "synthetic");
             }
             other => panic!("expected batch Sun error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn batch_of_date_reuses_per_epoch_frame_transform_and_matches_singles_at_boundaries() {
+        // Разные эпохи с разными матрицами фрейма и границы гарантированного
+        // диапазона (односторонняя производная): батч обязан совпадать с
+        // одиночными вызовами бит-в-бит.
+        let moments = [
+            moment_utc(1600, 1, 1, 0, 0, 0),
+            moment_utc(2000, 1, 1, 12, 0, 0),
+            moment_utc(2026, 7, 15, 12, 0, 0),
+            moment_utc(2400, 12, 31, 23, 58, 0),
+        ];
+        let base_tdb = moments[1].tdb().to_jd();
+        let sun_state = BarycentricState::new([2.0, -0.5, 0.1], [0.001, 0.002, 0.0]).unwrap();
+        let venus_state = BarycentricState::new([2.7, -0.4, 0.15], [0.02, 0.05, 0.001]).unwrap();
+        let mars_state = BarycentricState::new([1.0, 0.8, 0.05], [-0.01, 0.03, 0.0]).unwrap();
+        let moon_state = BarycentricState::new([2.99, -0.35, 0.11], [0.002, 0.055, 0.001]).unwrap();
+        let ephemeris = LinearEphemeris::new(
+            base_tdb,
+            vec![
+                (Body::Sun, sun_state),
+                (Body::Venus, venus_state),
+                (Body::Mars, mars_state),
+                (Body::Moon, moon_state),
+            ],
+        );
+        let bodies = [Body::Venus, Body::Moon, Body::Mars];
+        for frame in [
+            HeliocentricFrame::EclipticJ2000,
+            HeliocentricFrame::TrueEclipticOfDate,
+        ] {
+            let batch = heliocentric_positions(&ephemeris, &moments, &bodies, frame).unwrap();
+            let repeated = heliocentric_positions(&ephemeris, &moments, &bodies, frame).unwrap();
+            assert_eq!(batch, repeated);
+            assert_eq!(batch.len(), moments.len() * bodies.len());
+            let mut index = 0;
+            for moment in &moments {
+                for body in bodies {
+                    let single = heliocentric_position(&ephemeris, moment, body, frame).unwrap();
+                    assert_eq!(batch[index], single, "{frame:?} {body:?} at index {index}");
+                    index += 1;
+                }
+            }
         }
     }
 }
