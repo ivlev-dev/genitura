@@ -13,7 +13,7 @@ use genitura_core::{
     LilithKind, Motion, Node, Observer, PointSet, PositionFrame, RangeError, Sign, TimeError, Utc,
     Zodiac,
 };
-use genitura_octant::{OctantConfig, OctantEphemeris, PlanetTheory};
+use genitura_octant::{MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
 use genitura_predictive::{
     ApplyingState, ProgressedAngles, ProgressionOptions, ProgressionYearLength, ReturnKind,
     ReturnOptions, SolarArcOptions, TROPICAL_PROGRESSION_YEAR_DAYS, TransitOptions, lunar_return,
@@ -94,6 +94,7 @@ fn vsop87_config_without_pluto() -> OctantConfig {
     config
         .set_without_body(Body::Pluto)
         .expect("Pluto can be excluded");
+    config.set_moon_theory(MoonTheory::Elp2000);
     config
 }
 

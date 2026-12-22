@@ -20,6 +20,7 @@ std = [
     "genitura-vedic/std",
 ]
 octant = ["dep:genitura-octant", "genitura-octant/std"]
+jpl = ["dep:genitura-jpl", "genitura-jpl/std"]
 simd = ["genitura-astro/simd"]
 force-scalar = ["genitura-astro/force-scalar"]
 parallel = ["genitura-chart/parallel"]
@@ -41,6 +42,7 @@ genitura-chart = { workspace = true }
 genitura-predictive = { workspace = true }
 genitura-vedic = { workspace = true }
 genitura-octant = { workspace = true, optional = true }
+genitura-jpl = { workspace = true, optional = true }
 
 [lints]
 workspace = true

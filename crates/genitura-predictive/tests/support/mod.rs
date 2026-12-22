@@ -10,7 +10,7 @@ use genitura_core::{
     Body, EphemerisError, Error, GeographicLatitude, GeographicLongitude, JulianDate, Observer,
     PointSet, Utc,
 };
-use genitura_octant::{OctantConfig, OctantEphemeris, PlanetTheory};
+use genitura_octant::{MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
 use genitura_time::{AmbiguityPolicy, CivilDateTime, Moment, TimeZone};
 
 pub struct TempDataDir {
@@ -74,6 +74,7 @@ pub fn vsop87_config_without_pluto() -> OctantConfig {
     config
         .set_without_body(Body::Pluto)
         .expect("Pluto can be excluded");
+    config.set_moon_theory(MoonTheory::Elp2000);
     config
 }
 

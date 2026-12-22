@@ -68,7 +68,8 @@ void genitura_string_free(char *ptr);
   "planet_theories": {
     "Mercury": "vsop87",
     "Jupiter": "top2013"
-  }
+  },
+  "moon_theory": "elpmpp02_llr"
 }
 ```
 
@@ -83,17 +84,21 @@ void genitura_string_free(char *ptr);
 | `use_vsop87_for_all_planets` | нет | `true` — выбрать теорию `vsop87` для Mercury, Venus, Mars, Jupiter, Saturn, Uranus, Neptune. По умолчанию `false`. |
 | `exclude_bodies` | нет | Массив имён `Body` (`"Sun"`, `"Moon"`, `"Mercury"`, …, `"Pluto"`), исключаемых из конфигурации Octant. |
 | `planet_theories` | нет | Объект `Body → теория`: `"vsop87"`, `"vsop2010"`, `"vsop2013"`, `"top2013"`. |
+| `moon_theory` | нет | Лунная теория: `"elpmpp02_llr"` (по умолчанию), `"elpmpp02_de405"`, `"elp2000"`; применяется через `OctantConfig::with_moon_theory`. Неизвестное значение → `invalid_request`. |
 
 Неизвестные поля верхнего уровня запрещены (`deny_unknown_fields`).
 Порядок применения конфигурации Octant:
 
-1. `OctantConfig::default()` (Mercury..Mars — VSOP2013, Jupiter..Pluto — TOP2013);
+1. `OctantConfig::default()` (Moon — `elpmpp02_llr`, Mercury..Mars — VSOP2013,
+   Jupiter..Pluto — TOP2013);
 2. `use_vsop87_for_all_planets` (VSOP87 для Mercury..Neptune; Pluto не
    затрагивается, так как VSOP87 его не содержит);
 3. `planet_theories` (явные переопределения; могут повторно включить планету);
-4. `exclude_bodies` (исключение планет; имеет приоритет над предыдущими шагами).
+4. `moon_theory` (выбор лунной теории; по умолчанию `elpmpp02_llr`);
+5. `exclude_bodies` (исключение планет; имеет приоритет над предыдущими шагами).
 
-Для vendor-данных (`vsop87e.octant` + `elp82b.octant`) типичный запрос:
+Для vendor-данных (`vsop87e.octant` + `elp82b.octant`) с явной старой лунной
+теорией типичный запрос:
 
 ```json
 {
@@ -101,15 +106,20 @@ void genitura_string_free(char *ptr);
   "birth": { "...": "..." },
   "data_dir": "/path/to/data",
   "use_vsop87_for_all_planets": true,
-  "exclude_bodies": ["Pluto"]
+  "exclude_bodies": ["Pluto"],
+  "moon_theory": "elp2000"
 }
 ```
 
 Какие файлы нужны в `data_dir`:
 
-* всегда `vsop87e.octant` и `elp82b.octant`;
+* всегда `vsop87e.octant` и один лунный контейнер: по умолчанию
+  `elpmpp02-llr.octant` (`moon_theory: "elpmpp02_llr"`),
+  `elpmpp02-de405.octant` для `"elpmpp02_de405"` или `elp82b.octant` для
+  `"elp2000"`;
 * для конфигурации по умолчанию — также `vsop2013.octant` и `top2013.octant`;
-* `vsop2010.octant` — только если выбрана теория `vsop2010`.
+* `vsop2010.octant` — только если выбрана теория `vsop2010`;
+* `top2010.octant` — только если выбрана теория `top2010` (Jupiter..Pluto).
 
 ## JSON-схема ответа (`schema_version = 1`)
 

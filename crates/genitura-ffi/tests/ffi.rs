@@ -2,7 +2,9 @@
 //!
 //! Тесты вызывают экспортированные `extern "C"` функции напрямую из Rust.
 //! Успешный расчёт на vendor-данных Octant не требует `GENITURA_TEST_DATA_DIR`:
-//! `vsop87e.octant` и `elp82b.octant` копируются во временный каталог.
+//! `vsop87e.octant` и `elp82b.octant` копируются во временный каталог, а в
+//! запросе явно выбирается `"moon_theory": "elp2000"`. Дефолтная луна
+//! ELP/MPP02 (LLR) проверяется только при наличии локальных данных.
 
 // Тестовый крейт вызывает C ABI и проверяет сырые указатели, как это делает C.
 #![allow(unsafe_code)]
@@ -263,6 +265,17 @@ fn unknown_body_or_theory_is_rejected() {
 }
 
 #[test]
+fn unknown_moon_theory_is_rejected() {
+    let mut request = base_request(Some(Path::new("/genitura-ffi/does/not/exist")));
+    request["moon_theory"] = json!("not-a-moon-theory");
+    assert_error(&call(&request), "invalid_request");
+
+    let mut request = base_request(Some(Path::new("/genitura-ffi/does/not/exist")));
+    request["moon_theory"] = json!(1);
+    assert_error(&call(&request), "invalid_request");
+}
+
+#[test]
 fn concurrent_calls_have_no_shared_state() {
     let handles: Vec<_> = (0..4)
         .map(|_| {
@@ -292,10 +305,10 @@ fn concurrent_calls_have_no_shared_state() {
 #[test]
 fn natal_chart_json_with_vendor_vsop87_data() {
     let data = TempDataDir::vendor_octant();
-
     let mut request = base_request(Some(data.path()));
     request["use_vsop87_for_all_planets"] = json!(true);
     request["exclude_bodies"] = json!(["Pluto"]);
+    request["moon_theory"] = json!("elp2000");
     let response = call(&request);
     assert_eq!(response["schema_version"], json!(1));
     assert_eq!(response["ok"], json!(true), "{response}");
@@ -311,6 +324,7 @@ fn natal_chart_json_with_vendor_vsop87_data() {
 
     let mut explicit = base_request(Some(data.path()));
     explicit["exclude_bodies"] = json!(["Pluto"]);
+    explicit["moon_theory"] = json!("elp2000");
     explicit["planet_theories"] = json!({
         "Mercury": "vsop87",
         "Venus": "vsop87",
@@ -326,6 +340,51 @@ fn natal_chart_json_with_vendor_vsop87_data() {
         explicit_response["chart"]["positions"],
         response["chart"]["positions"]
     );
+}
+
+#[cfg(feature = "octant")]
+#[test]
+fn natal_chart_json_default_moon_is_elp_mpp02_when_data_available() {
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let data_dir = std::env::var_os("GENITURA_TEST_DATA_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+        .or_else(|| {
+            let local = workspace_root.join("local-data/octant");
+            local.is_dir().then_some(local)
+        });
+    let Some(data_dir) = data_dir else {
+        eprintln!("skipping: GENITURA_TEST_DATA_DIR/local-data is not available");
+        return;
+    };
+    let required = [
+        "vsop87e.octant",
+        "elpmpp02-llr.octant",
+        "vsop2013.octant",
+        "top2013.octant",
+    ];
+    if let Some(missing) = required.iter().find(|name| !data_dir.join(name).is_file()) {
+        eprintln!(
+            "skipping: {} does not contain {missing}",
+            data_dir.display()
+        );
+        return;
+    }
+    let response = call(&base_request(Some(&data_dir)));
+    assert_eq!(response["ok"], json!(true), "{response}");
+    let chart: NatalChart =
+        serde_json::from_value(response["chart"].clone()).expect("chart JSON deserializes");
+    assert_eq!(chart.provenance().engine().engine(), "octant");
+    assert!(
+        chart
+            .provenance()
+            .engine()
+            .model()
+            .contains("ELP/MPP02(LLR)"),
+        "unexpected default model: {}",
+        chart.provenance().engine().model()
+    );
+    assert!(chart.position(ChartPoint::Body(Body::Moon)).is_some());
 }
 
 #[cfg(feature = "octant")]

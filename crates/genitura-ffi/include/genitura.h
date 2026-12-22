@@ -41,14 +41,18 @@ extern "C" {
  *   "planet_theories": {                       // optional, overrides
  *     "Mercury": "vsop87",                     // vsop87|vsop2010|vsop2013|top2013
  *     "Jupiter": "top2013"
- *   }
+ *   },
+ *   "moon_theory": "elpmpp02_llr"              // optional, default elpmpp02_llr;
+ *                                              // elpmpp02_llr|elpmpp02_de405|elp2000
  * }
  *
  * Unknown top-level fields are rejected. Configuration order:
- * 1) default OctantConfig;
+ * 1) default OctantConfig (Moon: ELP/MPP02 LLR; planets: VSOP2013/TOP2013);
  * 2) use_vsop87_for_all_planets sets VSOP87 for Mercury..Neptune;
  * 3) planet_theories applies explicit overrides;
- * 4) exclude_bodies excludes planets (wins over earlier settings).
+ * 4) moon_theory selects the lunar theory (default elpmpp02_llr);
+ * 5) exclude_bodies excludes planets (wins over earlier settings).
+ * Unknown moon_theory values are rejected as invalid_request.
  *
  * data_dir must be a trusted, immutable directory containing Octant containers.
  * The library never reads data from the network or environment variables.

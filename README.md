@@ -8,9 +8,10 @@
 Основной публичный API — фасад крейта `genitura`; C ABI-обёртка —
 `genitura-ffi` (отдельный крейт, см. раздел «FFI и WASM»). Внутренние крейты
 (`genitura-core`, `genitura-data`, `genitura-time`, `genitura-ephemeris`,
-`genitura-octant`, `genitura-kernels`, `genitura-astro`, `genitura-chart`,
-`genitura-vedic`, `genitura-predictive`, `genitura-testkit`, `genitura-ffi`)
-имеют `publish = false` и не являются частью контракта фасада.
+`genitura-octant`, `genitura-jpl`, `genitura-kernels`, `genitura-astro`,
+`genitura-chart`, `genitura-vedic`, `genitura-predictive`,
+`genitura-testkit`, `genitura-ffi`) имеют `publish = false` и не являются
+частью контракта фасада.
 
 ## Статус
 
@@ -62,8 +63,10 @@ v0.2/v0.3 — этапы разработки; API доступен под мо�
   tzdb `2026f`) и `Lmt`, явная политика `fold`/`gap`, шкалы `UTC/TT/TDB/UT1`,
   ΔT с источником и оценкой неопределённости.
 - **Эфемериды:** трейт `Ephemeris` (барицентрические состояния в эклиптике
-  J2000, AU и AU/сутки, TDB) и адаптер `OctantEphemeris` с выбором теории для
-  каждой планеты.
+  J2000, AU и AU/сутки, TDB) и адаптер `OctantEphemeris` (Octant v5) с
+  выбором лунной (`MoonTheory`, по умолчанию ELP/MPP02 LLR) и планетарной
+  теории для каждой планеты; опциональный численный backend `JplEphemeris`
+  (JPL DE440/DE440s/DE441/DE442, INPOP21a, EPM2021/EPM2021H) под фичей `jpl`.
 - **Астрономический слой:** frame bias IAU 2006, прецессия IAU 2006 (P03),
   нутация IAU 2000B, истинная наклонность, световое время, специально-
   релятивистская аберрация, гео-/топоцентрика WGS84, звёздное время
@@ -116,6 +119,9 @@ cargo build -p genitura
 cargo build -p genitura --examples
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p genitura --features serde,parallel,jpl --all-targets -- -D warnings
+cargo test -p genitura --features jpl --test extensions_v7
+cargo test -p genitura-jpl
 GENITURA_TEST_DATA_DIR="$PWD/local-data/octant" cargo test --workspace
 cargo test --doc -p genitura
 ```
@@ -1082,58 +1088,109 @@ let _ = (transit_options, progressed_options, return_options);
 
 Эфемеридные данные не входят в крейты и релизный архив `genitura`.
 `OctantEphemeris::open(data_dir)` (и `open_with_config`) читает
-`.octant`-контейнеры из **одного** явно переданного локального каталога:
+**v5**-контейнеры `.octant` (`format_version = 5`, чанковый SHA-256;
+устаревшие v1..v4 отклоняются) из **одного** явно переданного локального
+каталога. Для дефолтной конфигурации обязательны `vsop87e.octant`,
+`elpmpp02-llr.octant`, `vsop2013.octant` и `top2013.octant`:
 
 | Файл | Когда обязателен | Что содержит |
 |---|---|---|
 | `vsop87e.octant` | всегда | Солнце, Земля и планеты при `PlanetTheory::Vsop87` |
-| `elp82b.octant` | всегда | геоцентрическая Луна (ELP2000-82B) |
+| `elpmpp02-llr.octant` | по умолчанию (`MoonTheory::ElpMpp02Llr`) | геоцентрическая Луна ELP/MPP02 с калибровкой LLR |
 | `vsop2013.octant` | при теориях `Vsop2013` (в конфигурации по умолчанию — Меркурий, Венера, Марс) | гелиоцентрические планеты VSOP2013 |
 | `top2013.octant` | при теориях `Top2013` (в конфигурации по умолчанию — Юпитер–Плутон) | гелиоцентрические Юпитер–Плутон TOP2013 |
+| `elpmpp02-de405.octant` | только при `MoonTheory::ElpMpp02De405` | геоцентрическая Луна ELP/MPP02 (DE405) |
+| `elp82b.octant` | только при `MoonTheory::Elp2000` | геоцентрическая Луна ELP2000-82B |
 | `vsop2010.octant` | только если планете явно назначена `PlanetTheory::Vsop2010` | гелиоцентрические планеты VSOP2010 |
+| `top2010.octant` | только если планете явно назначена `PlanetTheory::Top2010` (Юпитер–Плутон) | гелиоцентрические Юпитер–Плутон TOP2010 |
+| `jpl_de.octant`, `de440s.octant`, `de440.octant`, `de441.octant`, `de442s.octant`, `de442.octant` | для `JplEphemeris` (фича `jpl`) | JPL DE (SPK в контейнере `OCTNUM4`) |
+| `inpop21a.octant`, `epm2021.octant`, `epm2021h.octant` | для `JplEphemeris` (фича `jpl`) | INPOP21a / EPM2021 / EPM2021H |
 
 Требования к каталогу:
 
 - путь должен быть локальным и **неизменяемым на время работы**: файлы
-  открываются через `mmap`, проверяется SHA-256 payload и `stat`/TOCTOU;
-  усечение файла во время работы может привести к `SIGBUS` (это
-  ответственность вызывающего кода);
+  открываются через `mmap`, проверяется SHA-256 payload (v5 — чанковый) и
+  `stat`/TOCTOU; усечение файла во время работы может привести к `SIGBUS`
+  (это ответственность вызывающего кода);
 - символические ссылки и выход за пределы `data_dir` отклоняются
   (`DataError::Io`/`DataError::InvalidData`), `HeaderOnly` не используется;
 - библиотека **не читает** `OCTANT_DATA_DIR`, `OCTANT_*_FILE`, `TZ` и другие
   переменные окружения, не ищет данные в системе и не скачивает их;
-- данные **VSOP2010/VSOP2013/TOP2013** распространяются IMCCE на особых
-  условиях: они **не коммитятся** в репозиторий, не входят в `.crate` и
-  релизный архив. Пользователь получает их самостоятельно и отвечает за
-  соблюдение условий IMCCE; см. [NOTICE](NOTICE).
+- **fetch-only данные не распространяются:** планетарные
+  `vsop2010/vsop2013/top2010/top2013.octant` (IMCCE), лунные
+  `elpmpp02-llr/-de405.octant` (IMCCE/SYRTE), ядра JPL DE/SPK (NAIF/JPL),
+  `inpop21a.octant` (IMCCE) и `epm2021/epm2021h.octant` (ИПА РАН) **не
+  коммитятся**, не входят в `.crate` и релизный архив; пользователь получает
+  их самостоятельно и отвечает за соблюдение условий источников — см.
+  [NOTICE](NOTICE).
 
-В `vendor/octant` лежит неизменяемый снимок Octant 0.1.0 (коммит `6b6d58b`)
-с данными VSOP87/ELP2000-82B для тестов и исследования; он не входит в
-публичный API и используется только адаптером `genitura-octant`.
+В `vendor/octant` лежит неизменяемый снимок Octant v5 (коммит `d8b44ba`) с
+вендорными v5-данными VSOP87/ELP2000-82B для тестов и исследования; он не
+входит в публичный API и используется только адаптером `genitura-octant`.
 
-## Выбор теорий планет
+### Получение и конвертация данных (вне репозитория)
 
-Типы `OctantConfig` и `PlanetTheory` доступны под фичей `octant` (по
-умолчанию). Правила:
+Конвертеры отказываются писать результат внутрь git-репозитория; команды
+`cargo xtask ...` выполняются из каталога `vendor/octant` (его `xtask` —
+отдельный workspace):
+
+```sh
+# ELP/MPP02 (LLR и DE405): загрузка и конвертация в кэш пользователя.
+vendor/octant/scripts/fetch-elpmpp02.sh --dest "$HOME/.cache/elpmpp02"
+(cd vendor/octant && cargo xtask elpmpp02 convert \
+    --raw "$HOME/.cache/elpmpp02" \
+    --out "$HOME/.cache/elpmpp02-converted" --variant all)
+
+# Планетарные теории VSOP2013/VSOP2010/TOP2013/TOP2010.
+vendor/octant/scripts/fetch-planetary-data.sh /tmp/octant-planetary-data
+(cd vendor/octant && cargo xtask planetary convert \
+    --raw /tmp/octant-planetary-data --out /tmp/octant-planetary-out)
+
+# JPL DE (SPK): точечная загрузка или объединённый helper загрузки+конвертации.
+vendor/octant/scripts/fetch-jpl-ephemeris.sh --dest /tmp/jpl-kernels --de440s
+(cd vendor/octant && cargo xtask spk convert \
+    --raw /tmp/jpl-kernels/de440s.bsp --out /tmp/jpl-out/de440s.octant)
+vendor/octant/scripts/convert-jpl-ephemeris.sh --de440s --de440 --de441
+
+# INPOP21a и EPM2021/EPM2021H: загрузка и конвертация (локальные кэши).
+vendor/octant/scripts/fetch-numerical-sources.sh --inpop21a --span 100
+vendor/octant/scripts/convert-numerical-sources.sh --inpop21a --span 100
+vendor/octant/scripts/fetch-numerical-sources.sh --epm2021
+vendor/octant/scripts/convert-numerical-sources.sh --epm2021
+```
+
+Условия и лицензии: ELP/MPP02 — IMCCE/SYRTE, явной открытой лицензии нет,
+только загрузка; планетарные IMCCE — «use subjected to conditions»,
+требуется разрешение на распространение; JPL DE/SPK — условия
+NASA/JPL-Caltech/NAIF; INPOP21a — Legal Notice IMCCE; EPM2021/EPM2021H —
+Terms of Use ИПА РАН (научное использование с атрибуцией). Ни данные, ни
+производные контейнеры не перелицензируются под `MIT OR Apache-2.0`; полные
+тезисы — в [NOTICE](NOTICE) и `vendor/octant/docs/licenses.md`.
+
+## Выбор теорий Луны и планет
+
+Типы `OctantConfig`, `MoonTheory` и `PlanetTheory` доступны под фичей
+`octant` (по умолчанию). Правила:
 
 | Тело | По умолчанию | Допустимые теории | Файл контейнера |
 |---|---|---|---|
 | Солнце, Земля | VSOP87E | не конфигурируются | `vsop87e.octant` |
-| Луна | ELP2000-82B | не конфигурируется | `elp82b.octant` |
-| Меркурий, Венера, Марс | VSOP2013 | `Vsop87`, `Vsop2010`, `Vsop2013` (не `Top2013`) | по теории |
-| Юпитер, Сатурн, Уран, Нептун | TOP2013 | `Vsop87`, `Vsop2010`, `Vsop2013`, `Top2013` | по теории |
-| Плутон | TOP2013 | `Vsop2010`, `Vsop2013`, `Top2013` (не `Vsop87`) | `vsop2013.octant` / `vsop2010.octant` / `top2013.octant` |
+| Луна | ELP/MPP02 (LLR) | `MoonTheory::{ElpMpp02Llr, ElpMpp02De405, Elp2000}` | `elpmpp02-llr.octant` / `elpmpp02-de405.octant` / `elp82b.octant` |
+| Меркурий, Венера, Марс | VSOP2013 | `Vsop87`, `Vsop2010`, `Vsop2013` (не `Top2010`/`Top2013`) | по теории |
+| Юпитер, Сатурн, Уран, Нептун | TOP2013 | `Vsop87`, `Vsop2010`, `Vsop2013`, `Top2013`, `Top2010` | по теории |
+| Плутон | TOP2013 | `Vsop2010`, `Vsop2013`, `Top2013`, `Top2010` (не `Vsop87`) | `vsop2013.octant` / `vsop2010.octant` / `top2013.octant` / `top2010.octant` |
 
 Загружаются только контейнеры, нужные выбранной конфигурации; если планета
 исключена через `OctantConfig::without_body`, её контейнер не требуется и
 тело не поддерживается движком. Чтобы работать только с `vsop87e.octant` и
-`elp82b.octant` (без IMCCE-контейнеров), назначьте планетам `Vsop87` и
-исключите Плутон:
+`elp82b.octant` (без IMCCE-контейнеров), выберите старую лунную теорию,
+назначьте планетам `Vsop87` и исключите Плутон:
 
 ```rust
 use genitura::prelude::*;
 
 let config = OctantConfig::default()
+    .with_moon_theory(MoonTheory::Elp2000)
     .with_theory(Body::Mercury, PlanetTheory::Vsop87)?
     .with_theory(Body::Venus, PlanetTheory::Vsop87)?
     .with_theory(Body::Mars, PlanetTheory::Vsop87)?
@@ -1144,6 +1201,51 @@ let config = OctantConfig::default()
     .without_body(Body::Pluto)?;
 let ephemeris = OctantEphemeris::open_with_config("local-data/octant", &config)?;
 ```
+
+Другие переключатели: `MoonTheory::ElpMpp02De405` требует
+`elpmpp02-de405.octant`; `PlanetTheory::Top2010` допустим для
+Юпитера–Плутона и требует `top2010.octant`; `PlanetTheory::Vsop2010`
+требует `vsop2010.octant`. Методы конфигурации: `with_moon_theory`,
+`set_moon_theory`, `moon_theory`, `with_theory`, `set_theory`, `theory`,
+`without_body`.
+
+### Численный backend JPL DE / INPOP21a / EPM2021(H) (фича `jpl`)
+
+Фича `jpl` (не по умолчанию) подключает крейт `genitura-jpl` и реэкспортирует
+`JplEphemeris` (псевдоним `NumericalEphemeris`), `NumericalSource` и константы
+имён файлов в корень, `prelude` и модуль `genitura::jpl`. `JplEphemeris`
+реализует `Ephemeris` поверх `octant-jpl`/`octant-spk`: состояния — геометрия
+ICRF/J2000, повёрнутая матрицей `R1(+ε0)·B` в среднюю эклиптику J2000, AU и
+AU/сутки, TDB; световое время, аберрация, прецессия/нутация и топоцентрика
+применяются дальше слоем `genitura-astro`.
+
+```rust
+use genitura::prelude::*;
+
+// Канонический <data_dir>/jpl_de.octant.
+let jpl = JplEphemeris::open("local-data/octant")?;
+// Или явные источники/имена файлов:
+let de440s = JplEphemeris::open_de440s("local-data/octant")?;
+let inpop = JplEphemeris::open_source("local-data/octant", &NumericalSource::Inpop21a)?;
+let epm = JplEphemeris::open_epm2021("local-data/octant")?;
+let named = JplEphemeris::open_named("local-data/octant", "de442s.octant")?;
+
+let civil = CivilDateTime::parse_iso("2000-01-01T12:00:00")?;
+let moment = Moment::from_local(civil, TimeZone::Utc, None, AmbiguityPolicy::default())?;
+let sun = apparent_position(&de440s, &moment, None, Body::Sun)?;
+let _ = (jpl, inpop, epm, named, sun);
+```
+
+Доступные конструкторы: `open` (`jpl_de.octant` через allowlist),
+`open_named` (одиночное имя `.octant` без `/`, `\`, `..` и NUL),
+`open_source`, `open_de440`, `open_de440s`, `open_de441`, `open_de442`,
+`open_de442s`, `open_inpop21a`, `open_epm2021`, `open_epm2021h`. Константы
+имён: `DEFAULT_FILE_NAME`, `DE440S_FILE_NAME`, `DE440_FILE_NAME`,
+`DE441_FILE_NAME`, `DE442S_FILE_NAME`, `DE442_FILE_NAME`,
+`INPOP21A_FILE_NAME`, `EPM2021_FILE_NAME`, `EPM2021H_FILE_NAME`.
+`NumericalSource::{JplDe, De440, De440s, De441, De442, De442s, Inpop21a,
+Epm2021, Epm2021h, Named(String)}` и `NumericalSource::file_name()`. Данные
+не входят в поставку (см. раздел о данных).
 
 Набор точек по умолчанию (`PointSet::default_chart()`) не включает Плутон,
 истинную Лилит и Селену: в нём есть только средняя Лилит
@@ -1183,10 +1285,11 @@ assert!(chart.position(ChartPoint::Lilith(LilithKind::True)).is_some());
 периодом — это свойство определения, а не ошибка. Средняя Лилит стабильнее
 (совпадает с Swiss в пределах <2″ по долготе и <0.1″ по широте); истинная
 чувствительна к точности лунной теории: на контрольных датах Octant
-ELP2000-82B + VSOP87E против Swiss (Moshier) отклонения достигают ~106″ по
-долготе и ~8.3″ по широте (публичный тест фиксирует допуски 120″ / 15″ и
-0.03°/сут по скорости). Фактическая таблица и разделение «проверено /
-ограничение ELP2000» — в
+ELP2000-82B + VSOP87E (старый дефолт) против Swiss (Moshier) отклонения
+достигают ~106″ по долготе и ~8.3″ по широте (публичный тест фиксирует
+допуски 120″ / 15″ и 0.03°/сут по скорости). Текущий дефолт Луны — ELP/MPP02
+(LLR); для него эти числа не пересчитывались и требуют отдельной сверки.
+Фактическая таблица и разделение «проверено / ограничение ELP2000» — в
 [docs/calibration/v0.1.md](docs/calibration/v0.1.md).
 
 ### Селена (Белая Луна): фиктивная точка по явной конвенции
@@ -1266,11 +1369,20 @@ longitude(jd_tt) = longitude_at_epoch + 360° · (jd_tt − epoch_jd_tt) / perio
 | Фича | По умолчанию | Действие |
 |---|---|---|
 | `std` | да | Обязательна; без неё — `compile_error!` в каждом крейте. |
-| `octant` | да | Подключает `genitura-octant` и типы `OctantEphemeris`, `OctantConfig`, `PlanetTheory`. Без неё можно работать с собственным `Ephemeris`. |
+| `octant` | да | Подключает `genitura-octant` (Octant v5) и типы `OctantEphemeris`, `OctantConfig`, `MoonTheory`, `PlanetTheory` (включая `Top2010`). Без неё можно работать с собственным `Ephemeris`. |
+| `jpl` | нет | Подключает `genitura-jpl`: `JplEphemeris`/`NumericalEphemeris`, `NumericalSource` и константы имён контейнеров (JPL DE440/DE440s/DE441/DE442, INPOP21a, EPM2021/EPM2021H) в корне, `prelude` и `genitura::jpl`. Новых сторонних runtime-зависимостей, кроме вендорного Octant, нет; данные не входят. |
 | `simd` | да | Компилирует x86_64 SIMD-ядра и runtime-dispatch (AVX2+FMA → SSE4.1 → SSE2 → scalar). |
 | `force-scalar` | нет | Заставляет наши ядра выбирать scalar; SIMD-код остаётся скомпилированным. Внутренний SIMD Octant при этом не отключается. |
 | `parallel` | нет | Опциональный `rayon` для `NatalChart::batch`: батчи из 64 и более рождений считаются параллельно (`par_iter`), с сохранением порядка результатов и детерминизма; ошибка любого элемента возвращает `Err` без частичного результата. Батчи меньшего размера и сборка без фичи — последовательный путь. Глобальный пул `rayon` не настраивается; `parallel` в Octant не включается. |
-| `serde` | нет | Опциональная `serde` (derive) с валидирующей десериализацией для типов `genitura-core`, `genitura-time`, `genitura-chart`, `genitura-astro`, `genitura-vedic` и `genitura-predictive`; пробрасывается из фасада во все эти крейты. Ошибки и `Ephemeris`/`OctantEphemeris` не сериализуются (см. ниже). |
+| `serde` | нет | Опциональная `serde` (derive) с валидирующей десериализацией для типов `genitura-core`, `genitura-time`, `genitura-chart`, `genitura-astro`, `genitura-vedic` и `genitura-predictive`; пробрасывается из фасада во все эти крейты. Ошибки и `Ephemeris`/`OctantEphemeris`/`JplEphemeris` не сериализуются (см. ниже). |
+
+`jpl` — опциональная фича, **не включённая по умолчанию**; включается
+явно (`--features jpl`). Типы `MoonTheory`, `PlanetTheory`, `JplEphemeris`,
+`NumericalEphemeris` и `NumericalSource` не реализуют serde. Дефолтная
+конфигурация Octant требует v5-контейнеры `vsop87e.octant`,
+`elpmpp02-llr.octant`, `vsop2013.octant`, `top2013.octant`; для `jpl`
+нужен хотя бы один численный контейнер (`jpl_de.octant`, `de440s.octant`,
+`inpop21a.octant`, `epm2021.octant`, …), передаваемый явным `data_dir`.
 
 `serde` — опциональная фича, **не включённая по умолчанию**. Она добавляет
 `Serialize`/`Deserialize` для:
@@ -1427,7 +1539,12 @@ angles, positions, houses, aspects, warnings, provenance}` (поле
   `genitura_string_free(char *)`. Запрос и ответ — JSON со
   `schema_version = 1` (`birth` — `BirthData` serde-схема `genitura`,
   `data_dir`, необязательные `options`, `use_vsop87_for_all_planets`,
-  `exclude_bodies`, `planet_theories`); неизвестные поля отклоняются.
+  `exclude_bodies`, `planet_theories`, `moon_theory`:
+  `"elpmpp02_llr"` по умолчанию, `"elpmpp02_de405"` или `"elp2000"`;
+  неизвестное значение — `invalid_request`); неизвестные поля отклоняются.
+  Дефолтный запрос требует v5-файлы `vsop87e.octant`, `elpmpp02-llr.octant`,
+  `vsop2013.octant`, `top2013.octant`; для vendor-данных без `local-data`
+  используйте `"moon_theory": "elp2000"`.
 - Владение и безопасность: обе функции возвращают NUL-терминированную
   UTF-8-строку, владелец — вызывающий; освобождать ровно один раз через
   `genitura_string_free` (`NULL` — безопасный no-op). `request_json == NULL`
@@ -1474,14 +1591,16 @@ C FFI-обёртка `genitura-ffi` предназначена только дл
 ### CI и матрица фич
 
 `.github/workflows/ci.yml` содержит jobs: `fmt`, `clippy` (workspace и
-`genitura --features serde,parallel`), `test` (матрица `default`, `serde`,
-`parallel`, `no-default`, `force-scalar`), `ffi` (тесты default и
+`genitura --features serde,parallel,jpl`), `test` (матрица `default`, `serde`,
+`parallel`, `no-default`, `force-scalar`, `jpl` — проверка
+`genitura --features jpl` и `--no-default-features --features std,jpl`, тесты
+`genitura-jpl` и `extensions_v7`), `ffi` (тесты default и
 `--no-default-features`, сборка библиотек), `wasm` (две проверки
 `wasm32-unknown-unknown`: `std` и `std,serde`), `msrv` (`1.85.0`) и `docs`
 (`RUSTDOCFLAGS="-D warnings"`). Локальный аналог —
-`scripts/check-feature-matrix.sh` (включает FFI и WASM-проверки; если target
-`wasm32-unknown-unknown` или тулчейн `1.85.0` не установлены, соответствующий
-шаг пропускается с сообщением).
+`scripts/check-feature-matrix.sh` (включает FFI, `jpl` и WASM-проверки; если
+target `wasm32-unknown-unknown` или тулчейн `1.85.0` не установлены,
+соответствующий шаг пропускается с сообщением).
 
 ## Фаззинг (`cargo-fuzz`)
 
@@ -1522,7 +1641,13 @@ C FFI-обёртка `genitura-ffi` предназначена только дл
   сдвигает звёздное время и углы/дома примерно на 15″.
 - **Теории и точность положений:** целевой класс — единицы угловых секунд.
   Для Солнца и планет по умолчанию используются VSOP87E (Солнце/Земля),
-  VSOP2013 (Меркурий–Марс) и TOP2013 (Юпитер–Плутон); Луна — ELP2000-82B.
+  VSOP2013 (Меркурий–Марс) и TOP2013 (Юпитер–Плутон); Луна по умолчанию —
+  **ELP/MPP02 (LLR)** (`elpmpp02-llr.octant`, `MoonTheory::ElpMpp02Llr`);
+  ELP2000-82B доступна опционально (`MoonTheory::Elp2000`). **Важно:** все
+  приведённые в репозитории численные сверки по Луне (ниже, в
+  `docs/calibration/v0.1.md`, `accuracy-v2.md`, `accuracy-de440.md`)
+  выполнены на старом дефолте ELP2000-82B и для нового дефолта ELP/MPP02
+  требуют пересчёта; новых цифр ELP/MPP02 в отчётах нет. Исторически
   ELP2000-82B построена по DE200/LE200 и на полной сетке 1600–2400 против
   DE440 даёт остаток до **14.924″** по долготе (в 1900–2026 — **0.746″**,
   см. ниже). Истинный узел Луны (оскулирующий, по состоянию Луны) на
@@ -1538,12 +1663,16 @@ C FFI-обёртка `genitura-ffi` предназначена только дл
   Подробности и фактические числа — в
   [отчёте о калибровке v0.1](docs/calibration/v0.1.md),
   [отчёте DE440](docs/calibration/accuracy-de440.md) и
-  [отчёте v0.2–v0.3](docs/calibration/v0.2-v0.3.md).
-- **Калибровка против JPL DE440 (основной отчёт, 1600–2400):** 20 дат
+  [отчёте v0.2–v0.3](docs/calibration/v0.2-v0.3.md); примечание о смене
+  дефолта Луны — в `docs/calibration/v0.2-v0.3.md` §12.
+- **Калибровка против JPL DE440 (основной отчёт, 1600–2400; снят на старом
+  дефолте ELP2000-82B + VSOP87E/VSOP2013/TOP2013):** 20 дат
   (1600–2400), одинаковые TT/TDB и UT1, видимое геоцентрическое место без
   гравитационного отклонения (D7), оракул Skyfield 1.55 + `de440.bsp`.
   Фактические максимумы `|Δλ|` на всей сетке: Солнце **0.259″**, Луна
-  **14.924″** (1900–2026 — **0.746″**, 1950–2026 — **0.304″**), Меркурий
+  **14.924″** (1900–2026 — **0.746″**, 1950–2026 — **0.304″**; числа по
+  Луне относятся к ELP2000-82B и требуют пересчёта для нового дефолта
+  ELP/MPP02), Меркурий
   **0.208″**, Венера **0.648″**, Марс **0.224″**, Юпитер **0.057″**, Сатурн
   **0.062″**, Уран **2.807″** (дрейф TOP2013), Нептун **0.506″**, Плутон
   **46.952″**; топоцентрическая Луна **14.972″** (современный срез
@@ -1730,7 +1859,8 @@ C FFI-обёртка `genitura-ffi` предназначена только дл
 ### Общие ограничения
 
 - **Не поддерживаются:** Хирон (решение пользователя; нет `Body::Chiron`,
-  модели/таблицы и данных); Плутон — только при наличии соответствующего
+  модели/таблицы и данных; SPK-ядра с Хироном/астероидами пока не обёрнуты в
+  `Body`); Плутон — только при наличии соответствующего
   контейнера и явной конфигурации/наборе точек; другие гармоники кроме
   септиля/новиля; произвольные арабские жребии сверх семи герметических;
   интерпретации, UI/CLI/сервер; юлианский календарь на входе (входные даты —
@@ -1759,20 +1889,33 @@ C FFI-обёртка `genitura-ffi` предназначена только дл
   для пользовательского лицензированного источника. Ответственность за
   лицензию и соответствие текстов градусам — на пользователе.
 - **Ограничение истинной Лилит:** оскулирующий апогей Луны по определению
-  колеблется вокруг средней (амплитуда ±30°); численная точность на
-  Octant ELP2000-82B ограничена расхождением с Swiss до ~106″ по долготе и
-  ~8.3″ по широте на пяти контрольных датах (не полная сетка 1600–2400);
+  колеблется вокруг средней (амплитуда ±30°); приведённая численная оценка
+  на Octant ELP2000-82B (расхождение с Swiss до ~106″ по долготе и ~8.3″ по
+  широте на пяти контрольных датах 1900–2100) относится к старому дефолту
+  ELP2000-82B и для нового дефолта ELP/MPP02 (LLR) не пересчитывалась;
   средняя Лилит стабильнее (<2″/<0.1″). См.
-  [docs/calibration/v0.1.md](docs/calibration/v0.1.md).
-- **Данные IMCCE fetch-only:** VSOP2010/VSOP2013/TOP2013 не входят в
-  репозиторий/архив; их загрузка и соблюдение условий — ответственность
-  пользователя.
+  [docs/calibration/v0.1.md](docs/calibration/v0.1.md) и
+  [docs/calibration/v0.2-v0.3.md](docs/calibration/v0.2-v0.3.md) §12.
+- **Данные fetch-only не входят в поставку:** VSOP2010/VSOP2013/TOP2010/TOP2013
+  (IMCCE), ELP/MPP02 (IMCCE/SYRTE), ядра JPL DE/NAIF SPK, INPOP21a и
+  EPM2021/EPM2021H не входят в репозиторий/крейты/архив; их загрузка,
+  конвертация и соблюдение условий — ответственность пользователя. Дефолтный
+  `OctantEphemeris::open` требует v5-контейнеры `vsop87e.octant`,
+  `elpmpp02-llr.octant`, `vsop2013.octant`, `top2013.octant`; для фичи `jpl`
+  нужен явный каталог с численным контейнером.
+- **Численный backend `jpl`:** обёрнуты Sun..Pluto (и геоцентрическая Луна);
+  Хирон, астероиды и прочие цели SPK в `Body` не добавлены; контейнеры DE
+  покрывают свои окна валидности (JPLEphemeris возвращает
+  `EphemerisError::OutOfValidity` вне окна, экстраполяции нет), а состояния
+  `JplEphemeris` — геометрические (ICRF/J2000 → средняя эклиптика J2000, TDB);
+  калибровка новых источников (INPOP21a/EPM) против DE440 в тестах фасада не
+  дублируется.
 - **`serde`:** опционален и не включён по умолчанию; реализован для
   `genitura-core`, `genitura-time`, `genitura-chart`, `genitura-astro`,
   `genitura-vedic` и `genitura-predictive`; ошибки и `Ephemeris` не
   сериализуются; JSON может содержать персональные данные (см. «Cargo-фичи»);
-  **`parallel`:** опционален и не включён по умолчанию (см. «Cargo-фичи»);
-  крейты не публикуются в crates.io.
+  **`parallel`** и **`jpl`:** опциональны и не включены по умолчанию (см.
+  «Cargo-фичи»); крейты не публикуются в crates.io.
 - **Внешний оракул:** Swiss Ephemeris используется только в тестах как
   внешний численный оракул; код и таблицы Swiss в поставку не входят.
   Юридическая оценка хранения эталонных значений (ADR Q3) остаётся
@@ -1802,16 +1945,24 @@ C FFI-обёртка `genitura-ffi` предназначена только дл
   - другие школы и уровни профекций, синастрия/композиты и новые прогнозные
     методы по мере утверждения;
   - дополнительные школьные опции упаграх и проверка спорных правил.
-- **Юридическая проверка:** эталонные значения Swiss (Q3), условия IMCCE,
-  атрибуция VSOP87/ELP2000-82B, строка copyright в `LICENSE-MIT`;
-  Сабианские тексты не входят в поставку (пользователь подключает
-  собственный лицензированный источник через `SabianSymbolSource`).
+- **Юридическая проверка:** эталонные значения Swiss (Q3), условия IMCCE
+  (VSOP2010/VSOP2013/TOP2010/TOP2013, INPOP21a, ELP/MPP02), условия
+  NASA/JPL-Caltech/NAIF (JPL DE/SPK) и Terms of Use ИПА РАН
+  (EPM2021/EPM2021H), атрибуция VSOP87/ELP2000-82B, строка copyright в
+  `LICENSE-MIT`; Сабианские тексты не входят в поставку (пользователь
+  подключает собственный лицензированный источник через `SabianSymbolSource`).
 - **Калибровка:** калибровка ядра 1600–2400 против JPL DE440 выполнена
-  ([accuracy-de440.md](docs/calibration/accuracy-de440.md)); расширить её на
-  новые слои (гелиоцентрика, Лилит/узлы, айанамши, дома/углы, возвраты) и
-  сверить спорные школьные правила с печатными критическими изданиями
+  ([accuracy-de440.md](docs/calibration/accuracy-de440.md)); она снята на
+  старом дефолте ELP2000-82B, поэтому требуется пересчёт лунных величин на
+  новом дефолте ELP/MPP02 (LLR), а также расширение на новые слои
+  (гелиоцентрика, Лилит/узлы, айанамши, дома/углы, возвраты) и сверка
+  спорных школьных правил с печатными критическими изданиями
   BPHS/Phaladeepika/Brihat Jataka (см. `docs/conventions/vedic.md` §12);
   утвердить формальную таблицу допусков (остаётся открытой).
+- **Численные эфемериды:** добавить калибровку/сравнение JPL DE440/DE440s,
+  INPOP21a и EPM2021/EPM2021H против внешнего оракула на общей сетке и
+  обёртку Хирона/малых тел/астероидов из SPK в `Body` (сейчас доступны
+  Sun..Pluto; данные fetch-only не поставляются).
 
 ## Тестирование
 
@@ -1851,6 +2002,12 @@ cargo test -p genitura --features serde --test extensions_v6
 cargo test -p genitura --test shadbala
 cargo test -p genitura --features serde --test shadbala
 
+# Octant v5 (MoonTheory/Top2010) и численный backend jpl (DE440s — если есть
+# local-data/octant/de440s.octant; иначе сценарий пропускается).
+cargo test -p genitura --test extensions_v7
+cargo test -p genitura --features jpl --test extensions_v7
+cargo test -p genitura-jpl
+
 # FFI и WASM-проверки.
 cargo test -p genitura-ffi
 cargo test -p genitura-ffi --no-default-features
@@ -1887,10 +2044,15 @@ GENITURA_OCTANT_TEST_PLANETARY_DIR="$PWD/local-data/octant" \
 адаптера. Тесты `genitura-vedic`/`genitura-predictive` и интеграционные
 тесты фасада `vedic_*`, `predictive*`, `selena`, `sabian`, `lilith`,
 `lots`, `minor_aspects`, `heliocentric`, `shadbala`, `extensions_v4`,
-`extensions_v5`, `extensions_v6`
+`extensions_v5`, `extensions_v6`, `extensions_v7`
 используют встроенные числовые фикстуры, синтетический `Ephemeris` и/или
 копируют контейнеры из `vendor/octant` во временный каталог; от `local-data`
-они не зависят. FFI-тесты также копируют vendor-данные во временный каталог.
+они не зависят (в `extensions_v7` и `genitura-jpl` реальные численные
+сценарии аккуратно пропускаются при отсутствии локальных контейнеров).
+FFI-тесты копируют vendor-данные (`vsop87e.octant` + `elp82b.octant`) во
+временный каталог и явно выбирают `"moon_theory": "elp2000"`; тест дефолтного
+ELP/MPP02 работает только при наличии `GENITURA_TEST_DATA_DIR`/`local-data` и
+иначе пропускается.
 
 Property-тесты фасада (`crates/genitura/tests/properties.rs`) запускают
 `proptest` со случайными входами, фиксированным seed (`RngSeed::Fixed`) и без
@@ -1983,5 +2145,6 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 Код проекта распространяется под лицензией **MIT OR Apache-2.0**; тексты —
 в [LICENSE-MIT](LICENSE-MIT) и [LICENSE-APACHE](LICENSE-APACHE). Лицензии
-кода не перелицензируют сторонние данные (VSOP87, ELP2000-82B, IANA tzdb,
-IERS, данные IMCCE и т. д.); см. [NOTICE](NOTICE).
+кода не перелицензируют сторонние данные (VSOP87, ELP2000-82B, ELP/MPP02,
+JPL DE/NAIF SPK, INPOP21a, EPM2021/EPM2021H, IANA tzdb, IERS и т. д.); см.
+[NOTICE](NOTICE).

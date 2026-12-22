@@ -7,7 +7,7 @@
 сторонних компонентов находятся в их собственных каталогах/пакетах; здесь
 приведены только атрибуция и ссылки.
 
-Дата среза: 2026-12-17.
+Дата среза: 2026-12-22.
 
 ## Слои v0.2–v0.3 (`genitura-vedic`, `genitura-predictive`)
 
@@ -21,9 +21,10 @@ Brihat Jataka, Jaimini Sutras и др.); тексты источников в р
 астрономические крейты; численные эталоны соляров/лунаров в тестах получены
 тем же внешним оракулом Swiss Ephemeris и подпадают под оговорку ниже.
 
-## Octant 0.1.0 (вендорный снимок)
+## Octant 0.1.0 (вендорный снимок v5, коммит `d8b44ba`)
 
-- Расположение: `vendor/octant` (неизменяемый снимок, коммит `6b6d58b`).
+- Расположение: `vendor/octant` (неизменяемый снимок, коммит
+  `d8b44bae36952d6679577328dab1c53cb953eaf7`).
 - Назначение: движок аналитических эфемерид, подключается только через
   адаптер `genitura-octant`; внутренние крейты `octant-*` не входят в
   workspace `genitura` как публичные зависимости.
@@ -35,11 +36,17 @@ Brihat Jataka, Jaimini Sutras и др.); тексты источников в р
 - Сгенерированные коэффициенты `sin`/`cos` в `octant-series` созданы
   генератором самого Octant; сторонние таблицы в них не копировались
   (см. раздел «Generated numerical constants» в `vendor/octant/NOTICE`).
+- В снимке v5 вендорные контейнеры имеют формат `format_version = 5`
+  (чанковый SHA-256), а крейты `octant-elpmpp02`, `octant-spk` и
+  `octant-jpl` реализуют вычисление ELP/MPP02 и численных SPK-контейнеров.
+  Данные ELP/MPP02, JPL DE/NAIF SPK, INPOP21a и EPM2021/EPM2021H в снимок
+  **не входят** (только загрузка; см. разделы ниже). Крейт `genitura-jpl`
+  не добавляет новых сторонних runtime-зависимостей, кроме вендорного Octant.
 
 ## Данные VSOP87
 
 - Расположение: `vendor/octant/data/vsop87/` (исходные серии и
-  сгенерированные контейнеры `vsop87a.octant`…`vsop87e.octant`).
+  сгенерированные контейнеры v5 `vsop87a.octant`…`vsop87e.octant`).
 - Содержание: планетная теория VSOP87 (Bretagnon & Francou, 1988;
   Bretagnon, 1982), распространяется IMCCE — Observatoire de Paris,
   источник: <https://ftp.imcce.fr/pub/ephem/planets/vsop87/>.
@@ -53,7 +60,7 @@ Brihat Jataka, Jaimini Sutras и др.); тексты источников в р
 ## Данные ELP2000-82B
 
 - Расположение: `vendor/octant/data/elp82b/` (исходные 36 серий и
-  контейнер `elp82b.octant`).
+  контейнер v5 `elp82b.octant`).
 - Содержание: теория движения Луны ELP2000-82B (Chapront-Touzé & Chapront,
   1983, 1988), решение IMCCE — Observatoire de Paris, источник:
   <https://ftp.imcce.fr/pub/ephem/moon/elp82b/>.
@@ -66,11 +73,11 @@ Brihat Jataka, Jaimini Sutras и др.); тексты источников в р
   не является частью поставки (см. `vendor/octant/docs/elp2000.md` и
   `docs/calibration/v0.1.md`).
 
-## Данные IMCCE VSOP2010 / VSOP2013 / TOP2013 (fetch-only)
+## Данные IMCCE VSOP2010 / VSOP2013 / TOP2010 / TOP2013 (fetch-only)
 
 - Планетарные контейнеры `vsop2010.octant`, `vsop2013.octant`,
-  `top2013.octant` **не распространяются** в репозитории, `.crate` и
-  релизном архиве `genitura`.
+  `top2010.octant`, `top2013.octant` **не распространяются** в репозитории,
+  `.crate` и релизном архиве `genitura`.
 - Источник: Simon, Francou, Fienga & Manche (2013), VSOP2013/TOP2013
   (INPOP10a); VSOP2010 — по DE405; распространяются IMCCE — Observatoire
   de Paris, <https://ftp.imcce.fr/pub/ephem/planets/>.
@@ -80,6 +87,59 @@ Brihat Jataka, Jaimini Sutras и др.); тексты источников в р
   коммерческое использование ограничено. Пользователь загружает и
   использует такие файлы самостоятельно и под свою ответственность.
   Подробнее — `vendor/octant/NOTICE` и `vendor/octant/docs/planetary.md`.
+
+## Лунные данные ELP/MPP02 (fetch-only)
+
+- Контейнеры `elpmpp02-llr.octant` (калибровка LLR, дефолт `MoonTheory`) и
+  `elpmpp02-de405.octant` (калибровка DE405), а также исходные файлы
+  коэффициентов **не распространяются** в репозитории, `.crate` и релизном
+  архиве `genitura`.
+- Источник: Chapront J., Francou G., 2003, *The lunar theory ELP revisited.
+  Introduction of new planetary perturbations*, Astronomy & Astrophysics
+  **404**, 735; файлы ELP/MPP02 (декабрь 2002), IMCCE/SYRTE — Observatoire
+  de Paris, <https://polac.obspm.fr/pub/2_lunar_solutions/2_elpmpp02/>.
+- Условия: явной открытой лицензии нет; данные рассматриваются как
+  IMCCE/SYRTE/Observatoire de Paris, доступные только через загрузку.
+  Не коммитьте, не вендорьте и не распространяйте их без разрешения;
+  пользователь загружает и использует их самостоятельно и под свою
+  ответственность. Подробнее — `vendor/octant/docs/elpmpp02.md` и
+  `vendor/octant/docs/licenses.md`.
+
+## Ядра JPL/NAIF SPK и численные контейнеры DE (fetch-only)
+
+- SPK-ядра JPL Development Ephemeris (`de440s.bsp`, `de440.bsp`, `de441` и
+  др.), SPK спутников/астероидов/комет/космических аппаратов и любые
+  преобразованные из них контейнеры `.octant` (`jpl_de.octant`,
+  `de440s.octant`, `de440.octant`, `de441.octant`, `de442s.octant`,
+  `de442.octant` и т. п.) **не входят** в репозиторий, `.crate`, крейт
+  `genitura-jpl` и релизный архив.
+- Источник: NAIF/JPL,
+  <https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/>. Ядра являются
+  произведениями NASA/JPL-Caltech/NAIF; их использование и распространение
+  регулируются условиями вышестоящего источника. Проект не заявляет на них
+  лицензию и не перелицензирует их под `MIT OR Apache-2.0`; пользователи
+  проводят собственную юридическую оценку. Подробнее —
+  `vendor/octant/docs/jpl.md` и `vendor/octant/docs/licenses.md`.
+
+## Численные эфемериды INPOP21a и EPM2021/EPM2021H (fetch-only)
+
+- SPICE-ядра INPOP21a (IMCCE — Observatoire de Paris) и EPM2021 / EPM2021H
+  (Институт прикладной астрономии РАН) и преобразованные из них контейнеры
+  (`inpop21a*.octant`, `epm2021.octant`, `epm2021h.octant`) **не входят** в
+  репозиторий, `.crate`, крейт `genitura-jpl` и релизный архив; они
+  загружаются и конвертируются локально.
+- **INPOP21a:** <https://ftp.imcce.fr/pub/ephem/planets/inpop21a/>; использование
+  подчинено Legal Notice IMCCE (<https://www.imcce.fr/mentions-legales>):
+  воспроизведение и коммерческое/профессиональное использование требуют
+  предварительного разрешения IMCCE.
+- **EPM2021 / EPM2021H:** <https://ftp.iaaras.ru/pub/epm/EPM2021/SPICE/> и
+  <https://ftp.iaaras.ru/pub/epm/EPM2021H/SPICE/>; условия ИПА РАН: научное
+  использование с атрибуцией и признанием проекта EPM и его публикаций
+  (<https://iaaras.ru/en/dept/ephemeris/epm/2021/>), без распространения в
+  составе Octant. Подробнее — `vendor/octant/docs/numerical-sources.md` и
+  `vendor/octant/docs/licenses.md`.
+- Крейт `genitura-jpl` распространяется под `MIT OR Apache-2.0` и относится
+  только к коду; данные и производные контейнеры не перелицензируются.
 
 ## `jiff` и встроенная IANA tzdb
 
@@ -172,10 +232,12 @@ Brihat Jataka, Jaimini Sutras и др.); тексты источников в р
   сторонних зависимостей и данных**: используются только внутренние крейты
   workspace `genitura` и уже объявленные в workspace `serde`/`serde_json`.
 - Заголовок `crates/genitura-ffi/include/genitura.h`, исходники и тесты —
-  собственный код проекта под `MIT OR Apache-2.0`. Сетевые обращения и чтение
-  переменных окружения отсутствуют; эфемеридные данные передаются
-  вызывающим явно через `data_dir` (см. разделы об Octant/VSOP87/ELP2000 и
-  fetch-only IMCCE выше).
+  собственный код проекта под `MIT OR Apache-2.0`. Необязательное поле
+  запроса `moon_theory` выбирает `MoonTheory` (`elpmpp02_llr` по умолчанию,
+  `elpmpp02_de405` или `elp2000`) из вендорного Octant v5. Сетевые обращения и
+  чтение переменных окружения отсутствуют; эфемеридные данные передаются
+  вызывающим явно через `data_dir` (см. разделы об Octant/VSOP87/ELP2000/ELP/MPP02
+  и fetch-only IMCCE/JPL/ИПА РАН выше).
 - `unsafe` локализован в C ABI-границе `crates/genitura-ffi/src/ffi.rs` и
   не меняет лицензионный статус крейта.
 

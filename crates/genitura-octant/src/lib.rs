@@ -1,12 +1,14 @@
 //! Адаптер эфемеридного движка Octant к контракту [`Ephemeris`].
 //!
 //! Адаптер открывает контейнеры только из явно переданного каталога:
-//! `vsop87e.octant` (Солнце, Земля, планеты при теории VSOP87) и
-//! `elp82b.octant` (Луна); в зависимости от [`OctantConfig`] дополнительно
-//! загружаются только нужные планетарные контейнеры `vsop2010.octant`,
-//! `vsop2013.octant`, `top2013.octant`. Сырой контракт — барицентрическая
-//! геометрия в эклиптике J2000, AU и AU/сутки, шкала TDB. Типы Octant не
-//! входят в публичный API адаптера.
+//! `vsop87e.octant` (Солнце, Земля, планеты при теории VSOP87) и один из
+//! лунных контейнеров (`elpmpp02-llr.octant` по умолчанию,
+//! `elpmpp02-de405.octant` или `elp82b.octant`); в зависимости от
+//! [`OctantConfig`] дополнительно загружаются только нужные планетарные
+//! контейнеры `vsop2010.octant`, `vsop2013.octant`, `top2010.octant`,
+//! `top2013.octant`. Сырой контракт — барицентрическая геометрия в
+//! эклиптике J2000, AU и AU/сутки, шкала TDB. Типы Octant не входят в
+//! публичный API адаптера.
 
 #![forbid(unsafe_code)]
 
@@ -20,7 +22,10 @@ use genitura_core::{
     Tdb,
 };
 use genitura_ephemeris::{Accuracy, BarycentricState, BodyInfo, Ephemeris, ValidityWindow};
-use octant::elp2000::{Elp82b as MoonDataset, File as MoonFile, LunarCartesianState};
+use octant::elp2000::{Elp82b as Elp82bDataset, File as Elp2000File};
+use octant::elpmpp02::{
+    Elpmpp02 as Elpmpp02Dataset, File as Elpmpp02File, Variant as Elpmpp02Variant,
+};
 use octant::planetary::{
     Body as PlanetaryBody, File as PlanetaryFile, Planetary as PlanetaryDataset,
     Theory as PlanetaryTheory,
@@ -32,19 +37,25 @@ const ENGINE: &str = "octant";
 const RAW_FRAME: &str = "BarycentricEclipticJ2000";
 const RAW_TIME_SCALE: &str = "TDB";
 const MODEL_DEFAULT: &str =
-    "VSOP87E+ELP2000-82B + VSOP2013 (Mercury..Mars) + TOP2013 (Jupiter..Pluto)";
-const MODEL_CONFIGURED: &str = "VSOP87E+ELP2000-82B + configured planetary theories";
+    "VSOP87E+ELP/MPP02(LLR) + VSOP2013 (Mercury..Mars) + TOP2013 (Jupiter..Pluto)";
+const MODEL_CONFIGURED: &str = "VSOP87E+configured Moon/planetary theories";
 
 const FILE_VSOP87E: &str = "vsop87e.octant";
 const FILE_ELP82B: &str = "elp82b.octant";
+const FILE_ELPMPP02_LLR: &str = "elpmpp02-llr.octant";
+const FILE_ELPMPP02_DE405: &str = "elpmpp02-de405.octant";
 const FILE_VSOP2010: &str = "vsop2010.octant";
 const FILE_VSOP2013: &str = "vsop2013.octant";
+const FILE_TOP2010: &str = "top2010.octant";
 const FILE_TOP2013: &str = "top2013.octant";
 
 const SOURCE_VSOP87E: &str = "VSOP87E";
 const SOURCE_ELP82B: &str = "ELP2000-82B";
+const SOURCE_ELPMPP02_LLR: &str = "ELP/MPP02 (LLR)";
+const SOURCE_ELPMPP02_DE405: &str = "ELP/MPP02 (DE405)";
 const SOURCE_VSOP2010: &str = "VSOP2010";
 const SOURCE_VSOP2013: &str = "VSOP2013";
+const SOURCE_TOP2010: &str = "TOP2010";
 const SOURCE_TOP2013: &str = "TOP2013";
 
 const SLOT_SUN: usize = 0;
@@ -94,13 +105,29 @@ pub enum PlanetTheory {
     /// TOP2013 (`top2013.octant`) — гелиоцентрические состояния для
     /// Юпитера, Сатурна, Урана, Нептуна и Плутона.
     Top2013,
+    /// TOP2010 (`top2010.octant`) — гелиоцентрические состояния для
+    /// Юпитера, Сатурна, Урана, Нептуна и Плутона.
+    Top2010,
 }
 
-/// Конфигурация выбора теории для планет.
+/// Лунная теория, используемая для расчёта Луны.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MoonTheory {
+    /// ELP/MPP02 с калибровкой LLR (`elpmpp02-llr.octant`).
+    #[default]
+    ElpMpp02Llr,
+    /// ELP/MPP02 с калибровкой DE405 (`elpmpp02-de405.octant`).
+    ElpMpp02De405,
+    /// ELP2000-82B (`elp82b.octant`).
+    Elp2000,
+}
+
+/// Конфигурация выбора теорий для планет и Луны.
 ///
 /// По умолчанию Mercury, Venus и Mars используют [`PlanetTheory::Vsop2013`],
-/// а Jupiter, Saturn, Uranus, Neptune и Pluto — [`PlanetTheory::Top2013`].
-/// Sun и Moon не конфигурируются.
+/// Jupiter, Saturn, Uranus, Neptune и Pluto — [`PlanetTheory::Top2013`],
+/// Луна — [`MoonTheory::ElpMpp02Llr`]. Sun не конфигурируется.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OctantConfig {
     mercury: Option<PlanetTheory>,
@@ -111,6 +138,7 @@ pub struct OctantConfig {
     uranus: Option<PlanetTheory>,
     neptune: Option<PlanetTheory>,
     pluto: Option<PlanetTheory>,
+    moon: MoonTheory,
 }
 
 impl Default for OctantConfig {
@@ -124,6 +152,7 @@ impl Default for OctantConfig {
             uranus: Some(PlanetTheory::Top2013),
             neptune: Some(PlanetTheory::Top2013),
             pluto: Some(PlanetTheory::Top2013),
+            moon: MoonTheory::ElpMpp02Llr,
         }
     }
 }
@@ -139,6 +168,22 @@ impl OctantConfig {
         let mut config = self;
         config.set_theory(body, theory)?;
         Ok(config)
+    }
+
+    /// Возвращает копию конфигурации с выбранной лунной теорией.
+    pub fn with_moon_theory(mut self, theory: MoonTheory) -> Self {
+        self.moon = theory;
+        self
+    }
+
+    /// Устанавливает лунную теорию.
+    pub fn set_moon_theory(&mut self, theory: MoonTheory) {
+        self.moon = theory;
+    }
+
+    /// Лунная теория, выбранная в конфигурации.
+    pub fn moon_theory(&self) -> MoonTheory {
+        self.moon
     }
 
     /// Устанавливает теорию для `body`, проверяя допустимость пары.
@@ -199,11 +244,74 @@ impl OctantConfig {
     }
 }
 
+enum MoonFile {
+    Elp2000(Elp2000File),
+    Elpmpp02(Elpmpp02File),
+}
+
+impl MoonFile {
+    fn open(root: &octant::DataRoot, theory: MoonTheory) -> Result<Self, Error> {
+        match theory {
+            MoonTheory::Elp2000 => Elp2000File::open(root)
+                .map(Self::Elp2000)
+                .map_err(|error| map_load_error(FILE_ELP82B, error)),
+            MoonTheory::ElpMpp02Llr => Elpmpp02File::open_variant(root, Elpmpp02Variant::Llr)
+                .map(Self::Elpmpp02)
+                .map_err(|error| map_load_error(FILE_ELPMPP02_LLR, error)),
+            MoonTheory::ElpMpp02De405 => Elpmpp02File::open_variant(root, Elpmpp02Variant::De405)
+                .map(Self::Elpmpp02)
+                .map_err(|error| map_load_error(FILE_ELPMPP02_DE405, error)),
+        }
+    }
+
+    fn dataset(&self) -> Result<MoonDataset<'_>, octant::DataError> {
+        match self {
+            Self::Elp2000(file) => file.dataset().map(MoonDataset::Elp2000),
+            Self::Elpmpp02(file) => file.dataset().map(MoonDataset::Elpmpp02),
+        }
+    }
+}
+
+fn moon_file_name(theory: MoonTheory) -> &'static str {
+    match theory {
+        MoonTheory::ElpMpp02Llr => FILE_ELPMPP02_LLR,
+        MoonTheory::ElpMpp02De405 => FILE_ELPMPP02_DE405,
+        MoonTheory::Elp2000 => FILE_ELP82B,
+    }
+}
+
+fn moon_source(theory: MoonTheory) -> &'static str {
+    match theory {
+        MoonTheory::ElpMpp02Llr => SOURCE_ELPMPP02_LLR,
+        MoonTheory::ElpMpp02De405 => SOURCE_ELPMPP02_DE405,
+        MoonTheory::Elp2000 => SOURCE_ELP82B,
+    }
+}
+
+// Оба заимствованных представления живут только на время вызова оценки;
+// бокс добавлял бы аллокацию на каждый `state()`, поэтому допускаем
+// разницу размеров enum на стеке.
+#[allow(clippy::large_enum_variant)]
+enum MoonDataset<'a> {
+    Elp2000(Elp82bDataset<'a>),
+    Elpmpp02(Elpmpp02Dataset<'a>),
+}
+
+impl MoonDataset<'_> {
+    fn validity(&self) -> Option<(f64, f64)> {
+        match self {
+            Self::Elp2000(dataset) => dataset.validity(),
+            Self::Elpmpp02(dataset) => dataset.validity(),
+        }
+    }
+}
+
 struct LoadedDatasets<'a> {
     vsop: VsopDataset<'a>,
     moon: Option<MoonDataset<'a>>,
     vsop2010: Option<PlanetaryDataset<'a>>,
     vsop2013: Option<PlanetaryDataset<'a>>,
+    top2010: Option<PlanetaryDataset<'a>>,
     top2013: Option<PlanetaryDataset<'a>>,
 }
 
@@ -213,6 +321,7 @@ impl LoadedDatasets<'_> {
             PlanetTheory::Vsop2010 => self.vsop2010.as_ref(),
             PlanetTheory::Vsop2013 => self.vsop2013.as_ref(),
             PlanetTheory::Top2013 => self.top2013.as_ref(),
+            PlanetTheory::Top2010 => self.top2010.as_ref(),
             PlanetTheory::Vsop87 => None,
         }
     }
@@ -232,23 +341,25 @@ pub struct OctantEphemeris {
     moon_file: MoonFile,
     vsop2010_file: Option<PlanetaryFile>,
     vsop2013_file: Option<PlanetaryFile>,
+    top2010_file: Option<PlanetaryFile>,
     top2013_file: Option<PlanetaryFile>,
 }
 
 impl OctantEphemeris {
     /// Открывает адаптер с [`OctantConfig::default`].
     ///
-    /// Для конфигурации по умолчанию нужны `vsop87e.octant`, `elp82b.octant`,
-    /// `vsop2013.octant` и `top2013.octant`.
+    /// Для конфигурации по умолчанию нужны `vsop87e.octant`,
+    /// `elpmpp02-llr.octant`, `vsop2013.octant` и `top2013.octant`.
     pub fn open(data_dir: impl AsRef<Path>) -> Result<Self, Error> {
         Self::open_with_config(data_dir, &OctantConfig::default())
     }
 
-    /// Открывает адаптер с явной конфигурацией теорий планет.
+    /// Открывает адаптер с явной конфигурацией теорий планет и Луны.
     ///
     /// Загружаются только контейнеры, необходимые выбранной конфигурации:
-    /// всегда `vsop87e.octant` и `elp82b.octant`, затем (в порядке
-    /// `vsop2010.octant`, `vsop2013.octant`, `top2013.octant`) только
+    /// всегда `vsop87e.octant` и один лунный контейнер (выбранный
+    /// [`MoonTheory`]), затем (в порядке `vsop2010.octant`,
+    /// `vsop2013.octant`, `top2010.octant`, `top2013.octant`) только
     /// используемые планетарные контейнеры. Планеты, исключённые через
     /// [`OctantConfig::without_body`], контейнеров не требуют.
     pub fn open_with_config(
@@ -263,22 +374,25 @@ impl OctantEphemeris {
             octant::DataRoot::new(data_dir).map_err(|error| map_load_error(FILE_VSOP87E, error))?;
         let vsop87e_file =
             VsopFile::open(&root).map_err(|error| map_load_error(FILE_VSOP87E, error))?;
-        let moon_file =
-            MoonFile::open(&root).map_err(|error| map_load_error(FILE_ELP82B, error))?;
+        let moon_file = MoonFile::open(&root, config.moon)?;
+        let moon_file_name = moon_file_name(config.moon);
 
         let mut need_vsop2010 = false;
         let mut need_vsop2013 = false;
+        let mut need_top2010 = false;
         let mut need_top2013 = false;
         for &(body, _) in &PLANET_BODIES {
             match config.theory(body) {
                 Some(PlanetTheory::Vsop2010) => need_vsop2010 = true,
                 Some(PlanetTheory::Vsop2013) => need_vsop2013 = true,
+                Some(PlanetTheory::Top2010) => need_top2010 = true,
                 Some(PlanetTheory::Top2013) => need_top2013 = true,
                 Some(PlanetTheory::Vsop87) | None => {}
             }
         }
 
-        // Порядок загрузки планетарных контейнеров: vsop2010, vsop2013, top2013.
+        // Порядок загрузки планетарных контейнеров:
+        // vsop2010, vsop2013, top2010, top2013.
         let vsop2010_file = if need_vsop2010 {
             Some(
                 PlanetaryFile::open(&root, PlanetaryTheory::Vsop2010)
@@ -291,6 +405,14 @@ impl OctantEphemeris {
             Some(
                 PlanetaryFile::open(&root, PlanetaryTheory::Vsop2013)
                     .map_err(|error| map_load_error(FILE_VSOP2013, error))?,
+            )
+        } else {
+            None
+        };
+        let top2010_file = if need_top2010 {
+            Some(
+                PlanetaryFile::open(&root, PlanetaryTheory::Top2010)
+                    .map_err(|error| map_load_error(FILE_TOP2010, error))?,
             )
         } else {
             None
@@ -325,17 +447,22 @@ impl OctantEphemeris {
             (sun_window, earth_window)
         };
 
-        let elp_window = {
+        {
             let dataset = moon_file
                 .dataset()
-                .map_err(|error| map_container_error(FILE_ELP82B, error))?;
+                .map_err(|error| map_container_error(moon_file_name, error))?;
             let Some((start, end)) = dataset.validity() else {
-                return Err(invalid_data(FILE_ELP82B, "missing validity window"));
+                return Err(invalid_data(moon_file_name, "missing validity window"));
             };
-            parse_window(FILE_ELP82B, start, end)?
-        };
-        let moon_window = intersect_windows(FILE_ELP82B, elp_window, earth_window)?;
-        insert_body_info(&mut body_infos, Body::Moon, SOURCE_ELP82B, moon_window)?;
+            let lunar_window = parse_window(moon_file_name, start, end)?;
+            let window = intersect_windows(moon_file_name, lunar_window, earth_window)?;
+            insert_body_info(
+                &mut body_infos,
+                Body::Moon,
+                moon_source(config.moon),
+                window,
+            )?;
+        }
 
         insert_planetary_body_infos(
             &mut body_infos,
@@ -349,6 +476,13 @@ impl OctantEphemeris {
             &config,
             vsop2013_file.as_ref(),
             PlanetTheory::Vsop2013,
+            sun_window,
+        )?;
+        insert_planetary_body_infos(
+            &mut body_infos,
+            &config,
+            top2010_file.as_ref(),
+            PlanetTheory::Top2010,
             sun_window,
         )?;
         insert_planetary_body_infos(
@@ -375,6 +509,7 @@ impl OctantEphemeris {
             moon_file,
             vsop2010_file,
             vsop2013_file,
+            top2010_file,
             top2013_file,
         })
     }
@@ -412,6 +547,7 @@ impl OctantEphemeris {
         let mut needs_moon = false;
         let mut needs_vsop2010 = false;
         let mut needs_vsop2013 = false;
+        let mut needs_top2010 = false;
         let mut needs_top2013 = false;
         for &body in bodies {
             if body == Body::Moon {
@@ -421,6 +557,7 @@ impl OctantEphemeris {
             match self.config.theory(body) {
                 Some(PlanetTheory::Vsop2010) => needs_vsop2010 = true,
                 Some(PlanetTheory::Vsop2013) => needs_vsop2013 = true,
+                Some(PlanetTheory::Top2010) => needs_top2010 = true,
                 Some(PlanetTheory::Top2013) => needs_top2013 = true,
                 Some(PlanetTheory::Vsop87) | None => {}
             }
@@ -454,6 +591,17 @@ impl OctantEphemeris {
         } else {
             None
         };
+        let top2010 = if needs_top2010 {
+            Some(
+                self.top2010_file
+                    .as_ref()
+                    .ok_or_else(dataset_error)?
+                    .dataset()
+                    .map_err(|_| dataset_error())?,
+            )
+        } else {
+            None
+        };
         let top2013 = if needs_top2013 {
             Some(
                 self.top2013_file
@@ -471,6 +619,7 @@ impl OctantEphemeris {
             moon,
             vsop2010,
             vsop2013,
+            top2010,
             top2013,
         })
     }
@@ -513,11 +662,8 @@ impl Ephemeris for OctantEphemeris {
             });
         };
         let oct_time = to_octant_time(time)?;
-        let lunar = moon_dataset
-            .state_cartesian(oct_time)
-            .map_err(|error| map_elp_eval_error(Body::Moon, window, time, error))?;
-        let position = lunar.position();
-        let velocity = lunar.velocity();
+        let (position, velocity) =
+            eval_moon_cartesian(moon_dataset, oct_time, Body::Moon, window, time)?;
         to_barycentric(
             Body::Moon,
             [
@@ -661,9 +807,9 @@ impl Ephemeris for OctantEphemeris {
 fn validate_theory(body: Body, theory: PlanetTheory) -> Result<(), Error> {
     match body {
         Body::Mercury | Body::Venus | Body::Mars => {
-            if theory == PlanetTheory::Top2013 {
+            if matches!(theory, PlanetTheory::Top2013 | PlanetTheory::Top2010) {
                 Err(theory_error(
-                    "TOP2013 is unavailable for Mercury, Venus and Mars",
+                    "TOP2013/TOP2010 are unavailable for Mercury, Venus and Mars",
                 ))
             } else {
                 Ok(())
@@ -695,6 +841,7 @@ fn planetary_theory(theory: PlanetTheory) -> Option<PlanetaryTheory> {
         PlanetTheory::Vsop2010 => Some(PlanetaryTheory::Vsop2010),
         PlanetTheory::Vsop2013 => Some(PlanetaryTheory::Vsop2013),
         PlanetTheory::Top2013 => Some(PlanetaryTheory::Top2013),
+        PlanetTheory::Top2010 => Some(PlanetaryTheory::Top2010),
     }
 }
 
@@ -703,6 +850,7 @@ fn theory_file_name(theory: PlanetTheory) -> Option<&'static str> {
         PlanetTheory::Vsop87 => None,
         PlanetTheory::Vsop2010 => Some(FILE_VSOP2010),
         PlanetTheory::Vsop2013 => Some(FILE_VSOP2013),
+        PlanetTheory::Top2010 => Some(FILE_TOP2010),
         PlanetTheory::Top2013 => Some(FILE_TOP2013),
     }
 }
@@ -712,6 +860,7 @@ fn theory_source(theory: PlanetTheory) -> &'static str {
         PlanetTheory::Vsop87 => SOURCE_VSOP87E,
         PlanetTheory::Vsop2010 => SOURCE_VSOP2010,
         PlanetTheory::Vsop2013 => SOURCE_VSOP2013,
+        PlanetTheory::Top2010 => SOURCE_TOP2010,
         PlanetTheory::Top2013 => SOURCE_TOP2013,
     }
 }
@@ -749,13 +898,13 @@ fn eval_single(
                 .vsop
                 .state(VsopBody::Earth, oct_time)
                 .map_err(|error| map_vsop_eval_error(body, window, requested, error))?;
-            let lunar = moon_dataset
-                .state_cartesian(oct_time)
-                .map_err(|error| map_elp_eval_error(body, window, requested, error))?;
+            let (lunar_position, lunar_velocity) =
+                eval_moon_cartesian(moon_dataset, oct_time, body, window, requested)?;
             Ok(moon_arrays(
                 earth.position_array(),
                 earth.velocity_array(),
-                &lunar,
+                lunar_position,
+                lunar_velocity,
             ))
         }
         _ => {
@@ -775,7 +924,10 @@ fn eval_single(
                         .map_err(|error| map_vsop_eval_error(body, window, requested, error))?;
                     Ok((state.position_array(), state.velocity_array()))
                 }
-                PlanetTheory::Vsop2010 | PlanetTheory::Vsop2013 | PlanetTheory::Top2013 => {
+                PlanetTheory::Vsop2010
+                | PlanetTheory::Vsop2013
+                | PlanetTheory::Top2013
+                | PlanetTheory::Top2010 => {
                     let octant_body =
                         planetary_body(body).ok_or(EphemerisError::UnsupportedBody {
                             body,
@@ -839,11 +991,14 @@ fn eval_states_into(
                 .states_into(VsopBody::Earth, oct_times, &mut earth_raw)
                 .map_err(|error| map_vsop_eval_error(body, window, fallback, error))?;
             for (earth, &oct_time) in earth_raw.iter().zip(oct_times.iter()) {
-                let lunar = moon_dataset
-                    .state_cartesian(oct_time)
-                    .map_err(|error| map_elp_eval_error(body, window, fallback, error))?;
-                let (position, velocity) =
-                    moon_arrays(earth.position_array(), earth.velocity_array(), &lunar);
+                let (lunar_position, lunar_velocity) =
+                    eval_moon_cartesian(moon_dataset, oct_time, body, window, fallback)?;
+                let (position, velocity) = moon_arrays(
+                    earth.position_array(),
+                    earth.velocity_array(),
+                    lunar_position,
+                    lunar_velocity,
+                );
                 dest.push(to_barycentric(body, position, velocity)?);
             }
             Ok(())
@@ -869,7 +1024,10 @@ fn eval_states_into(
                         dest,
                     )
                 }
-                PlanetTheory::Vsop2010 | PlanetTheory::Vsop2013 | PlanetTheory::Top2013 => {
+                PlanetTheory::Vsop2010
+                | PlanetTheory::Vsop2013
+                | PlanetTheory::Top2013
+                | PlanetTheory::Top2010 => {
                     let octant_body =
                         planetary_body(body).ok_or(EphemerisError::UnsupportedBody {
                             body,
@@ -1203,6 +1361,47 @@ fn map_elp_eval_error(
     }
 }
 
+fn eval_moon_cartesian(
+    dataset: &MoonDataset<'_>,
+    oct_time: octant::JulianDate<octant::Tdb>,
+    body: Body,
+    window: ValidityWindow,
+    requested: JulianDate<Tdb>,
+) -> Result<([f64; 3], [f64; 3]), EphemerisError> {
+    match dataset {
+        MoonDataset::Elp2000(dataset) => {
+            let lunar = dataset
+                .state_cartesian(oct_time)
+                .map_err(|error| map_elp_eval_error(body, window, requested, error))?;
+            Ok((lunar.position(), lunar.velocity()))
+        }
+        MoonDataset::Elpmpp02(dataset) => {
+            let lunar = dataset
+                .state_cartesian(oct_time)
+                .map_err(|error| map_elpmpp02_eval_error(body, window, requested, error))?;
+            Ok((lunar.position(), lunar.velocity()))
+        }
+    }
+}
+
+fn map_elpmpp02_eval_error(
+    body: Body,
+    window: ValidityWindow,
+    requested: JulianDate<Tdb>,
+    error: octant::elpmpp02::EvalError,
+) -> EphemerisError {
+    match error {
+        octant::elpmpp02::EvalError::OutOfRange { jd, .. } => {
+            let requested = JulianDate::<Tdb>::from_jd(jd).unwrap_or(requested);
+            out_of_validity(body, requested, window)
+        }
+        octant::elpmpp02::EvalError::LengthMismatch { expected, found } => {
+            EphemerisError::LengthMismatch { expected, found }
+        }
+        _ => backend("ephemeris evaluation failed"),
+    }
+}
+
 fn map_planetary_eval_error(
     body: Body,
     window: ValidityWindow,
@@ -1244,10 +1443,9 @@ fn to_barycentric(
 fn moon_arrays(
     earth_position: [f64; 3],
     earth_velocity: [f64; 3],
-    lunar: &LunarCartesianState,
+    lunar_position: [f64; 3],
+    lunar_velocity: [f64; 3],
 ) -> ([f64; 3], [f64; 3]) {
-    let lunar_position = lunar.position();
-    let lunar_velocity = lunar.velocity();
     (
         [
             earth_position[0] + lunar_position[0] / octant::AU_KM,
@@ -1309,21 +1507,54 @@ mod tests {
             ));
         }
 
-        let lunar = LunarCartesianState {
-            x_km: f64::NAN,
-            y_km: 0.0,
-            z_km: 0.0,
-            vx_km_per_day: 0.0,
-            vy_km_per_day: 0.0,
-            vz_km_per_day: 0.0,
-        };
-        let (position, velocity) = moon_arrays([0.0; 3], [0.0; 3], &lunar);
+        let (position, velocity) = moon_arrays([0.0; 3], [0.0; 3], [f64::NAN, 0.0, 0.0], [0.0; 3]);
         assert!(matches!(
             to_barycentric(Body::Moon, position, velocity),
             Err(EphemerisError::InvalidOutput {
                 body: Body::Moon,
                 engine
             }) if engine == "octant"
+        ));
+    }
+
+    #[test]
+    fn moon_elpmpp02_errors_map_to_public_ephemeris_errors() {
+        let window = ValidityWindow::new(jd(100.0), jd(200.0)).expect("valid window");
+        let requested = jd(150.0);
+        let out_of_range = map_elpmpp02_eval_error(
+            Body::Moon,
+            window,
+            requested,
+            octant::elpmpp02::EvalError::OutOfRange {
+                body_id: 12,
+                start_jd: 100.0,
+                end_jd: 200.0,
+                jd: 250.0,
+            },
+        );
+        assert!(matches!(
+            out_of_range,
+            EphemerisError::OutOfValidity {
+                body: Body::Moon,
+                requested_tdb,
+                ..
+            } if requested_tdb.to_jd() == 250.0
+        ));
+        let length = map_elpmpp02_eval_error(
+            Body::Moon,
+            window,
+            requested,
+            octant::elpmpp02::EvalError::LengthMismatch {
+                expected: 3,
+                found: 1,
+            },
+        );
+        assert!(matches!(
+            length,
+            EphemerisError::LengthMismatch {
+                expected: 3,
+                found: 1
+            }
         ));
     }
 

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[cfg(feature = "octant")]
-use genitura::{Error, OctantConfig, OctantEphemeris, PlanetTheory};
+use genitura::{Error, MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
 
 const SCHEMA_VERSION: u32 = 1;
 
@@ -42,6 +42,27 @@ impl TheoryName {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize)]
+enum MoonTheoryName {
+    #[serde(rename = "elpmpp02_llr")]
+    ElpMpp02Llr,
+    #[serde(rename = "elpmpp02_de405")]
+    ElpMpp02De405,
+    #[serde(rename = "elp2000")]
+    Elp2000,
+}
+
+#[cfg(feature = "octant")]
+impl MoonTheoryName {
+    const fn to_moon_theory(self) -> MoonTheory {
+        match self {
+            Self::ElpMpp02Llr => MoonTheory::ElpMpp02Llr,
+            Self::ElpMpp02De405 => MoonTheory::ElpMpp02De405,
+            Self::Elp2000 => MoonTheory::Elp2000,
+        }
+    }
+}
+
 /// Разобранный запрос к `genitura_natal_chart_json`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,6 +80,8 @@ struct Request {
     exclude_bodies: Vec<Body>,
     #[serde(default)]
     planet_theories: BTreeMap<Body, TheoryName>,
+    #[serde(default)]
+    moon_theory: Option<MoonTheoryName>,
 }
 
 /// Внутренняя ошибка, превращаемая в JSON-ответ `ok: false`.
@@ -289,6 +312,9 @@ fn compute_chart(request: &Request, data_dir: &Path) -> Result<NatalChart, Respo
         config
             .set_theory(body, theory.to_planet_theory())
             .map_err(map_config_error)?;
+    }
+    if let Some(moon_theory) = request.moon_theory {
+        config.set_moon_theory(moon_theory.to_moon_theory());
     }
     for &body in &request.exclude_bodies {
         config.set_without_body(body).map_err(map_config_error)?;

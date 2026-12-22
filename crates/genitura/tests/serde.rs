@@ -1310,6 +1310,7 @@ mod chart_serde {
         config
             .set_without_body(Body::Pluto)
             .expect("Pluto can be excluded");
+        config.set_moon_theory(MoonTheory::Elp2000);
         config
     }
 

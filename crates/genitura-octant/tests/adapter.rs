@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use genitura_core::{Body, DataError, EphemerisError, Error, InputError, JulianDate, Tdb};
 use genitura_ephemeris::{Accuracy, BarycentricState, Ephemeris};
-use genitura_octant::{OctantConfig, OctantEphemeris, PlanetTheory};
+use genitura_octant::{MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
 use octant::AU_KM;
 
 const PLANETARY_ENV: &str = "GENITURA_OCTANT_TEST_PLANETARY_DIR";
@@ -74,7 +74,15 @@ impl Drop for TestDataDir {
 fn planetary_test_dir() -> Option<PathBuf> {
     let raw = std::env::var_os(PLANETARY_ENV)?;
     let dir = PathBuf::from(raw);
-    for file in ["vsop2013.octant", "vsop2010.octant", "top2013.octant"] {
+    let files = [
+        "vsop2010.octant",
+        "vsop2013.octant",
+        "top2010.octant",
+        "top2013.octant",
+        "elpmpp02-llr.octant",
+        "elpmpp02-de405.octant",
+    ];
+    for file in files {
         if !dir.join(file).is_file() {
             eprintln!("skipping planetary test: {PLANETARY_ENV} does not contain {file}");
             return None;
@@ -99,12 +107,13 @@ fn vsop87_config() -> OctantConfig {
             .expect("VSOP87 is allowed for this body");
     }
     config
+        .with_moon_theory(MoonTheory::Elp2000)
         .without_body(Body::Pluto)
         .expect("Pluto can be excluded")
 }
 
 fn all_vsop2010_config() -> OctantConfig {
-    let mut config = OctantConfig::default();
+    let mut config = OctantConfig::default().with_moon_theory(MoonTheory::Elp2000);
     for body in [
         Body::Mercury,
         Body::Venus,
@@ -242,6 +251,24 @@ fn config_defaults_validation_and_accessors() {
     }
     assert_eq!(config.theory(Body::Sun), None);
     assert_eq!(config.theory(Body::Moon), None);
+    assert_eq!(config.moon_theory(), MoonTheory::ElpMpp02Llr);
+    assert_eq!(MoonTheory::default(), MoonTheory::ElpMpp02Llr);
+
+    for theory in [
+        MoonTheory::ElpMpp02Llr,
+        MoonTheory::ElpMpp02De405,
+        MoonTheory::Elp2000,
+    ] {
+        let updated = config.clone().with_moon_theory(theory);
+        assert_eq!(updated.moon_theory(), theory);
+        for body in ALL_BODIES {
+            assert_eq!(updated.theory(body), config.theory(body));
+        }
+        let mut mutable = config.clone();
+        mutable.set_moon_theory(theory);
+        assert_eq!(mutable.moon_theory(), theory);
+        assert_eq!(mutable, updated);
+    }
 
     let allowed: &[(Body, &[PlanetTheory])] = &[
         (
@@ -274,6 +301,7 @@ fn config_defaults_validation_and_accessors() {
                 PlanetTheory::Vsop87,
                 PlanetTheory::Vsop2010,
                 PlanetTheory::Vsop2013,
+                PlanetTheory::Top2010,
                 PlanetTheory::Top2013,
             ],
         ),
@@ -283,6 +311,7 @@ fn config_defaults_validation_and_accessors() {
                 PlanetTheory::Vsop87,
                 PlanetTheory::Vsop2010,
                 PlanetTheory::Vsop2013,
+                PlanetTheory::Top2010,
                 PlanetTheory::Top2013,
             ],
         ),
@@ -292,6 +321,7 @@ fn config_defaults_validation_and_accessors() {
                 PlanetTheory::Vsop87,
                 PlanetTheory::Vsop2010,
                 PlanetTheory::Vsop2013,
+                PlanetTheory::Top2010,
                 PlanetTheory::Top2013,
             ],
         ),
@@ -301,6 +331,7 @@ fn config_defaults_validation_and_accessors() {
                 PlanetTheory::Vsop87,
                 PlanetTheory::Vsop2010,
                 PlanetTheory::Vsop2013,
+                PlanetTheory::Top2010,
                 PlanetTheory::Top2013,
             ],
         ),
@@ -309,6 +340,7 @@ fn config_defaults_validation_and_accessors() {
             &[
                 PlanetTheory::Vsop2010,
                 PlanetTheory::Vsop2013,
+                PlanetTheory::Top2010,
                 PlanetTheory::Top2013,
             ],
         ),
@@ -337,6 +369,9 @@ fn config_defaults_validation_and_accessors() {
         (Body::Mercury, PlanetTheory::Top2013),
         (Body::Venus, PlanetTheory::Top2013),
         (Body::Mars, PlanetTheory::Top2013),
+        (Body::Mercury, PlanetTheory::Top2010),
+        (Body::Venus, PlanetTheory::Top2010),
+        (Body::Mars, PlanetTheory::Top2010),
         (Body::Pluto, PlanetTheory::Vsop87),
         (Body::Sun, PlanetTheory::Vsop87),
         (Body::Sun, PlanetTheory::Vsop2013),
@@ -344,6 +379,7 @@ fn config_defaults_validation_and_accessors() {
         (Body::Moon, PlanetTheory::Vsop87),
         (Body::Moon, PlanetTheory::Vsop2010),
         (Body::Moon, PlanetTheory::Top2013),
+        (Body::Moon, PlanetTheory::Top2010),
     ];
     for (body, theory) in invalid {
         let error = match config.clone().with_theory(body, theory) {
@@ -436,16 +472,27 @@ fn config_defaults_validation_and_accessors() {
 
     assert_send_sync::<OctantConfig>();
     assert_send_sync::<PlanetTheory>();
+    assert_send_sync::<MoonTheory>();
     let mut theories = std::collections::HashSet::new();
     for theory in [
         PlanetTheory::Vsop87,
         PlanetTheory::Vsop2010,
         PlanetTheory::Vsop2013,
+        PlanetTheory::Top2010,
         PlanetTheory::Top2013,
     ] {
         theories.insert(theory);
     }
-    assert_eq!(theories.len(), 4);
+    assert_eq!(theories.len(), 5);
+    let mut moon_theories = std::collections::HashSet::new();
+    for theory in [
+        MoonTheory::ElpMpp02Llr,
+        MoonTheory::ElpMpp02De405,
+        MoonTheory::Elp2000,
+    ] {
+        moon_theories.insert(theory);
+    }
+    assert_eq!(moon_theories.len(), 3);
 }
 
 #[test]
@@ -456,10 +503,7 @@ fn open_reports_configured_vsop87_bodies_windows_and_info() {
 
     let info = ephemeris.info();
     assert_eq!(info.engine(), "octant");
-    assert_eq!(
-        info.model(),
-        "VSOP87E+ELP2000-82B + configured planetary theories"
-    );
+    assert_eq!(info.model(), "VSOP87E+configured Moon/planetary theories");
     assert_eq!(info.revision(), None);
     assert_eq!(info.raw_frame(), "BarycentricEclipticJ2000");
     assert_eq!(info.raw_time_scale(), "TDB");
@@ -754,11 +798,12 @@ fn batches_match_single_and_leave_output_untouched_on_errors() {
 fn open_loads_only_required_files_and_reports_first_missing() {
     let standard = TestDataDir::with_standard("required-files");
 
-    // Default config needs vsop2013 and top2013; load order puts vsop2013 first.
+    // Default config needs the default lunar container first; no ELP/MPP02
+    // file is present in the vendor-only directory.
     let error = expect_open_err(OctantEphemeris::open(&standard.path));
     assert!(matches!(
         &error,
-        Error::Data(DataError::NotFound { file }) if file == "vsop2013.octant"
+        Error::Data(DataError::NotFound { file }) if file == "elpmpp02-llr.octant"
     ));
     assert!(
         !error
@@ -766,9 +811,21 @@ fn open_loads_only_required_files_and_reports_first_missing() {
             .contains(&standard.path.to_string_lossy().to_string())
     );
 
+    // With the vendor Moon theory, default planets need vsop2013 and top2013;
+    // load order puts vsop2013 first.
+    let vendor_config = OctantConfig::default().with_moon_theory(MoonTheory::Elp2000);
+    let error = expect_open_err(OctantEphemeris::open_with_config(
+        &standard.path,
+        &vendor_config,
+    ));
+    assert!(matches!(
+        &error,
+        Error::Data(DataError::NotFound { file }) if file == "vsop2013.octant"
+    ));
+
     // Only one planet switched to VSOP2010 still requires all default theories;
     // load order puts vsop2010 first.
-    let mut config = OctantConfig::default();
+    let mut config = OctantConfig::default().with_moon_theory(MoonTheory::Elp2000);
     config
         .set_theory(Body::Mars, PlanetTheory::Vsop2010)
         .expect("allowed");
@@ -787,7 +844,7 @@ fn open_loads_only_required_files_and_reports_first_missing() {
     ));
 
     // Inner planets VSOP87, outer planets TOP2013 -> only top2013 is required.
-    let mut config = OctantConfig::default();
+    let mut config = OctantConfig::default().with_moon_theory(MoonTheory::Elp2000);
     for body in [Body::Mercury, Body::Venus, Body::Mars] {
         config
             .set_theory(body, PlanetTheory::Vsop87)
@@ -799,9 +856,36 @@ fn open_loads_only_required_files_and_reports_first_missing() {
         Error::Data(DataError::NotFound { file }) if file == "top2013.octant"
     ));
 
+    // Inner planets VSOP87, outer planets TOP2010 -> only top2010 is required.
+    let mut top2010_config = OctantConfig::default().with_moon_theory(MoonTheory::Elp2000);
+    for body in [Body::Mercury, Body::Venus, Body::Mars] {
+        top2010_config
+            .set_theory(body, PlanetTheory::Vsop87)
+            .expect("allowed");
+    }
+    for body in [
+        Body::Jupiter,
+        Body::Saturn,
+        Body::Uranus,
+        Body::Neptune,
+        Body::Pluto,
+    ] {
+        top2010_config
+            .set_theory(body, PlanetTheory::Top2010)
+            .expect("allowed");
+    }
+    let error = expect_open_err(OctantEphemeris::open_with_config(
+        &standard.path,
+        &top2010_config,
+    ));
+    assert!(matches!(
+        &error,
+        Error::Data(DataError::NotFound { file }) if file == "top2010.octant"
+    ));
+
     // All non-Pluto planets on VSOP87 but Pluto left on TOP2013 still
     // requires top2013.octant.
-    let mut config = OctantConfig::default();
+    let mut config = OctantConfig::default().with_moon_theory(MoonTheory::Elp2000);
     for body in [
         Body::Mercury,
         Body::Venus,
@@ -858,7 +942,7 @@ fn open_errors_are_typed_and_sanitized() {
     let error = expect_open_err(OctantEphemeris::open(&missing_elp_dir.path));
     assert!(matches!(
         &error,
-        Error::Data(DataError::NotFound { file }) if file == "elp82b.octant"
+        Error::Data(DataError::NotFound { file }) if file == "elpmpp02-llr.octant"
     ));
 
     let config = vsop87_config();
@@ -956,20 +1040,20 @@ fn adapter_source_avoids_environment_paths_and_panics() {
 fn default_planetary_config_matches_direct_octant() {
     let Some(planetary_dir) = planetary_test_dir() else {
         eprintln!(
-            "skipping planetary test: set {PLANETARY_ENV} to a directory with the three planetary containers"
+            "skipping planetary test: set {PLANETARY_ENV} to a directory with the six v5 containers"
         );
         return;
     };
     let data = TestDataDir::with_planetary(
         "planetary-default",
         &planetary_dir,
-        &["vsop2013.octant", "top2013.octant"],
+        &["vsop2013.octant", "top2013.octant", "elpmpp02-llr.octant"],
     );
     let ephemeris = OctantEphemeris::open(&data.path).expect("open default config");
 
     assert_eq!(
         ephemeris.info().model(),
-        "VSOP87E+ELP2000-82B + VSOP2013 (Mercury..Mars) + TOP2013 (Jupiter..Pluto)"
+        "VSOP87E+ELP/MPP02(LLR) + VSOP2013 (Mercury..Mars) + TOP2013 (Jupiter..Pluto)"
     );
     for body in ALL_BODIES {
         assert!(ephemeris.supports(body), "missing body {body}");
@@ -998,20 +1082,37 @@ fn default_planetary_config_matches_direct_octant() {
     );
     assert_eq!(
         ephemeris.body_info(Body::Moon).expect("Moon").source(),
-        "ELP2000-82B"
+        "ELP/MPP02 (LLR)"
     );
 
     let root = octant::DataRoot::new(&data.path).expect("data root");
     let vsop_file = octant::vsop87::e::File::open(&root).expect("open vsop87e");
-    let moon_file = octant::elp2000::File::open(&root).expect("open elp82b");
+    let moon_file = octant::elpmpp02::File::open_variant(&root, octant::elpmpp02::Variant::Llr)
+        .expect("open elpmpp02 llr");
     let vsop2013_file = octant::planetary::File::open(&root, octant::planetary::Theory::Vsop2013)
         .expect("open vsop2013");
     let top2013_file = octant::planetary::File::open(&root, octant::planetary::Theory::Top2013)
         .expect("open top2013");
     let vsop_dataset = vsop_file.dataset().expect("vsop87e dataset");
-    let moon_dataset = moon_file.dataset().expect("elp82b dataset");
+    let moon_dataset = moon_file.dataset().expect("elpmpp02 dataset");
+    assert_eq!(moon_dataset.variant(), octant::elpmpp02::Variant::Llr);
     let vsop2013_dataset = vsop2013_file.dataset().expect("vsop2013 dataset");
     let top2013_dataset = top2013_file.dataset().expect("top2013 dataset");
+
+    let moon_elp_window = moon_dataset.validity().expect("ELP/MPP02 window");
+    let earth_container = vsop_dataset
+        .container()
+        .body_validity(octant::vsop87::e::Body::Earth.body_id())
+        .expect("Earth window");
+    let moon_window = ephemeris.validity(Body::Moon).expect("Moon window");
+    assert_eq!(
+        moon_window.start_tdb().to_jd(),
+        f64::max(moon_elp_window.0, earth_container.0)
+    );
+    assert_eq!(
+        moon_window.end_tdb().to_jd(),
+        f64::min(moon_elp_window.1, earth_container.1)
+    );
 
     let sun_window = ephemeris.validity(Body::Sun).expect("Sun window");
     for body in [Body::Mercury, Body::Venus, Body::Mars] {
@@ -1226,7 +1327,7 @@ fn default_planetary_config_matches_direct_octant() {
 fn configured_theory_switching_and_pluto_containers_match_direct_octant() {
     let Some(planetary_dir) = planetary_test_dir() else {
         eprintln!(
-            "skipping planetary test: set {PLANETARY_ENV} to a directory with the three planetary containers"
+            "skipping planetary test: set {PLANETARY_ENV} to a directory with the six v5 containers"
         );
         return;
     };
@@ -1235,7 +1336,7 @@ fn configured_theory_switching_and_pluto_containers_match_direct_octant() {
         &planetary_dir,
         &["vsop2010.octant", "vsop2013.octant", "top2013.octant"],
     );
-    let mut config = OctantConfig::default();
+    let mut config = OctantConfig::default().with_moon_theory(MoonTheory::Elp2000);
     config
         .set_theory(Body::Mars, PlanetTheory::Vsop87)
         .expect("Mars VSOP87");
@@ -1252,7 +1353,7 @@ fn configured_theory_switching_and_pluto_containers_match_direct_octant() {
         OctantEphemeris::open_with_config(&data.path, &config).expect("open custom config");
     assert_eq!(
         ephemeris.info().model(),
-        "VSOP87E+ELP2000-82B + configured planetary theories"
+        "VSOP87E+configured Moon/planetary theories"
     );
     assert_eq!(
         ephemeris.body_info(Body::Mars).expect("Mars").source(),
@@ -1366,6 +1467,7 @@ fn configured_theory_switching_and_pluto_containers_match_direct_octant() {
     }
 
     let config_pluto_vsop2013 = OctantConfig::default()
+        .with_moon_theory(MoonTheory::Elp2000)
         .with_theory(Body::Pluto, PlanetTheory::Vsop2013)
         .expect("Pluto VSOP2013");
     let ephemeris_vsop2013 = OctantEphemeris::open_with_config(&data.path, &config_pluto_vsop2013)
@@ -1397,6 +1499,140 @@ fn configured_theory_switching_and_pluto_containers_match_direct_octant() {
             .expect("Pluto VSOP2013"),
         pluto_state,
     );
+}
+
+#[test]
+fn moon_theories_and_top2010_match_direct_octant() {
+    let Some(planetary_dir) = planetary_test_dir() else {
+        eprintln!(
+            "skipping planetary test: set {PLANETARY_ENV} to a directory with the six v5 containers"
+        );
+        return;
+    };
+    let data = TestDataDir::with_planetary(
+        "moon-and-top2010",
+        &planetary_dir,
+        &["vsop2013.octant", "top2010.octant", "elpmpp02-de405.octant"],
+    );
+    let mut config = OctantConfig::default().with_moon_theory(MoonTheory::ElpMpp02De405);
+    for body in [
+        Body::Jupiter,
+        Body::Saturn,
+        Body::Uranus,
+        Body::Neptune,
+        Body::Pluto,
+    ] {
+        config
+            .set_theory(body, PlanetTheory::Top2010)
+            .expect("TOP2010 allowed");
+    }
+    let ephemeris =
+        OctantEphemeris::open_with_config(&data.path, &config).expect("open custom moon/TOP2010");
+    assert_eq!(
+        ephemeris.info().model(),
+        "VSOP87E+configured Moon/planetary theories"
+    );
+    assert_eq!(
+        ephemeris
+            .body_info(Body::Moon)
+            .expect("Moon supported")
+            .source(),
+        "ELP/MPP02 (DE405)"
+    );
+    assert_eq!(
+        ephemeris
+            .body_info(Body::Jupiter)
+            .expect("Jupiter supported")
+            .source(),
+        "TOP2010"
+    );
+    assert_eq!(
+        ephemeris
+            .body_info(Body::Pluto)
+            .expect("Pluto supported")
+            .source(),
+        "TOP2010"
+    );
+
+    let root = octant::DataRoot::new(&data.path).expect("data root");
+    let vsop_file = octant::vsop87::e::File::open(&root).expect("open vsop87e");
+    let moon_file = octant::elpmpp02::File::open_variant(&root, octant::elpmpp02::Variant::De405)
+        .expect("open elpmpp02 de405");
+    let top2010_file = octant::planetary::File::open(&root, octant::planetary::Theory::Top2010)
+        .expect("open top2010");
+    let vsop_dataset = vsop_file.dataset().expect("vsop87e dataset");
+    let moon_dataset = moon_file.dataset().expect("elpmpp02 de405 dataset");
+    assert_eq!(moon_dataset.variant(), octant::elpmpp02::Variant::De405);
+    let top2010_dataset = top2010_file.dataset().expect("top2010 dataset");
+
+    let time = genitura_jd(2_451_545.0);
+    let ot = octant_jd(2_451_545.0);
+    let earth = vsop_dataset
+        .state(octant::vsop87::e::Body::Earth, ot)
+        .expect("direct Earth");
+    let moon = moon_dataset
+        .state_cartesian(ot)
+        .expect("direct ELP/MPP02 DE405 Moon");
+    let mp = moon.position();
+    let mv = moon.velocity();
+    let expected_moon = BarycentricState::new(
+        [
+            earth.position.x + mp[0] / AU_KM,
+            earth.position.y + mp[1] / AU_KM,
+            earth.position.z + mp[2] / AU_KM,
+        ],
+        [
+            earth.velocity.x + mv[0] / AU_KM,
+            earth.velocity.y + mv[1] / AU_KM,
+            earth.velocity.z + mv[2] / AU_KM,
+        ],
+    )
+    .expect("finite Moon state");
+    assert_close_state(
+        ephemeris.state(Body::Moon, time).expect("adapter Moon"),
+        expected_moon,
+    );
+    let geocentric = Ephemeris::moon_geocentric_state(&ephemeris, time).expect("geocentric Moon");
+    let expected_geocentric = BarycentricState::new(
+        [mp[0] / AU_KM, mp[1] / AU_KM, mp[2] / AU_KM],
+        [mv[0] / AU_KM, mv[1] / AU_KM, mv[2] / AU_KM],
+    )
+    .expect("finite geocentric Moon");
+    assert_close_state(geocentric, expected_geocentric);
+
+    let sun = octant_state_to_barycentric(
+        vsop_dataset
+            .state(octant::vsop87::e::Body::Sun, ot)
+            .expect("direct Sun"),
+    );
+    for (body, planetary_body) in [
+        (Body::Jupiter, octant::planetary::Body::Jupiter),
+        (Body::Pluto, octant::planetary::Body::Pluto),
+    ] {
+        let helio = octant_state_to_barycentric(
+            top2010_dataset
+                .state(planetary_body, ot)
+                .expect("direct TOP2010"),
+        );
+        let expected = expected_planetary_state(helio, sun);
+        assert_close_state(
+            ephemeris.state(body, time).expect("adapter TOP2010"),
+            expected,
+        );
+    }
+
+    // Batch path matches the single-state path for the ELP/MPP02 Moon.
+    let times = [time, genitura_jd(gregorian_jd(2024, 1, 1))];
+    let mut out = vec![sentinel_state(); times.len()];
+    ephemeris
+        .states_into(Body::Moon, &times, &mut out)
+        .expect("Moon batch");
+    for (index, &single_time) in times.iter().enumerate() {
+        assert_close_state(
+            out[index],
+            ephemeris.state(Body::Moon, single_time).expect("single"),
+        );
+    }
 }
 
 #[test]

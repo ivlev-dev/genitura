@@ -293,6 +293,7 @@ dependencies = [
  "genitura-chart",
  "genitura-core",
  "genitura-ephemeris",
+ "genitura-jpl",
  "genitura-octant",
  "genitura-predictive",
  "genitura-time",
@@ -356,6 +357,17 @@ dependencies = [
  "genitura",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "genitura-jpl"
+version = "0.1.0"
+dependencies = [
+ "genitura-astro",
+ "genitura-core",
+ "genitura-ephemeris",
+ "genitura-time",
+ "octant",
 ]
 
 [[package]]
@@ -568,7 +580,10 @@ dependencies = [
  "octant-core",
  "octant-data",
  "octant-elp2000",
+ "octant-elpmpp02",
+ "octant-jpl",
  "octant-planetary",
+ "octant-spk",
  "octant-vsop87",
 ]
 
@@ -596,6 +611,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "octant-elpmpp02"
+version = "0.1.0"
+dependencies = [
+ "octant-core",
+ "octant-data",
+ "octant-series",
+]
+
+[[package]]
+name = "octant-jpl"
+version = "0.1.0"
+dependencies = [
+ "octant-core",
+ "octant-data",
+ "octant-spk",
+]
+
+[[package]]
 name = "octant-planetary"
 version = "0.1.0"
 dependencies = [
@@ -607,6 +640,15 @@ dependencies = [
 [[package]]
 name = "octant-series"
 version = "0.1.0"
+
+[[package]]
+name = "octant-spk"
+version = "0.1.0"
+dependencies = [
+ "octant-core",
+ "octant-data",
+ "octant-series",
+]
 
 [[package]]
 name = "octant-vsop87"

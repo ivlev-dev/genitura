@@ -1,0 +1,29 @@
+[package]
+name = "genitura-jpl"
+description = "Численный эфемеридный backend JPL DE, INPOP21a и EPM2021(H) на Octant SPK к контракту Ephemeris"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["std"]
+std = ["genitura-core/std", "genitura-ephemeris/std"]
+
+[dependencies]
+genitura-core = { workspace = true }
+genitura-ephemeris = { workspace = true }
+octant = { path = "../../vendor/octant/crates/octant", default-features = false, features = [
+    "std",
+    "mmap",
+    "simd",
+    "jpl",
+] }
+
+[dev-dependencies]
+genitura-astro = { workspace = true, features = ["std"] }
+genitura-time = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

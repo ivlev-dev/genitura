@@ -20,6 +20,7 @@ octant = { path = "../../vendor/octant/crates/octant", default-features = false,
     "simd",
     "vsop87e",
     "elp2000",
+    "elpmpp02",
     "planetary",
 ] }
 

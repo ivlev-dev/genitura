@@ -9,6 +9,52 @@
 Разделы ниже фиксируют этапы v0.2 и v0.3, реализованные и подключённые к
 фасаду; после повышения версии они станут `[0.2.0]` и `[0.3.0]`.
 
+### Добавлено — Octant v5 `d8b44ba`: ELP/MPP02 по умолчанию, `MoonTheory`/`Top2010` и `genitura-jpl`
+
+- **Вендорный Octant обновлён до `d8b44ba` (v5):** контейнеры
+  `format_version = 5` с чанковым SHA-256; добавлены крейты
+  `octant-elpmpp02`, `octant-spk`, `octant-jpl` и поддержка INPOP21a /
+  EPM2021 / EPM2021H. Вендорные данные VSOP87/ELP2000-82B пересобраны в v5.
+- **Адаптер `genitura-octant`:** новый `MoonTheory::{ElpMpp02Llr (default),
+  ElpMpp02De405, Elp2000}`, методы `OctantConfig::{with_moon_theory,
+  set_moon_theory, moon_theory}`; `PlanetTheory::Top2010` (контейнер
+  `top2010.octant`). Дефолт Луны изменён с ELP2000-82B на ELP/MPP02 (LLR);
+  планетарные дефолты — VSOP2013 (Меркурий–Марс) и TOP2013 (Юпитер–Плутон) —
+  сохранены. `open`/`open_with_config` загружают только нужные контейнеры:
+  дефолту обязательны `vsop87e.octant`, `elpmpp02-llr.octant`,
+  `vsop2013.octant`, `top2013.octant`.
+- **Новый крейт `genitura-jpl`:** `JplEphemeris` (псевдоним
+  `NumericalEphemeris`) реализует `Ephemeris` поверх `octant-jpl`/`octant-spk`:
+  контейнеры JPL DE440/DE440s/DE441/DE442/DE442s, INPOP21a, EPM2021,
+  EPM2021H и произвольные `.octant` по имени файла (`open`, `open_named`,
+  `open_source`, `open_de440*`, `open_inpop21a`, `open_epm2021*`),
+  `NumericalSource` и константы имён файлов. Поворот ICRF/J2000 →
+  эклиптика J2000 с frame bias IAU 2006. Данные не входят в поставку.
+- **Фасад (`genitura`):** фича `jpl = ["dep:genitura-jpl",
+  "genitura-jpl/std"]` (не по умолчанию), модуль `jpl` и реэкспорт
+  `JplEphemeris`, `NumericalEphemeris`, `NumericalSource` (и констант имён
+  файлов) в корень/prelude; `MoonTheory` реэкспортирован из `genitura-octant`
+  в корень/prelude/`octant`. Обновлены док-комментарии.
+- **FFI (`genitura-ffi`):** необязательное поле запроса `"moon_theory"`
+  (`"elpmpp02_llr"` по умолчанию, `"elpmpp02_de405"`, `"elp2000"`; неизвестное
+  значение → `invalid_request`), `deny_unknown_fields` сохранён; обновлены
+  `include/genitura.h` и README. Тест vendor-данных использует
+  `"moon_theory": "elp2000"` без `local-data`; добавлен тест дефолтного
+  ELP/MPP02 при наличии данных и негативный тест неизвестной теории.
+- **Тесты и CI:** новый `crates/genitura/tests/extensions_v7.rs` (типы и
+  дефолты Octant v5; экспорт/имена источников JPL и сценарий `de440s.octant`
+  при наличии данных); в `.github/workflows/ci.yml` и
+  `scripts/check-feature-matrix.sh` добавлены clippy с `jpl`, проверки
+  `genitura --features jpl` (включая `--no-default-features --features
+  std,jpl`), `cargo test -p genitura-jpl` и `extensions_v7`.
+- **Документация:** README (данные v5, обязательные/опциональные файлы,
+  получение и конвертация, лицензии fetch-only, `MoonTheory`/`Top2010`/
+  `JplEphemeris`/`NumericalEphemeris`/`NumericalSource`, фича `jpl`,
+  ограничения и дорожная карта), NOTICE (коммит Octant, ELP/MPP02,
+  JPL/NAIF SPK, INPOP21a, EPM2021/EPM2021H), калибровочные отчёты
+  (`accuracy-de440.md`, `v0.2-v0.3.md`) — примечание, что цифры по Луне
+  относятся к старому дефолту ELP2000-82B и для ELP/MPP02 требуют пересчёта.
+
 ### Добавлено — калибровка против JPL DE440 (1600–2400)
 
 - **Отчёт `docs/calibration/accuracy-de440.md`:** независимая калибровка

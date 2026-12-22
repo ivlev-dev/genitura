@@ -41,9 +41,9 @@ jobs:
           build-warnings: ""
       - name: Clippy (workspace, default features)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Clippy (genitura, serde + parallel)
+      - name: Clippy (genitura, serde + parallel + jpl)
         run: >
-          cargo clippy -p genitura --features serde,parallel
+          cargo clippy -p genitura --features serde,parallel,jpl
           --all-targets --locked -- -D warnings
 
   test:
@@ -76,6 +76,13 @@ jobs:
               cargo test -p genitura-kernels --features force-scalar --locked
               cargo test -p genitura-astro --features force-scalar --locked
               cargo test -p genitura --features force-scalar --locked
+          - name: jpl
+            command: |
+              cargo check -p genitura --features jpl --all-targets --locked
+              cargo check -p genitura --no-default-features --features std,jpl --locked
+              cargo test -p genitura-jpl --locked
+              cargo test -p genitura --features jpl --test extensions_v7 --locked
+              cargo test -p genitura --features serde,jpl --test extensions_v7 --locked
     steps:
       - uses: actions/checkout@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v2

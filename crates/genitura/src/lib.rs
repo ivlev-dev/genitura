@@ -10,9 +10,13 @@
 //! [`lilith_position`], [`selena_position`], [`horizon_events`],
 //! [`heliocentric_position`], [`heliocentric_positions`], [`HeliocentricFrame`],
 //! [`HeliocentricPosition`], [`astro`]),
-//! адаптер Octant
-//! ([`octant`], [`OctantEphemeris`] под фичей
-//! `octant`), айанамши ([`ayanamsha_value`], [`mean_ayanamsha_value`]) и
+//! адаптер Octant v5
+//! ([`octant`], [`OctantEphemeris`], [`OctantConfig`], [`MoonTheory`],
+//! [`PlanetTheory`] под фичей `octant`: по умолчанию Луна — ELP/MPP02 (LLR),
+//! планеты — VSOP2013/TOP2013; опционально ELP2000-82B, DE405 и
+//! VSOP2010/TOP2010), численный backend JPL DE/INPOP21a/EPM2021(H) под фичей
+//! `jpl` (`jpl`, `JplEphemeris`), айанамши ([`ayanamsha_value`],
+//! [`mean_ayanamsha_value`]) и
 //! таблицы ([`decan_at`], [`term_at`], [`sabian_degree`], `SabianDegree`,
 //! [`sabian_symbol`]) M4, а также углы ([`angles`],
 //! [`Angles`]), системы домов ([`houses()`]) и сборка карты ([`BirthData`],
@@ -149,8 +153,11 @@
 //! assert_eq!(birth.moment().resolution().utc_offset_seconds(), Some(3 * 3600));
 //! ```
 //!
-//! Полный расчёт [`NatalChart`] с `OctantEphemeris` (файлы данных передаются
-//! явно) показан в документации модуля [`octant`] (фича `octant`).
+//! Полный расчёт [`NatalChart`] с `OctantEphemeris` (файлы данных v5
+//! передаются явно) показан в документации модуля [`octant`] (фича `octant`).
+//! Численные эфемериды JPL DE440/DE440s/DE441/DE442, INPOP21a и
+//! EPM2021/EPM2021H доступны через `JplEphemeris` под опциональной фичей
+//! `jpl` (см. модуль `jpl`).
 //!
 //! # Пример: звёздное время и Лилит
 //!
@@ -193,8 +200,14 @@ pub use genitura_chart::{
 };
 pub use genitura_core::*;
 pub use genitura_ephemeris::{Accuracy, BarycentricState, BodyInfo, Ephemeris, ValidityWindow};
+#[cfg(feature = "jpl")]
+pub use genitura_jpl::{
+    DE440_FILE_NAME, DE440S_FILE_NAME, DE441_FILE_NAME, DE442_FILE_NAME, DE442S_FILE_NAME,
+    DEFAULT_FILE_NAME, EPM2021_FILE_NAME, EPM2021H_FILE_NAME, INPOP21A_FILE_NAME, JplEphemeris,
+    NumericalEphemeris, NumericalSource,
+};
 #[cfg(feature = "octant")]
-pub use genitura_octant::{OctantConfig, OctantEphemeris, PlanetTheory};
+pub use genitura_octant::{MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
 pub use genitura_predictive::{
     ApplyingState, DEFAULT_RETURN_TOLERANCE_SECONDS, DirectedChart, DirectionAspect, DirectionKey,
     DirectionMode, JULIAN_PROGRESSION_YEAR_DAYS, LunarReturn, MAX_RETURN_TOLERANCE_SECONDS,
@@ -493,8 +506,17 @@ pub mod predictive {
 
 #[cfg(feature = "octant")]
 pub mod octant {
-    //! Адаптер `OctantEphemeris`: единственная реализация [`crate::Ephemeris`] в
-    //! workspace, читающая контейнеры Octant из явно переданного каталога.
+    //! Адаптер `OctantEphemeris` (Octant v5) к трейту [`crate::Ephemeris`],
+    //! читающий контейнеры Octant из явно переданного каталога.
+    //!
+    //! По умолчанию (`OctantConfig::default()`) Солнце/Земля — VSOP87E,
+    //! Меркурий–Марс — VSOP2013, Юпитер–Плутон — TOP2013, Луна —
+    //! [`MoonTheory::ElpMpp02Llr`] (`elpmpp02-llr.octant`). Опционально
+    //! доступны [`MoonTheory::ElpMpp02De405`] (`elpmpp02-de405.octant`),
+    //! [`MoonTheory::Elp2000`] (`elp82b.octant`), [`PlanetTheory::Vsop2010`]
+    //! (`vsop2010.octant`) и [`PlanetTheory::Top2010`] (`top2010.octant`).
+    //! Обязательные файлы дефолта: `vsop87e.octant`, `elpmpp02-llr.octant`,
+    //! `vsop2013.octant`, `top2013.octant`.
     //!
     //! # Пример
     //!
@@ -528,7 +550,21 @@ pub mod octant {
     //! assert!(chart.position(ChartPoint::Body(Body::Sun)).is_some());
     //! assert_eq!(chart.houses().system(), HouseSystem::Placidus);
     //! ```
-    pub use genitura_octant::{OctantConfig, OctantEphemeris, PlanetTheory};
+    pub use genitura_octant::{MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
+}
+
+/// Численный эфемеридный backend JPL DE / INPOP21a / EPM2021(H) (фича `jpl`).
+///
+/// Реэкспортирует публичный API `genitura-jpl`: [`JplEphemeris`] (псевдоним
+/// [`NumericalEphemeris`]) реализует [`crate::Ephemeris`] поверх
+/// универсальных численных контейнеров Octant v5 (`OCTNUM4`), открываемых из
+/// явно переданного каталога. Поддерживаются JPL DE440/DE440s/DE441/DE442/
+/// DE442s, INPOP21a, EPM2021/EPM2021H и любые совместимые SPK-контейнеры;
+/// источник выбирается [`NumericalSource`] или именем файла. Данные не входят
+/// в поставку и загружаются/конвертируются отдельно.
+#[cfg(feature = "jpl")]
+pub mod jpl {
+    pub use genitura_jpl::*;
 }
 
 /// Часто используемые типы и трейты.
@@ -602,6 +638,8 @@ pub mod prelude {
         DEFAULT_ORB_SESQUIQUADRATE_DEG, DEFAULT_ORB_SEXTILE_DEG, DEFAULT_ORB_SQUARE_DEG,
         DEFAULT_ORB_TRINE_DEG,
     };
+    #[cfg(feature = "jpl")]
+    pub use crate::{JplEphemeris, NumericalEphemeris, NumericalSource};
     #[cfg(feature = "octant")]
-    pub use crate::{OctantConfig, OctantEphemeris, PlanetTheory};
+    pub use crate::{MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
 }

@@ -14,7 +14,7 @@ run() {
 run cargo fmt --all -- --check
 
 run cargo clippy --workspace --all-targets --locked -- -D warnings
-run cargo clippy -p genitura --features serde,parallel --all-targets --locked -- -D warnings
+run cargo clippy -p genitura --features serde,parallel,jpl --all-targets --locked -- -D warnings
 
 run cargo check --workspace --locked
 
@@ -37,6 +37,12 @@ run cargo test -p genitura --no-default-features --features std,serde --test ser
 run cargo test -p genitura-kernels --features force-scalar --locked
 run cargo test -p genitura-astro --features force-scalar --locked
 run cargo test -p genitura --features force-scalar --locked
+
+run cargo check -p genitura --features jpl --all-targets --locked
+run cargo check -p genitura --no-default-features --features std,jpl --locked
+run cargo test -p genitura-jpl --locked
+run cargo test -p genitura --features jpl --test extensions_v7 --locked
+run cargo test -p genitura --features serde,jpl --test extensions_v7 --locked
 
 run cargo test -p genitura-ffi --locked
 run cargo test -p genitura-ffi --no-default-features --locked
