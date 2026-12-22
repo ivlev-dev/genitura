@@ -7,7 +7,11 @@
 //! property-тесты используют синтетический `Ephemeris` с круговыми орбитами:
 //! они не зависят от `GENITURA_TEST_DATA_DIR` и вендоренных данных Octant.
 
-#![forbid(unsafe_code)]
+// `deny` вместо `forbid`: единственное исключение — FFI-property-тест
+// (модуль `ffi_properties`), который обязан вызывать `unsafe extern "C"`
+// функцию `genitura_natal_chart_json`; в самом модуле стоит локальный
+// `#[allow(unsafe_code)]` с `// SAFETY:`-комментариями.
+#![deny(unsafe_code)]
 
 use std::cmp::Ordering;
 use std::fmt::Debug;
@@ -3651,5 +3655,942 @@ mod serde_properties {
                 assert_json_stable_round_trip(&co_lord);
             },
         );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Реальные данные Octant/JPL (пропускаются, если данных нет)
+// ---------------------------------------------------------------------------
+
+#[cfg(feature = "octant")]
+mod octant_ephemeris_properties {
+    use super::*;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+
+    use genitura::DataError;
+
+    const DEFAULT_FILES: [&str; 4] = [
+        "vsop87e.octant",
+        "elpmpp02-llr.octant",
+        "vsop2013.octant",
+        "top2013.octant",
+    ];
+    const ALL_PLANETS: [Body; 8] = [
+        Body::Mercury,
+        Body::Venus,
+        Body::Mars,
+        Body::Jupiter,
+        Body::Saturn,
+        Body::Uranus,
+        Body::Neptune,
+        Body::Pluto,
+    ];
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let sequence = NEXT.fetch_add(1, AtomicOrdering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "genitura-properties-{tag}-{}-{sequence}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).expect("create temp data directory");
+            Self { path }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn workspace_root() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    fn local_octant_dir() -> Option<PathBuf> {
+        let dir = workspace_root().join("local-data/octant");
+        dir.is_dir().then_some(dir)
+    }
+
+    fn has_all(dir: &Path, files: &[&str]) -> bool {
+        files.iter().all(|name| dir.join(name).is_file())
+    }
+
+    fn tdb(jd: f64) -> JulianDate<Tdb> {
+        JulianDate::<Tdb>::from_jd(jd).expect("finite JD")
+    }
+
+    fn assert_state_finite(state: BarycentricState, context: &str) {
+        assert!(
+            state.position_au().iter().all(|value| value.is_finite()),
+            "{context}: non-finite position {:?}",
+            state.position_au()
+        );
+        assert!(
+            state
+                .velocity_au_per_day()
+                .iter()
+                .all(|value| value.is_finite()),
+            "{context}: non-finite velocity {:?}",
+            state.velocity_au_per_day()
+        );
+    }
+
+    fn subtract_state(
+        minuend: BarycentricState,
+        subtrahend: BarycentricState,
+        context: &str,
+    ) -> BarycentricState {
+        let p = minuend.position_au();
+        let q = subtrahend.position_au();
+        let v = minuend.velocity_au_per_day();
+        let w = subtrahend.velocity_au_per_day();
+        BarycentricState::new(
+            [p[0] - q[0], p[1] - q[1], p[2] - q[2]],
+            [v[0] - w[0], v[1] - w[1], v[2] - w[2]],
+        )
+        .expect(context)
+    }
+
+    fn assert_state_close(
+        actual: BarycentricState,
+        expected: BarycentricState,
+        tolerance: f64,
+        context: &str,
+    ) {
+        for (index, (a, e)) in actual
+            .position_au()
+            .into_iter()
+            .zip(expected.position_au())
+            .enumerate()
+        {
+            assert!(
+                a.is_finite() && e.is_finite(),
+                "{context}: non-finite position"
+            );
+            assert!(
+                (a - e).abs() <= tolerance,
+                "{context}: position[{index}] {a} vs {e} (diff {})",
+                (a - e).abs()
+            );
+        }
+        for (index, (a, e)) in actual
+            .velocity_au_per_day()
+            .into_iter()
+            .zip(expected.velocity_au_per_day())
+            .enumerate()
+        {
+            assert!(
+                a.is_finite() && e.is_finite(),
+                "{context}: non-finite velocity"
+            );
+            assert!(
+                (a - e).abs() <= tolerance,
+                "{context}: velocity[{index}] {a} vs {e} (diff {})",
+                (a - e).abs()
+            );
+        }
+    }
+
+    fn sentinel_state() -> BarycentricState {
+        BarycentricState::new([123.0, -456.0, 789.0], [0.5, 0.25, -0.125])
+            .expect("valid sentinel state")
+    }
+
+    fn nonzero_difference(a: BarycentricState, b: BarycentricState) -> bool {
+        a.position_au()
+            .into_iter()
+            .zip(b.position_au())
+            .chain(
+                a.velocity_au_per_day()
+                    .into_iter()
+                    .zip(b.velocity_au_per_day()),
+            )
+            .any(|(x, y)| x != y)
+    }
+
+    #[test]
+    fn property_octant_default_moon_is_elp_mpp02_llr() {
+        let Some(dir) = local_octant_dir() else {
+            eprintln!("skipping: local-data/octant is not available");
+            return;
+        };
+        if !has_all(&dir, &DEFAULT_FILES) {
+            eprintln!("skipping: local-data/octant does not contain default Octant v5 files");
+            return;
+        }
+        let ephemeris = OctantEphemeris::open(&dir).expect("open default Octant ephemeris");
+        let moon_info = ephemeris.body_info(Body::Moon).expect("Moon body_info");
+        assert_eq!(moon_info.source(), "ELP/MPP02 (LLR)");
+        let window = moon_info.validity();
+        let start = window.start_tdb().to_jd();
+        let end = window.end_tdb().to_jd();
+        assert!(
+            start.is_finite() && end.is_finite(),
+            "non-finite validity: {start}..{end}"
+        );
+        assert!(start < end, "empty validity window: {start}..{end}");
+
+        let margin = ((end - start) * 0.01).max(1.0);
+        let lo = start + margin;
+        let hi = end - margin;
+        assert!(lo < hi, "validity window too short for property test");
+
+        check_property(0x5EED_0100, 48, range_f64(lo, hi), |jd| {
+            let time = tdb(jd);
+            let moon = ephemeris.state(Body::Moon, time).expect("Moon state");
+            assert_state_finite(moon, "octant Moon state");
+            let earth = ephemeris.earth_state(time).expect("Earth state");
+            assert_state_finite(earth, "octant Earth state");
+            let geocentric =
+                Ephemeris::moon_geocentric_state(&ephemeris, time).expect("Moon geocentric");
+            assert_state_finite(geocentric, "octant Moon geocentric");
+            let expected = subtract_state(moon, earth, "Moon - Earth difference");
+            assert_state_close(
+                geocentric,
+                expected,
+                1.0e-9,
+                "moon_geocentric_state == state(Moon) - earth_state",
+            );
+
+            let second_jd = (jd + 2.5).min(hi);
+            let times = [time, tdb(second_jd)];
+            let mut out = vec![sentinel_state(); times.len()];
+            ephemeris
+                .states_into(Body::Moon, &times, &mut out)
+                .expect("Moon states_into");
+            for (&sample, actual) in times.iter().zip(out.iter()) {
+                let single = ephemeris.state(Body::Moon, sample).expect("single Moon");
+                assert_state_close(*actual, single, 1.0e-9, "octant states_into == single");
+            }
+
+            let bodies = [Body::Moon, Body::Sun];
+            let mut matrix = vec![sentinel_state(); times.len() * bodies.len()];
+            ephemeris
+                .states_for_bodies_into(&bodies, &times, &mut matrix)
+                .expect("Moon/Sun states_for_bodies_into");
+            for (time_index, &sample) in times.iter().enumerate() {
+                for (body_index, &body) in bodies.iter().enumerate() {
+                    let single = ephemeris.state(body, sample).expect("single matrix body");
+                    assert_state_close(
+                        matrix[time_index * bodies.len() + body_index],
+                        single,
+                        1.0e-9,
+                        "octant states_for_bodies_into == single",
+                    );
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn octant_moon_theory_switching_changes_source_and_state() {
+        let Some(dir) = local_octant_dir() else {
+            eprintln!("skipping: local-data/octant is not available");
+            return;
+        };
+        if !has_all(&dir, &DEFAULT_FILES) {
+            eprintln!("skipping: local-data/octant does not contain default Octant v5 files");
+            return;
+        }
+        let llr = OctantEphemeris::open(&dir).expect("open default LLR ephemeris");
+        let time = tdb(J2000_JD + 1234.5);
+        let llr_state = llr.state(Body::Moon, time).expect("LLR Moon state");
+        assert_state_finite(llr_state, "LLR Moon state");
+
+        if dir.join("elpmpp02-de405.octant").is_file() {
+            let config = OctantConfig::default().with_moon_theory(MoonTheory::ElpMpp02De405);
+            let de405 = OctantEphemeris::open_with_config(&dir, &config)
+                .expect("open ELP/MPP02 DE405 ephemeris");
+            assert_eq!(
+                de405
+                    .body_info(Body::Moon)
+                    .expect("DE405 Moon info")
+                    .source(),
+                "ELP/MPP02 (DE405)"
+            );
+            let de405_state = de405.state(Body::Moon, time).expect("DE405 Moon state");
+            assert_state_finite(de405_state, "DE405 Moon state");
+            assert!(
+                nonzero_difference(de405_state, llr_state),
+                "DE405 must change the Moon state compared with LLR"
+            );
+        } else {
+            eprintln!("skipping DE405 branch: elpmpp02-de405.octant is not available");
+        }
+
+        if dir.join("elp82b.octant").is_file() {
+            let config = OctantConfig::default().with_moon_theory(MoonTheory::Elp2000);
+            let elp2000 =
+                OctantEphemeris::open_with_config(&dir, &config).expect("open ELP2000 ephemeris");
+            assert_eq!(
+                elp2000
+                    .body_info(Body::Moon)
+                    .expect("ELP2000 Moon info")
+                    .source(),
+                "ELP2000-82B"
+            );
+            let elp_state = elp2000.state(Body::Moon, time).expect("ELP2000 Moon state");
+            assert_state_finite(elp_state, "ELP2000 Moon state");
+            assert!(
+                nonzero_difference(elp_state, llr_state),
+                "ELP2000 must change the Moon state compared with LLR"
+            );
+        } else {
+            eprintln!("skipping ELP2000 branch: elp82b.octant is not available");
+        }
+    }
+
+    #[test]
+    fn octant_elp2000_works_on_vendor_elp82b_data() {
+        let root = workspace_root();
+        let vsop87e = root.join("vendor/octant/data/vsop87/octant/vsop87e.octant");
+        let elp82b = root.join("vendor/octant/data/elp82b/octant/elp82b.octant");
+        if !vsop87e.is_file() || !elp82b.is_file() {
+            eprintln!("skipping: vendored vsop87e/elp82b Octant data is not available");
+            return;
+        }
+        let dir = TempDir::new("elp2000-vendor");
+        fs::copy(&vsop87e, dir.path().join("vsop87e.octant")).expect("copy vendor vsop87e");
+        fs::copy(&elp82b, dir.path().join("elp82b.octant")).expect("copy vendor elp82b");
+
+        let mut config = OctantConfig::default().with_moon_theory(MoonTheory::Elp2000);
+        for body in ALL_PLANETS {
+            config
+                .set_without_body(body)
+                .expect("exclude planetary body from vendor config");
+        }
+        let ephemeris = OctantEphemeris::open_with_config(dir.path(), &config)
+            .expect("open ELP2000 on vendor data");
+        assert_eq!(
+            ephemeris
+                .body_info(Body::Moon)
+                .expect("Moon body_info")
+                .source(),
+            "ELP2000-82B"
+        );
+        assert!(ephemeris.body_info(Body::Venus).is_none());
+        let state = ephemeris
+            .state(Body::Moon, tdb(J2000_JD))
+            .expect("ELP2000 Moon state");
+        assert_state_finite(state, "ELP2000 Moon state");
+    }
+
+    #[test]
+    fn octant_missing_lunar_container_reports_not_found() {
+        let root = workspace_root();
+        let vsop87e = root.join("vendor/octant/data/vsop87/octant/vsop87e.octant");
+        if !vsop87e.is_file() {
+            eprintln!("skipping: vendored vsop87e.octant is not available");
+            return;
+        }
+        let dir = TempDir::new("missing-lunar");
+        fs::copy(&vsop87e, dir.path().join("vsop87e.octant")).expect("copy vendor vsop87e");
+
+        let error = match OctantEphemeris::open(dir.path()) {
+            Ok(_) => panic!("default open must fail without elpmpp02-llr.octant"),
+            Err(error) => error,
+        };
+        assert!(
+            matches!(&error, Error::Data(DataError::NotFound { file }) if file == "elpmpp02-llr.octant"),
+            "unexpected error without elpmpp02-llr.octant: {error:?}"
+        );
+
+        let elp2000_config = OctantConfig::default().with_moon_theory(MoonTheory::Elp2000);
+        let error = match OctantEphemeris::open_with_config(dir.path(), &elp2000_config) {
+            Ok(_) => panic!("ELP2000 open must fail without elp82b.octant"),
+            Err(error) => error,
+        };
+        assert!(
+            matches!(&error, Error::Data(DataError::NotFound { file }) if file == "elp82b.octant"),
+            "unexpected error without elp82b.octant: {error:?}"
+        );
+
+        let missing_dir = dir.path().join("does-not-exist");
+        let error = match OctantEphemeris::open(&missing_dir) {
+            Ok(_) => panic!("open must fail on a missing data directory"),
+            Err(error) => error,
+        };
+        assert!(
+            matches!(&error, Error::Data(DataError::NotFound { file }) if file == "vsop87e.octant"),
+            "unexpected error for missing data directory: {error:?}"
+        );
+    }
+}
+
+#[cfg(feature = "jpl")]
+mod jpl_ephemeris_properties {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    use genitura::{DataError, JplEphemeris, NumericalSource};
+
+    const JPL_BODIES: [Body; 10] = [
+        Body::Sun,
+        Body::Moon,
+        Body::Mercury,
+        Body::Venus,
+        Body::Mars,
+        Body::Jupiter,
+        Body::Saturn,
+        Body::Uranus,
+        Body::Neptune,
+        Body::Pluto,
+    ];
+    const SAMPLE_BODIES: [Body; 4] = [Body::Sun, Body::Moon, Body::Mars, Body::Pluto];
+
+    fn local_octant_dir() -> Option<PathBuf> {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../local-data/octant");
+        dir.is_dir().then_some(dir)
+    }
+
+    fn tdb(jd: f64) -> JulianDate<Tdb> {
+        JulianDate::<Tdb>::from_jd(jd).expect("finite JD")
+    }
+
+    fn assert_state_finite(state: BarycentricState, context: &str) {
+        assert!(
+            state.position_au().iter().all(|value| value.is_finite()),
+            "{context}: non-finite position {:?}",
+            state.position_au()
+        );
+        assert!(
+            state
+                .velocity_au_per_day()
+                .iter()
+                .all(|value| value.is_finite()),
+            "{context}: non-finite velocity {:?}",
+            state.velocity_au_per_day()
+        );
+    }
+
+    fn subtract_state(
+        minuend: BarycentricState,
+        subtrahend: BarycentricState,
+        context: &str,
+    ) -> BarycentricState {
+        let p = minuend.position_au();
+        let q = subtrahend.position_au();
+        let v = minuend.velocity_au_per_day();
+        let w = subtrahend.velocity_au_per_day();
+        BarycentricState::new(
+            [p[0] - q[0], p[1] - q[1], p[2] - q[2]],
+            [v[0] - w[0], v[1] - w[1], v[2] - w[2]],
+        )
+        .expect(context)
+    }
+
+    fn assert_state_close(
+        actual: BarycentricState,
+        expected: BarycentricState,
+        tolerance: f64,
+        context: &str,
+    ) {
+        for (index, (a, e)) in actual
+            .position_au()
+            .into_iter()
+            .zip(expected.position_au())
+            .enumerate()
+        {
+            assert!(
+                a.is_finite() && e.is_finite(),
+                "{context}: non-finite position"
+            );
+            assert!(
+                (a - e).abs() <= tolerance,
+                "{context}: position[{index}] {a} vs {e} (diff {})",
+                (a - e).abs()
+            );
+        }
+        for (index, (a, e)) in actual
+            .velocity_au_per_day()
+            .into_iter()
+            .zip(expected.velocity_au_per_day())
+            .enumerate()
+        {
+            assert!(
+                a.is_finite() && e.is_finite(),
+                "{context}: non-finite velocity"
+            );
+            assert!(
+                (a - e).abs() <= tolerance,
+                "{context}: velocity[{index}] {a} vs {e} (diff {})",
+                (a - e).abs()
+            );
+        }
+    }
+
+    fn zero_state() -> BarycentricState {
+        BarycentricState::new([0.0; 3], [0.0; 3]).expect("zero state")
+    }
+
+    fn open_de440s(dir: &Path) -> Option<JplEphemeris> {
+        if !dir.join("de440s.octant").is_file() {
+            eprintln!("skipping: local-data/octant/de440s.octant is not available");
+            return None;
+        }
+        Some(JplEphemeris::open_de440s(dir).expect("open DE440s"))
+    }
+
+    #[test]
+    fn property_jpl_de440s_states_batches_and_geocentric() {
+        let Some(dir) = local_octant_dir() else {
+            eprintln!("skipping: local-data/octant is not available");
+            return;
+        };
+        let Some(ephemeris) = open_de440s(&dir) else {
+            return;
+        };
+        assert_eq!(ephemeris.info().engine(), "octant-jpl");
+        for body in JPL_BODIES {
+            let supported = ephemeris.body_info(body).is_some();
+            assert_eq!(
+                ephemeris.supports(body),
+                supported,
+                "supports({body:?}) must match body_info"
+            );
+            let info = ephemeris
+                .body_info(body)
+                .unwrap_or_else(|| panic!("DE440s must support {body:?}"));
+            assert_eq!(info.body(), body);
+            assert!(!info.source().is_empty());
+            assert!(info.validity().start_tdb().to_jd() <= info.validity().end_tdb().to_jd());
+        }
+        for body in [
+            Body::Mercury,
+            Body::Venus,
+            Body::Mars,
+            Body::Jupiter,
+            Body::Saturn,
+            Body::Uranus,
+            Body::Neptune,
+            Body::Pluto,
+        ] {
+            assert!(ephemeris.supports(body));
+            assert!(ephemeris.body_info(body).is_some());
+        }
+
+        let window = ephemeris
+            .body_info(Body::Moon)
+            .expect("DE440s Moon body_info")
+            .validity();
+        let start = window.start_tdb().to_jd();
+        let end = window.end_tdb().to_jd();
+        assert!(start.is_finite() && end.is_finite());
+        assert!(start < end, "empty DE440s validity window");
+        let margin = ((end - start) * 0.01).max(1.0);
+        let lo = start + margin;
+        let hi = end - margin;
+        assert!(lo < hi, "DE440s validity window too short");
+
+        check_property(0x5EED_0101, 8, range_f64(lo, hi), |jd| {
+            let time = tdb(jd);
+            let second_time = tdb((jd + 0.25).min(hi));
+            let times = [time, second_time];
+            let sun = ephemeris.state(Body::Sun, time).expect("JPL Sun state");
+            assert_state_finite(sun, "JPL Sun state");
+            let moon = ephemeris.state(Body::Moon, time).expect("JPL Moon state");
+            assert_state_finite(moon, "JPL Moon state");
+            let mars = ephemeris.state(Body::Mars, time).expect("JPL Mars state");
+            assert_state_finite(mars, "JPL Mars state");
+            let pluto = ephemeris.state(Body::Pluto, time).expect("JPL Pluto state");
+            assert_state_finite(pluto, "JPL Pluto state");
+            let moon_second = ephemeris
+                .state(Body::Moon, second_time)
+                .expect("JPL Moon state at second time");
+            assert_state_finite(moon_second, "JPL Moon state at second time");
+            let mars_second = ephemeris
+                .state(Body::Mars, second_time)
+                .expect("JPL Mars state at second time");
+            assert_state_finite(mars_second, "JPL Mars state at second time");
+
+            let earth = ephemeris.earth_state(time).expect("JPL Earth state");
+            assert_state_finite(earth, "JPL Earth state");
+            let geocentric =
+                Ephemeris::moon_geocentric_state(&ephemeris, time).expect("JPL Moon geocentric");
+            assert_state_finite(geocentric, "JPL Moon geocentric");
+            let expected = subtract_state(moon, earth, "Moon - Earth difference");
+            assert_state_close(
+                geocentric,
+                expected,
+                1.0e-11,
+                "JPL moon_geocentric_state == state(Moon) - earth_state",
+            );
+
+            let mut out = [zero_state(); 2];
+            ephemeris
+                .states_into(Body::Moon, &times, &mut out)
+                .expect("JPL states_into");
+            assert_state_close(out[0], moon, 1.0e-9, "JPL states_into[0] == single");
+            assert_state_close(out[1], moon_second, 1.0e-9, "JPL states_into[1] == single");
+
+            let bodies = [Body::Moon, Body::Mars];
+            let mut matrix = [zero_state(); 4];
+            ephemeris
+                .states_for_bodies_into(&bodies, &times, &mut matrix)
+                .expect("JPL states_for_bodies_into");
+            assert_state_close(matrix[0], moon, 1.0e-9, "JPL matrix Moon 0");
+            assert_state_close(matrix[1], mars, 1.0e-9, "JPL matrix Mars 0");
+            assert_state_close(matrix[2], moon_second, 1.0e-9, "JPL matrix Moon 1");
+            assert_state_close(matrix[3], mars_second, 1.0e-9, "JPL matrix Mars 1");
+        });
+    }
+
+    #[test]
+    fn jpl_de440s_out_of_validity_reports_window() {
+        let Some(dir) = local_octant_dir() else {
+            eprintln!("skipping: local-data/octant is not available");
+            return;
+        };
+        let Some(ephemeris) = open_de440s(&dir) else {
+            return;
+        };
+        for body in SAMPLE_BODIES {
+            let window = ephemeris
+                .body_info(body)
+                .unwrap_or_else(|| panic!("DE440s must support {body:?}"))
+                .validity();
+            let before = tdb(window.start_tdb().to_jd() - 1.0);
+            let after = tdb(window.end_tdb().to_jd() + 1.0);
+            for time in [before, after] {
+                let error = match ephemeris.state(body, time) {
+                    Ok(_) => panic!("state({body:?}) must fail outside validity"),
+                    Err(error) => error,
+                };
+                assert!(
+                    matches!(
+                        &error,
+                        EphemerisError::OutOfValidity {
+                            body: actual_body,
+                            requested_tdb,
+                            valid_start_tdb,
+                            valid_end_tdb,
+                        } if *actual_body == body
+                            && *requested_tdb == time
+                            && *valid_start_tdb == window.start_tdb()
+                            && *valid_end_tdb == window.end_tdb()
+                    ),
+                    "unexpected error for {body:?} at {time:?}: {error:?}"
+                );
+            }
+        }
+
+        let moon_window = ephemeris
+            .body_info(Body::Moon)
+            .expect("Moon body_info")
+            .validity();
+        let before = tdb(moon_window.start_tdb().to_jd() - 1.0);
+        let after = tdb(moon_window.end_tdb().to_jd() + 1.0);
+        let earth_error = match ephemeris.earth_state(before) {
+            Ok(_) => panic!("earth_state must fail before the validity window"),
+            Err(error) => error,
+        };
+        assert!(
+            matches!(
+                earth_error,
+                EphemerisError::OutOfValidity {
+                    body: Body::Moon,
+                    ..
+                }
+            ),
+            "unexpected earth_state error: {earth_error:?}"
+        );
+        let geo_error = match ephemeris.moon_geocentric_state(after) {
+            Ok(_) => panic!("moon_geocentric_state must fail after the validity window"),
+            Err(error) => error,
+        };
+        assert!(
+            matches!(
+                geo_error,
+                EphemerisError::OutOfValidity {
+                    body: Body::Moon,
+                    ..
+                }
+            ),
+            "unexpected moon_geocentric_state error: {geo_error:?}"
+        );
+    }
+
+    #[test]
+    fn jpl_open_named_rejects_invalid_names() {
+        let missing = PathBuf::from("/genitura-jpl-property/does-not-exist");
+        for name in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "x\\y",
+            "foo.txt",
+            "/tmp/absolute.octant",
+            "C:\\absolute.octant",
+            "a\0b",
+        ] {
+            let error = match JplEphemeris::open_named(&missing, name) {
+                Ok(_) => panic!("invalid file name {name:?} must be rejected"),
+                Err(error) => error,
+            };
+            assert!(
+                matches!(error, Error::Input(_)),
+                "invalid file name {name:?} must be Input error, got {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn jpl_open_source_opens_de440s_and_de440_when_available() {
+        let Some(dir) = local_octant_dir() else {
+            eprintln!("skipping: local-data/octant is not available");
+            return;
+        };
+        let mut checked = 0;
+        if dir.join("de440s.octant").is_file() {
+            let direct = JplEphemeris::open_de440s(&dir).expect("open_de440s");
+            let via = JplEphemeris::open_source(&dir, &NumericalSource::De440s)
+                .expect("open_source(De440s)");
+            assert_eq!(via.info(), direct.info());
+            assert_eq!(
+                via.body_info(Body::Sun).expect("Sun body_info").source(),
+                "JPL-DE440s"
+            );
+            checked += 1;
+        } else {
+            eprintln!("skipping DE440s branch: de440s.octant is not available");
+        }
+        if dir.join("de440.octant").is_file() {
+            let direct = JplEphemeris::open_de440(&dir).expect("open_de440");
+            let via = JplEphemeris::open_source(&dir, &NumericalSource::De440)
+                .expect("open_source(De440)");
+            assert_eq!(via.info(), direct.info());
+            assert_eq!(
+                via.body_info(Body::Sun).expect("Sun body_info").source(),
+                "JPL-DE440"
+            );
+            let moon = via.state(Body::Moon, tdb(J2000_JD)).expect("DE440 Moon");
+            assert_state_finite(moon, "DE440 Moon state");
+            checked += 1;
+        } else {
+            eprintln!("skipping DE440 branch: de440.octant is not available");
+        }
+        if checked == 0 {
+            eprintln!("skipping: neither de440s.octant nor de440.octant is available");
+        }
+    }
+
+    #[test]
+    fn jpl_open_inpop21a_and_epm2021_are_available_or_not_found() {
+        let Some(dir) = local_octant_dir() else {
+            eprintln!("skipping: local-data/octant is not available");
+            return;
+        };
+
+        match JplEphemeris::open_inpop21a(&dir) {
+            Ok(ephemeris) => {
+                assert_eq!(ephemeris.info().engine(), "octant-jpl");
+                assert_eq!(
+                    ephemeris
+                        .body_info(Body::Sun)
+                        .expect("INPOP21a Sun body_info")
+                        .source(),
+                    "INPOP21a"
+                );
+            }
+            Err(Error::Data(DataError::NotFound { file })) => {
+                assert_eq!(file, "inpop21a.octant");
+            }
+            Err(other) => panic!("unexpected INPOP21a open error: {other:?}"),
+        }
+
+        match JplEphemeris::open_epm2021(&dir) {
+            Ok(ephemeris) => {
+                assert_eq!(ephemeris.info().engine(), "octant-jpl");
+                assert_eq!(
+                    ephemeris
+                        .body_info(Body::Sun)
+                        .expect("EPM2021 Sun body_info")
+                        .source(),
+                    "EPM2021"
+                );
+            }
+            Err(Error::Data(DataError::NotFound { file })) => {
+                assert_eq!(file, "epm2021.octant");
+            }
+            Err(other) => panic!("unexpected EPM2021 open error: {other:?}"),
+        }
+    }
+}
+
+#[allow(unsafe_code)]
+mod ffi_properties {
+    use super::*;
+    use std::ffi::{CStr, CString};
+
+    use genitura_ffi::{genitura_natal_chart_json, genitura_string_free};
+    use serde_json::Value;
+
+    fn assert_ffi_value_shape(value: &Value) {
+        assert_eq!(
+            value["schema_version"].as_u64(),
+            Some(1),
+            "schema_version must be 1: {value}"
+        );
+        let ok = value["ok"]
+            .as_bool()
+            .unwrap_or_else(|| panic!("`ok` must be boolean: {value}"));
+        if ok {
+            assert!(
+                value.get("chart").is_some(),
+                "success must contain chart: {value}"
+            );
+            assert!(
+                value["warnings"].is_array(),
+                "success must contain warnings array: {value}"
+            );
+        } else {
+            assert!(
+                value.get("chart").is_none(),
+                "error must not contain chart: {value}"
+            );
+            assert!(
+                value["error"]["kind"]
+                    .as_str()
+                    .is_some_and(|kind| !kind.is_empty()),
+                "error must contain non-empty kind: {value}"
+            );
+            assert!(
+                value["error"]["message"]
+                    .as_str()
+                    .is_some_and(|message| !message.is_empty()),
+                "error must contain non-empty message: {value}"
+            );
+        }
+    }
+
+    fn call_ffi_bytes(bytes: &[u8]) -> Option<Value> {
+        if bytes.contains(&0) {
+            return None;
+        }
+        let request = match CString::new(bytes) {
+            Ok(request) => request,
+            Err(_) => return None,
+        };
+        // SAFETY: `request` is a valid NUL-terminated C string that outlives
+        // the FFI call.
+        let pointer = unsafe { genitura_natal_chart_json(request.as_ptr()) };
+        assert!(
+            !pointer.is_null(),
+            "genitura_natal_chart_json must return a non-null response"
+        );
+        // SAFETY: `pointer` is a valid NUL-terminated UTF-8 response owned by
+        // the caller until `genitura_string_free`.
+        let text = unsafe { CStr::from_ptr(pointer) }
+            .to_str()
+            .map(str::to_owned);
+        // SAFETY: `pointer` was returned once by `genitura_natal_chart_json`
+        // and is freed exactly once here.
+        unsafe { genitura_string_free(pointer) };
+        let text = text.expect("FFI response must be valid UTF-8");
+        let value: Value = serde_json::from_str(&text)
+            .unwrap_or_else(|error| panic!("FFI response is not valid JSON ({error}): {text}"));
+        assert_ffi_value_shape(&value);
+        Some(value)
+    }
+
+    fn call_ffi_null() -> Value {
+        // SAFETY: NULL is explicitly accepted by `genitura_natal_chart_json`.
+        let pointer = unsafe { genitura_natal_chart_json(std::ptr::null()) };
+        assert!(!pointer.is_null());
+        // SAFETY: `pointer` is a valid NUL-terminated UTF-8 response owned by
+        // the caller until `genitura_string_free`.
+        let text = unsafe { CStr::from_ptr(pointer) }
+            .to_str()
+            .map(str::to_owned);
+        // SAFETY: `pointer` was returned once and is freed exactly once here.
+        unsafe { genitura_string_free(pointer) };
+        let text = text.expect("FFI error response must be valid UTF-8");
+        let value: Value = serde_json::from_str(&text)
+            .unwrap_or_else(|error| panic!("FFI response is not valid JSON ({error}): {text}"));
+        assert_ffi_value_shape(&value);
+        value
+    }
+
+    #[test]
+    fn property_ffi_arbitrary_bytes_return_valid_json() {
+        assert!(call_ffi_bytes(b"abc\0def").is_none());
+        check_property(
+            0x5EED_0102,
+            256,
+            prop::collection::vec(any::<u8>(), 0..=512),
+            |bytes| {
+                let _ = call_ffi_bytes(&bytes);
+            },
+        );
+    }
+
+    #[test]
+    fn property_ffi_json_like_fragments_return_valid_json() {
+        let fragment = prop_oneof![
+            Just("null"),
+            Just("true"),
+            Just("false"),
+            Just("0"),
+            Just("-1"),
+            Just("1.5"),
+            Just("{}"),
+            Just("[]"),
+            Just("\"text\""),
+            Just("{\"schema_version\":1,"),
+            Just("{\"schema_version\":2,"),
+            Just("\"data_dir\":\"\","),
+            Just("\"moon_theory\":\"elp2000\","),
+            Just("\"moon_theory\":null,"),
+            Just("\"numerical\":{\"source\":\"de440s\"},"),
+            Just("\"numerical\":{\"source\":\"named\",\"file\":\"../x.octant\"},"),
+            Just("\"numerical\":null,"),
+            Just("\"birth\":null,"),
+            Just("\"birth\":{},"),
+            Just("\"options\":null,"),
+            Just("\"unknown\":[1,2,3],"),
+        ];
+        let raw = prop::collection::vec(fragment, 0..=24).prop_map(|parts| parts.concat());
+        check_property(0x5EED_0103, 256, raw, |text| {
+            let _ = call_ffi_bytes(text.as_bytes()).expect("fragments contain no NUL");
+        });
+    }
+
+    #[test]
+    fn ffi_edge_inputs_do_not_panic_and_return_schema_version() {
+        let cases: &[&[u8]] = &[
+            b"",
+            b"not json",
+            b"[]",
+            b"null",
+            b"{\"schema_version\":1}",
+            b"{\"schema_version\":2}",
+            b"{\"schema_version\":1,\"birth\":null}",
+            b"{\"schema_version\":1,\"birth\":{},\"data_dir\":null,\"moon_theory\":\"elp2000\",\"numerical\":{\"source\":\"de440s\"}}",
+            b"{\"schema_version\":1,\"birth\":{},\"data_dir\":\"\",\"unknown\":true}",
+            b"\xff\xfe",
+        ];
+        for bytes in cases {
+            let value = call_ffi_bytes(bytes).expect("edge cases contain no NUL");
+            assert_eq!(value["ok"].as_bool(), Some(false), "{value}");
+        }
+
+        let null = call_ffi_null();
+        assert_eq!(null["ok"].as_bool(), Some(false));
+        assert_eq!(null["error"]["kind"].as_str(), Some("null_pointer"));
     }
 }

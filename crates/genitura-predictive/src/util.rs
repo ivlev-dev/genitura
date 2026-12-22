@@ -48,7 +48,7 @@ pub(crate) const NODES_IN_ORDER: [Node; 4] = [
 
 /// Аспекты (мажорные, минорные и гармонические) в каноническом порядке
 /// перечисления [`AspectKind`].
-pub(crate) const ASPECT_KINDS_IN_ORDER: [AspectKind; 13] = [
+pub(crate) const ASPECT_KINDS_IN_ORDER: [AspectKind; 20] = [
     AspectKind::Conjunction,
     AspectKind::Sextile,
     AspectKind::Square,
@@ -62,6 +62,13 @@ pub(crate) const ASPECT_KINDS_IN_ORDER: [AspectKind; 13] = [
     AspectKind::Quincunx,
     AspectKind::Septile,
     AspectKind::Novile,
+    AspectKind::Semiseptile,
+    AspectKind::Decile,
+    AspectKind::Tredecile,
+    AspectKind::Quindecile,
+    AspectKind::Vigintile,
+    AspectKind::Binovile,
+    AspectKind::Triseptile,
 ];
 
 /// Позиция прогнозной точки в выбранном зодиаке.
@@ -531,6 +538,13 @@ pub(crate) const fn aspect_kind_order(kind: AspectKind) -> u8 {
         AspectKind::Quincunx => 10,
         AspectKind::Septile => 11,
         AspectKind::Novile => 12,
+        AspectKind::Semiseptile => 13,
+        AspectKind::Decile => 14,
+        AspectKind::Tredecile => 15,
+        AspectKind::Quindecile => 16,
+        AspectKind::Vigintile => 17,
+        AspectKind::Binovile => 18,
+        AspectKind::Triseptile => 19,
         _ => u8::MAX,
     }
 }
@@ -686,5 +700,76 @@ mod tests {
             all.iter()
                 .all(|aspect| !matches!(aspect.kind(), AspectKind::Septile | AspectKind::Novile))
         );
+    }
+
+    #[test]
+    fn extended_harmonics_detected_with_full_and_extended_profiles() {
+        let sun = entry(Body::Sun, 0.0);
+        let cases = [
+            (Body::Moon, AspectKind::Semiseptile, 360.0 / 14.0),
+            (Body::Mercury, AspectKind::Decile, 36.0),
+            (Body::Venus, AspectKind::Tredecile, 108.0),
+            (Body::Mars, AspectKind::Quindecile, 24.0),
+            (Body::Jupiter, AspectKind::Vigintile, 18.0),
+            (Body::Saturn, AspectKind::Binovile, 80.0),
+            (Body::Uranus, AspectKind::Triseptile, 3.0 * 360.0 / 7.0),
+        ];
+        let full_options = AspectOptions::full();
+        let extended_options = AspectOptions::extended_harmonics();
+        let complete_options = AspectOptions::complete();
+        for (body, kind, degrees) in cases {
+            assert_eq!(kind.exact_degrees(), degrees, "{kind:?}");
+            let entries = [sun, entry(body, degrees)];
+            let full = compute_point_aspects(&entries, &full_options).expect("full aspects");
+            let expected = full
+                .iter()
+                .find(|aspect| aspect.kind() == kind)
+                .unwrap_or_else(|| panic!("full profile must detect {kind:?}"));
+            assert_eq!(expected.separation_degrees(), degrees);
+            assert!(expected.orb_degrees() <= 1e-12);
+            assert_eq!(full_options.orb_degrees(kind), Some(kind_orb(kind)));
+
+            let extended = compute_point_aspects(&entries, &extended_options)
+                .expect("extended harmonic aspects");
+            assert!(
+                extended.iter().any(|aspect| aspect.kind() == kind),
+                "extended_harmonics must detect {kind:?}"
+            );
+            for aspect in &extended {
+                assert!(
+                    matches!(
+                        aspect.kind(),
+                        AspectKind::Semiseptile
+                            | AspectKind::Decile
+                            | AspectKind::Tredecile
+                            | AspectKind::Quindecile
+                            | AspectKind::Vigintile
+                            | AspectKind::Binovile
+                            | AspectKind::Triseptile
+                    ),
+                    "unexpected kind in extended harmonics: {:?}",
+                    aspect.kind()
+                );
+            }
+            let complete =
+                compute_point_aspects(&entries, &complete_options).expect("complete aspects");
+            assert!(
+                complete.iter().all(|aspect| aspect.kind() != kind),
+                "complete profile must not include {kind:?}"
+            );
+        }
+    }
+
+    fn kind_orb(kind: AspectKind) -> f64 {
+        match kind {
+            AspectKind::Semiseptile => 1.0,
+            AspectKind::Decile => 1.5,
+            AspectKind::Tredecile => 1.5,
+            AspectKind::Quindecile => 1.5,
+            AspectKind::Vigintile => 1.0,
+            AspectKind::Binovile => 1.5,
+            AspectKind::Triseptile => 1.0,
+            _ => f64::NAN,
+        }
     }
 }

@@ -4,7 +4,8 @@
 //! рождения), [`NatalChart`] и [`NatalChartBuilder`] (сборка карты и батч),
 //! айанамши ([`ayanamsha_value`], [`mean_ayanamsha_value`]), чистые функции
 //! таблиц ([`decan_at`], [`term_at`]), Сабианские градусы
-//! ([`sabian_degree`], [`SabianDegree`], провайдер текстов
+//! ([`sabian_degree`], [`SabianDegree`], лицензируемая пользователем таблица
+//! текстов [`SabianSymbolTable`]/[`SabianSymbolMetadata`] и провайдер текстов
 //! [`SabianSymbolSource`]/[`sabian_symbol`] без встроенных текстов), углы
 //! ([`angles`], [`Angles`]) и системы домов ([`houses()`]), проекцию зодиака
 //! ([`zodiac_offset_degrees`], [`angles_with_ephemeris`],
@@ -39,7 +40,11 @@ pub use genitura_core::{
 pub use houses::{
     Angles, angles, angles_with_ephemeris, houses, houses_with_ephemeris, zodiac_offset_degrees,
 };
-pub use sabian::{SabianDegree, SabianSymbolSource, sabian_degree, sabian_symbol};
+pub use sabian::{
+    MAX_SABIAN_METADATA_CHARS, MAX_SABIAN_SYMBOL_CHARS, MAX_SABIAN_TABLE_BYTES,
+    SABIAN_SYMBOL_COUNT, SabianDegree, SabianError, SabianSymbolMetadata, SabianSymbolSource,
+    SabianSymbolTable, sabian_degree, sabian_symbol,
+};
 pub use tables::{decan_at, term_at};
 
 // Фиксируем зависимости DAG уже на этапе M0.

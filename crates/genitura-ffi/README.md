@@ -10,14 +10,23 @@ C ABI-обёртка библиотеки `genitura`: расчёт наталь�
 cargo build -p genitura-ffi
 cargo test -p genitura-ffi
 cargo test -p genitura-ffi --no-default-features
+cargo test -p genitura-ffi --no-default-features --features jpl
+cargo test -p genitura-ffi --no-default-features --features octant
 ```
 
-* `default = ["octant"]` — включает адаптер `OctantEphemeris` и позволяет
-  считать карту по `data_dir` с контейнерами Octant.
-* `--no-default-features` — сборка без адаптера Octant. `genitura_version()`
-  работает, запросы на расчёт карты возвращают JSON-ошибку
-  `octant_unavailable` (после проверки наличия `data_dir`). Этот режим полезен
-  для проверки ABI и валидации JSON без эфемеридного движка.
+* `default = ["octant", "jpl"]` — включает адаптер `OctantEphemeris`
+  (`octant`) и численный backend `JplEphemeris` (`jpl`). Запрос без
+  `"numerical"` считается по контейнерам Octant, запрос с `"numerical"` — по
+  численному контейнеру `.octant` (JPL DE / INPOP21a / EPM2021).
+* `--no-default-features --features jpl` — только численный backend; запросы
+  без `"numerical"` возвращают `octant_unavailable`.
+* `--no-default-features --features octant` — только Octant; запросы с
+  `"numerical"` возвращают `jpl_unavailable`.
+* `--no-default-features` — сборка без обоих адаптеров. `genitura_version()`
+  и валидация JSON работают; запрос с `"numerical"` возвращает
+  `jpl_unavailable`, без `"numerical"` — `octant_unavailable` (после проверки
+  наличия `data_dir`). Этот режим полезен для проверки ABI без эфемеридного
+  движка.
 
 Заголовок: [`include/genitura.h`](include/genitura.h).
 
@@ -69,7 +78,11 @@ void genitura_string_free(char *ptr);
     "Mercury": "vsop87",
     "Jupiter": "top2013"
   },
-  "moon_theory": "elpmpp02_llr"
+  "moon_theory": "elpmpp02_llr",
+  "numerical": {
+    "source": "de440s",
+    "file": "de440s.octant"
+  }
 }
 ```
 
@@ -85,9 +98,14 @@ void genitura_string_free(char *ptr);
 | `exclude_bodies` | нет | Массив имён `Body` (`"Sun"`, `"Moon"`, `"Mercury"`, …, `"Pluto"`), исключаемых из конфигурации Octant. |
 | `planet_theories` | нет | Объект `Body → теория`: `"vsop87"`, `"vsop2010"`, `"vsop2013"`, `"top2013"`. |
 | `moon_theory` | нет | Лунная теория: `"elpmpp02_llr"` (по умолчанию), `"elpmpp02_de405"`, `"elp2000"`; применяется через `OctantConfig::with_moon_theory`. Неизвестное значение → `invalid_request`. |
+| `numerical` | нет | Объект `{"source": "<source>", "file": "<name>"?}` — выбрать численный backend вместо Octant. Поля: `source` (обязательно, строка из списка ниже) и `file` (только для `source: "named"`). Неизвестные поля внутри объекта запрещены. |
 
 Неизвестные поля верхнего уровня запрещены (`deny_unknown_fields`).
-Порядок применения конфигурации Octant:
+
+### Выбор backend'а
+
+**Без `numerical`** используется Octant (`OctantEphemeris::open_with_config`);
+порядок применения конфигурации:
 
 1. `OctantConfig::default()` (Moon — `elpmpp02_llr`, Mercury..Mars — VSOP2013,
    Jupiter..Pluto — TOP2013);
@@ -96,6 +114,71 @@ void genitura_string_free(char *ptr);
 3. `planet_theories` (явные переопределения; могут повторно включить планету);
 4. `moon_theory` (выбор лунной теории; по умолчанию `elpmpp02_llr`);
 5. `exclude_bodies` (исключение планет; имеет приоритет над предыдущими шагами).
+
+**С `numerical`** открывается `JplEphemeris::open_source(data_dir, &source)`
+(или `open_named(data_dir, file)` для `"named"`), а `OctantConfig` не
+создаётся. Допустимые значения `numerical.source`:
+
+| `source` | Файл в `data_dir` |
+|---|---|
+| `"jpl_de"` | `jpl_de.octant` (allowlist-загрузчик `JplEphemeris::open`) |
+| `"de440s"` | `de440s.octant` |
+| `"de440"` | `de440.octant` |
+| `"de441"` | `de441.octant` |
+| `"de442s"` | `de442s.octant` |
+| `"de442"` | `de442.octant` |
+| `"inpop21a"` | `inpop21a.octant` |
+| `"epm2021"` | `epm2021.octant` |
+| `"epm2021h"` | `epm2021h.octant` |
+| `"named"` | файл из `numerical.file` (одиночное имя `.octant` в `data_dir`) |
+
+Правила `numerical`:
+
+* `file` обязателен для `source: "named"`; пустая строка, отсутствующее поле,
+  пути (`../evil`, `/abs/path.octant`), не-`.octant` расширения и любые
+  недопустимые имена отклоняются как `invalid_request` (валидация
+  `JplEphemeris::open_named`, ошибки не эхоят введённое имя).
+* Для остальных `source` поле `file` запрещено (`invalid_request`), даже если
+  оно совпадает с каноническим именем файла.
+* Неизвестный `source` → `invalid_request`.
+* При наличии `numerical` поля Octant-конфигурации
+  (`use_vsop87_for_all_planets`, `exclude_bodies`, `planet_theories`,
+  `moon_theory`) должны отсутствовать или быть пустыми/`false`; иначе
+  `invalid_request`, чтобы не создавать ложного впечатления, что они
+  применяются. `birth`, `data_dir`, `options` работают как обычно.
+* Отсутствующий/битый/несовпадающий по SHA-256 контейнер → `data_error`
+  (сообщение санитизировано адаптером `genitura-jpl`, без путей).
+* Если фича `jpl` выключена, запрос с `numerical` возвращает
+  `jpl_unavailable`.
+
+Примеры численных запросов (DE440s и INPOP21a):
+
+```json
+{
+  "schema_version": 1,
+  "birth": { "...": "..." },
+  "data_dir": "/path/to/local-data/octant",
+  "numerical": { "source": "de440s" }
+}
+```
+
+```json
+{
+  "schema_version": 1,
+  "birth": { "...": "..." },
+  "data_dir": "/path/to/inpop-data",
+  "numerical": { "source": "inpop21a" }
+}
+```
+
+```json
+{
+  "schema_version": 1,
+  "birth": { "...": "..." },
+  "data_dir": "/path/to/data",
+  "numerical": { "source": "named", "file": "de440s.octant" }
+}
+```
 
 Для vendor-данных (`vsop87e.octant` + `elp82b.octant`) с явной старой лунной
 теорией типичный запрос:
@@ -120,6 +203,15 @@ void genitura_string_free(char *ptr);
 * для конфигурации по умолчанию — также `vsop2013.octant` и `top2013.octant`;
 * `vsop2010.octant` — только если выбрана теория `vsop2010`;
 * `top2010.octant` — только если выбрана теория `top2010` (Jupiter..Pluto).
+
+Для запросов с `numerical` в `data_dir` нужен только один контейнер,
+соответствующий `source` (см. таблицу выше). Локальные данные репозитория
+лежат в `local-data/octant/` (`de440s.octant`, `de440.octant`,
+`jpl_de.octant`); `inpop21a.octant` и `epm2021.octant` могут отсутствовать.
+Тесты с численными backend'ами пропускаются, если нужного файла нет;
+INPOP21a можно указать через `GENITURA_TEST_INPOP21A_DIR` (каталог с
+`inpop21a.octant`). Тяжёлый `epm2021h.octant` (~11 ГБ) не используется в
+обычных тестах.
 
 ## JSON-схема ответа (`schema_version = 1`)
 
@@ -157,18 +249,19 @@ void genitura_string_free(char *ptr);
 | `null_pointer` | `request_json == NULL`. |
 | `invalid_utf8` | Байты запроса не являются валидным UTF-8. |
 | `invalid_json` | Синтаксически невалидный JSON. |
-| `invalid_request` | Неверная структура/поля запроса, неверные `birth`/`options` или конфигурация Octant. |
+| `invalid_request` | Неверная структура/поля запроса, неверные `birth`/`options`, конфигурация Octant или параметры `numerical` (неизвестный `source`, недопустимый/лишний `file`, конфликт с Octant-полями). |
 | `unsupported_schema_version` | `schema_version` присутствует, но не равен `1`. |
 | `missing_data_dir` | `data_dir` отсутствует или пуст. |
-| `octant_unavailable` | Крейт собран без фичи `octant`. |
-| `data_error` | Ошибка открытия/проверки контейнеров Octant. |
+| `octant_unavailable` | Крейт собран без фичи `octant` (и запрос без `numerical`). |
+| `jpl_unavailable` | Крейт собран без фичи `jpl`, а запрос содержит `numerical`. |
+| `data_error` | Ошибка открытия/проверки контейнеров Octant или численного `.octant`-контейнера. |
 | `calculation_error` | Ошибка расчёта карты (`genitura::Error`). |
 | `serialization_error` | Не удалось сериализовать ответ (на практике недостижимо). |
 | `panic` | Поймана паника при обработке запроса. |
 | `internal_error` | Аварийный fallback при невозможности сформировать JSON. |
 
 Сообщения не содержат путь `data_dir`; ошибки загрузки данных санитизированы
-адаптером Octant (имя файла/краткая причина).
+адаптерами Octant и `genitura-jpl` (имя файла из allowlist/краткая причина).
 
 ## Пример на C
 
@@ -214,7 +307,10 @@ cc -std=c11 -Icrates/genitura-ffi/include app.c \
   читаются. Эфемериды берутся только из явно переданного `data_dir`.
 * `data_dir` должен быть доверенным и неизменяемым: файлы отображаются/читаются
   как контейнеры данных; подмена или изменение файлов во время работы не
-  поддерживается.
+  поддерживается. Для `numerical` подходят только одиночные `.octant`-файлы
+  внутри `data_dir` (без симлинков и путей); проверка SHA-256 выполняется при
+  открытии, поэтому большие файлы (DE440/DE441/EPM2021H) открываются заметно
+  дольше `de440s.octant`.
 * Версия JSON-схемы — `1`; несовместимые изменения потребуют новой версии.
 * `birth` и `options` используют serde-схемы `genitura`; для их формирования
   удобно сериализовать типы `BirthData`/`ChartOptions` из Rust или следовать

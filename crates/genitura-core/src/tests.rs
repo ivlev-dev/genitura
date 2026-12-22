@@ -415,7 +415,17 @@ const MINOR_ASPECT_KINDS: [AspectKind; 6] = [
 
 const HARMONIC_ASPECT_KINDS: [AspectKind; 2] = [AspectKind::Septile, AspectKind::Novile];
 
-const ALL_ASPECT_KINDS: [AspectKind; 13] = [
+const EXTENDED_HARMONIC_ASPECT_KINDS: [AspectKind; 7] = [
+    AspectKind::Semiseptile,
+    AspectKind::Decile,
+    AspectKind::Tredecile,
+    AspectKind::Quindecile,
+    AspectKind::Vigintile,
+    AspectKind::Binovile,
+    AspectKind::Triseptile,
+];
+
+const COMPLETE_ASPECT_KINDS: [AspectKind; 13] = [
     AspectKind::Conjunction,
     AspectKind::Sextile,
     AspectKind::Square,
@@ -429,6 +439,29 @@ const ALL_ASPECT_KINDS: [AspectKind; 13] = [
     AspectKind::Quincunx,
     AspectKind::Septile,
     AspectKind::Novile,
+];
+
+const ALL_ASPECT_KINDS: [AspectKind; 20] = [
+    AspectKind::Conjunction,
+    AspectKind::Sextile,
+    AspectKind::Square,
+    AspectKind::Trine,
+    AspectKind::Opposition,
+    AspectKind::Semisextile,
+    AspectKind::Semisquare,
+    AspectKind::Quintile,
+    AspectKind::Sesquiquadrate,
+    AspectKind::Biquintile,
+    AspectKind::Quincunx,
+    AspectKind::Septile,
+    AspectKind::Novile,
+    AspectKind::Semiseptile,
+    AspectKind::Decile,
+    AspectKind::Tredecile,
+    AspectKind::Quindecile,
+    AspectKind::Vigintile,
+    AspectKind::Binovile,
+    AspectKind::Triseptile,
 ];
 
 #[test]
@@ -466,6 +499,15 @@ fn aspect_options_major_orbs_and_validation() {
     assert!((AspectKind::Septile.exact_degrees() - 360.0 / 7.0).abs() < 1e-12);
     assert_eq!(AspectKind::Septile.exact_degrees(), 360.0 / 7.0);
     assert_eq!(AspectKind::Novile.exact_degrees(), 40.0);
+    assert_eq!(AspectKind::Semiseptile.exact_degrees(), 360.0 / 14.0);
+    assert!((AspectKind::Semiseptile.exact_degrees() - 25.714_285_714_285_715).abs() < 1e-12);
+    assert_eq!(AspectKind::Decile.exact_degrees(), 36.0);
+    assert_eq!(AspectKind::Tredecile.exact_degrees(), 108.0);
+    assert_eq!(AspectKind::Quindecile.exact_degrees(), 24.0);
+    assert_eq!(AspectKind::Vigintile.exact_degrees(), 18.0);
+    assert_eq!(AspectKind::Binovile.exact_degrees(), 80.0);
+    assert!((AspectKind::Triseptile.exact_degrees() - 3.0 * 360.0 / 7.0).abs() < 1e-12);
+    assert!((AspectKind::Triseptile.exact_degrees() - 154.285_714_285_714_28).abs() < 1e-12);
 
     let custom = options
         .clone()
@@ -534,6 +576,13 @@ fn aspect_kind_exact_degrees_cover_major_and_minor() {
         (AspectKind::Quincunx, 150.0),
         (AspectKind::Septile, 360.0 / 7.0),
         (AspectKind::Novile, 40.0),
+        (AspectKind::Semiseptile, 360.0 / 14.0),
+        (AspectKind::Decile, 36.0),
+        (AspectKind::Tredecile, 108.0),
+        (AspectKind::Quindecile, 24.0),
+        (AspectKind::Vigintile, 18.0),
+        (AspectKind::Binovile, 80.0),
+        (AspectKind::Triseptile, 3.0 * 360.0 / 7.0),
     ];
     assert_eq!(expected.len(), ALL_ASPECT_KINDS.len());
     for (kind, degrees) in expected {
@@ -547,7 +596,11 @@ fn aspect_options_minor_and_all_profiles() {
     for kind in MAJOR_ASPECT_KINDS {
         assert!(major.orb_degrees(kind).is_some(), "{kind:?}");
     }
-    for kind in MINOR_ASPECT_KINDS.into_iter().chain(HARMONIC_ASPECT_KINDS) {
+    for kind in MINOR_ASPECT_KINDS
+        .into_iter()
+        .chain(HARMONIC_ASPECT_KINDS)
+        .chain(EXTENDED_HARMONIC_ASPECT_KINDS)
+    {
         assert_eq!(major.orb_degrees(kind), None, "{kind:?}");
     }
     assert_eq!(AspectOptions::default(), major);
@@ -566,7 +619,10 @@ fn aspect_options_minor_and_all_profiles() {
     ] {
         assert_eq!(minor.orb_degrees(kind), Some(orb), "{kind:?}");
     }
-    for kind in HARMONIC_ASPECT_KINDS {
+    for kind in HARMONIC_ASPECT_KINDS
+        .into_iter()
+        .chain(EXTENDED_HARMONIC_ASPECT_KINDS)
+    {
         assert_eq!(minor.orb_degrees(kind), None, "{kind:?}");
     }
     assert!(!minor.includes_angles());
@@ -589,7 +645,10 @@ fn aspect_options_minor_and_all_profiles() {
     ] {
         assert_eq!(all.orb_degrees(kind), Some(orb), "{kind:?}");
     }
-    for kind in HARMONIC_ASPECT_KINDS {
+    for kind in HARMONIC_ASPECT_KINDS
+        .into_iter()
+        .chain(EXTENDED_HARMONIC_ASPECT_KINDS)
+    {
         assert_eq!(all.orb_degrees(kind), None, "{kind:?}");
     }
     assert!(!all.includes_angles());
@@ -597,7 +656,11 @@ fn aspect_options_minor_and_all_profiles() {
     assert!(!all.includes_lots());
 
     let harmonics = AspectOptions::harmonics();
-    for kind in MAJOR_ASPECT_KINDS.into_iter().chain(MINOR_ASPECT_KINDS) {
+    for kind in MAJOR_ASPECT_KINDS
+        .into_iter()
+        .chain(MINOR_ASPECT_KINDS)
+        .chain(EXTENDED_HARMONIC_ASPECT_KINDS)
+    {
         assert_eq!(harmonics.orb_degrees(kind), None, "{kind:?}");
     }
     for (kind, orb) in [
@@ -628,9 +691,77 @@ fn aspect_options_minor_and_all_profiles() {
     ] {
         assert_eq!(complete.orb_degrees(kind), Some(orb), "{kind:?}");
     }
-    for kind in ALL_ASPECT_KINDS {
+    for kind in COMPLETE_ASPECT_KINDS {
         assert!(complete.orb_degrees(kind).is_some(), "{kind:?}");
     }
+    for kind in EXTENDED_HARMONIC_ASPECT_KINDS {
+        assert_eq!(complete.orb_degrees(kind), None, "{kind:?}");
+    }
+
+    let extended = AspectOptions::extended_harmonics();
+    for kind in MAJOR_ASPECT_KINDS
+        .into_iter()
+        .chain(MINOR_ASPECT_KINDS)
+        .chain(HARMONIC_ASPECT_KINDS)
+    {
+        assert_eq!(extended.orb_degrees(kind), None, "{kind:?}");
+    }
+    for (kind, orb) in [
+        (AspectKind::Semiseptile, DEFAULT_ORB_SEMISEPTILE_DEG),
+        (AspectKind::Decile, DEFAULT_ORB_DECILE_DEG),
+        (AspectKind::Tredecile, DEFAULT_ORB_TREDECILE_DEG),
+        (AspectKind::Quindecile, DEFAULT_ORB_QUINDECILE_DEG),
+        (AspectKind::Vigintile, DEFAULT_ORB_VIGINTILE_DEG),
+        (AspectKind::Binovile, DEFAULT_ORB_BINOVILE_DEG),
+        (AspectKind::Triseptile, DEFAULT_ORB_TRISEPTILE_DEG),
+    ] {
+        assert_eq!(extended.orb_degrees(kind), Some(orb), "{kind:?}");
+    }
+    assert_eq!(DEFAULT_ORB_SEMISEPTILE_DEG, 1.0);
+    assert_eq!(DEFAULT_ORB_DECILE_DEG, 1.5);
+    assert_eq!(DEFAULT_ORB_TREDECILE_DEG, 1.5);
+    assert_eq!(DEFAULT_ORB_QUINDECILE_DEG, 1.5);
+    assert_eq!(DEFAULT_ORB_VIGINTILE_DEG, 1.0);
+    assert_eq!(DEFAULT_ORB_BINOVILE_DEG, 1.5);
+    assert_eq!(DEFAULT_ORB_TRISEPTILE_DEG, 1.0);
+    assert!(!extended.includes_angles());
+    assert!(!extended.includes_nodes());
+    assert!(!extended.includes_lots());
+
+    let full = AspectOptions::full();
+    for (kind, orb) in [
+        (AspectKind::Conjunction, DEFAULT_ORB_CONJUNCTION_DEG),
+        (AspectKind::Sextile, DEFAULT_ORB_SEXTILE_DEG),
+        (AspectKind::Square, DEFAULT_ORB_SQUARE_DEG),
+        (AspectKind::Trine, DEFAULT_ORB_TRINE_DEG),
+        (AspectKind::Opposition, DEFAULT_ORB_OPPOSITION_DEG),
+        (AspectKind::Semisextile, DEFAULT_ORB_SEMISEXTILE_DEG),
+        (AspectKind::Semisquare, DEFAULT_ORB_SEMISQUARE_DEG),
+        (AspectKind::Quintile, DEFAULT_ORB_QUINTILE_DEG),
+        (AspectKind::Sesquiquadrate, DEFAULT_ORB_SESQUIQUADRATE_DEG),
+        (AspectKind::Biquintile, DEFAULT_ORB_BIQUINTILE_DEG),
+        (AspectKind::Quincunx, DEFAULT_ORB_QUINCUNX_DEG),
+        (AspectKind::Septile, DEFAULT_ORB_SEPTILE_DEG),
+        (AspectKind::Novile, DEFAULT_ORB_NOVILE_DEG),
+        (AspectKind::Semiseptile, DEFAULT_ORB_SEMISEPTILE_DEG),
+        (AspectKind::Decile, DEFAULT_ORB_DECILE_DEG),
+        (AspectKind::Tredecile, DEFAULT_ORB_TREDECILE_DEG),
+        (AspectKind::Quindecile, DEFAULT_ORB_QUINDECILE_DEG),
+        (AspectKind::Vigintile, DEFAULT_ORB_VIGINTILE_DEG),
+        (AspectKind::Binovile, DEFAULT_ORB_BINOVILE_DEG),
+        (AspectKind::Triseptile, DEFAULT_ORB_TRISEPTILE_DEG),
+    ] {
+        assert_eq!(full.orb_degrees(kind), Some(orb), "{kind:?}");
+    }
+    for kind in ALL_ASPECT_KINDS {
+        assert!(full.orb_degrees(kind).is_some(), "{kind:?}");
+    }
+    assert!(!full.includes_angles());
+    assert!(!full.includes_nodes());
+    assert!(!full.includes_lots());
+
+    assert_eq!(AspectOptions::extended(), extended);
+    assert_eq!(AspectOptions::all_with_harmonics(), full);
 
     let none = AspectOptions::none();
     for kind in ALL_ASPECT_KINDS {
@@ -726,7 +857,9 @@ fn aspect_kind_and_options_serde_roundtrip() {
         AspectOptions::minor(),
         AspectOptions::all(),
         AspectOptions::harmonics(),
+        AspectOptions::extended_harmonics(),
         AspectOptions::complete(),
+        AspectOptions::full(),
         AspectOptions::none(),
         AspectOptions::minor()
             .with_aspect(AspectKind::Quincunx, 4.0)
@@ -747,6 +880,13 @@ fn aspect_kind_and_options_serde_roundtrip() {
         "include_lots": false,
     });
     assert!(serde_json::from_value::<AspectOptions>(invalid).is_err());
+    let mut wrong_length =
+        serde_json::to_value(AspectOptions::full()).expect("serialize full options");
+    wrong_length["orbs"]
+        .as_array_mut()
+        .expect("orbs array")
+        .pop();
+    assert!(serde_json::from_value::<AspectOptions>(wrong_length).is_err());
 }
 
 #[test]
@@ -1100,4 +1240,44 @@ fn warnings_and_errors_display_without_panicking() {
         requested_tt: JulianDate::<Tt>::from_jd(0.0).expect("finite"),
     };
     assert!(range_error.to_string().contains("outside"));
+}
+
+#[test]
+fn extended_harmonic_aspects_match_exact_angles_and_orbits() {
+    let first = ChartPoint::Body(Body::Sun);
+    let second = ChartPoint::Body(Body::Moon);
+    let cases = [
+        (
+            AspectKind::Semiseptile,
+            360.0 / 14.0,
+            DEFAULT_ORB_SEMISEPTILE_DEG,
+        ),
+        (AspectKind::Decile, 36.0, DEFAULT_ORB_DECILE_DEG),
+        (AspectKind::Tredecile, 108.0, DEFAULT_ORB_TREDECILE_DEG),
+        (AspectKind::Quindecile, 24.0, DEFAULT_ORB_QUINDECILE_DEG),
+        (AspectKind::Vigintile, 18.0, DEFAULT_ORB_VIGINTILE_DEG),
+        (AspectKind::Binovile, 80.0, DEFAULT_ORB_BINOVILE_DEG),
+        (
+            AspectKind::Triseptile,
+            3.0 * 360.0 / 7.0,
+            DEFAULT_ORB_TRISEPTILE_DEG,
+        ),
+    ];
+    let full = AspectOptions::full();
+    for (kind, exact, orb) in cases {
+        assert_eq!(kind.exact_degrees(), exact, "{kind:?}");
+        assert_eq!(full.orb_degrees(kind), Some(orb), "{kind:?}");
+        assert_eq!(
+            AspectOptions::extended_harmonics().orb_degrees(kind),
+            Some(orb),
+            "{kind:?}"
+        );
+        let exact_aspect = Aspect::new(second, first, kind, exact).expect("exact extended aspect");
+        assert_eq!(exact_aspect.kind(), kind);
+        assert_eq!(exact_aspect.exact_degrees(), exact);
+        assert_eq!(exact_aspect.orb_degrees(), 0.0);
+        let shifted =
+            Aspect::new(first, second, kind, exact + orb).expect("extended aspect at orb boundary");
+        assert!((shifted.orb_degrees() - orb).abs() < 1e-12, "{kind:?}");
+    }
 }

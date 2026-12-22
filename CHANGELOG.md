@@ -9,6 +9,170 @@
 Разделы ниже фиксируют этапы v0.2 и v0.3, реализованные и подключённые к
 фасаду; после повышения версии они станут `[0.2.0]` и `[0.3.0]`.
 
+### Добавлено — Western-Extras: 7 гармоник, профекции Daily/Hourly, синастрия и композит
+
+- **20 видов аспектов (`genitura-core`):** добавлены 7 гармоник
+  `AspectKind::{Semiseptile (360/14°), Decile (36°), Tredecile (108°),
+  Quindecile (24°), Vigintile (18°), Binovile (80°), Triseptile
+  (3 × 360/7°)}` и константы `DEFAULT_ORB_{SEMISEPTILE,DECILE,TREDECILE,
+  QUINDECILE,VIGINTILE,BINOVILE,TRISEPTILE}_DEG` (1.0/1.5/1.5/1.5/1.0/1.5/1.0).
+  Профили `AspectOptions`: `extended_harmonics()` (синоним `extended()`) —
+  7 новых, `full()` (синоним `all_with_harmonics()`) — все 20;
+  `major()`/`minor()`/`all()`/`harmonics()`/`complete()` сохранены
+  (`all()` — 11 классических, `complete()` — 13 с септилем/новилем).
+  Внутренний лимит/формат serde `AspectOptions` — массив из **20** орбисов
+  (`[Option<f64>; 20]`), формат JSON расширен с 13; прежние профили
+  по-прежнему не включают новые гармоники.
+- **Профекции Daily/Hourly и `ProfectionAnchor` (`genitura-predictive`):**
+  `ProfectionLevel::{Annual, Monthly, Daily, Hourly}`,
+  `ProfectionAnchor::{Ascendant (по умолчанию), Moon, Sun, Lot(LotKind)}`,
+  универсальная `profection(natal, target, level, options)` и обёртки
+  `daily_profection`/`hourly_profection`; `ProfectionOptions::anchor/get_anchor`;
+  `Profection` получил `anchor()`, `day_index()`, `hour_index()`. Дневная
+  профекция идёт от месячного дома по полным UTC-суткам (`day_index ∈ 0..=30`),
+  часовая — от дневного по UTC-часам (`hour_index ∈ 0..=23`); границы UTC
+  сдвигаются на 1 мс внутрь интервала из-за `f64`-разрешения юлианской даты.
+  Serde обратно совместим: старый JSON без `anchor`/`day_index`/`hour_index`
+  читается как `Ascendant`/`None`, `ProfectionOptions::default()` пишется как
+  `{}`; некорректные индексы/уровни/периоды отклоняются.
+- **Синастрия и композит (`genitura-predictive`):**
+  `SynastryOptions`, `SynastryAspect`, `HouseOverlay`, `Synastry`,
+  `synastry()` — только межкартные аспекты, флаги участия (тела всегда,
+  углы по умолчанию включены, узлы/Лилит/жребии/Селена выключены), оверлеи
+  домов в обе стороны, требование одинакового зодиака (`synastry.zodiac`);
+  `CompositeOptions`, `CompositeChart`, `MidpointPolicy::ShortestArc`,
+  `composite_chart()` — середины по кратчайшей дуге для позиций и домов
+  (пересечение точек карт, `Derived` без движения), аспекты по
+  `CompositeOptions::aspects()`, требование одинаковых `Zodiac` и
+  `HouseSystem` (`composite.zodiac`/`composite.house_system`). Оба результата
+  и опции поддерживают serde (`schema_version = 1`) с валидацией
+  сортировки/инвариантов.
+- **Фасад и тесты:** новые типы/функции экспортированы в корень и `prelude`
+  (`genitura::predictive::*` покрывает всё); док-комментарии корня и
+  `predictive` обновлены; добавлены `extensions_v8.rs` (доступ к API,
+  20 видов/орбисы, сигнатуры, синтетические проверки, serde round-trip) и
+  тесты `genitura-core`/`genitura-predictive`
+  (`extended_harmonics.rs`, `profections.rs`, `synastry.rs`, `composite.rs`).
+
+### Добавлено — Vedic-Extras: деептади-авастхи, варга-дипадья (Вимшопака) и йоги
+
+- **Деептади-авастхи (`genitura-vedic::avastha`):** `DeeptadiAvastha` (11
+  состояний: `Deepta`, `Swastha`, `Pramudita`, `Santa`, `Deena`, `Khala`,
+  `Atikhala`, `Duhkhita`, `Vikala`, `Kopa`, `Vakra`; `Atikhala`/`Vakra` —
+  расширения модели), `AvasthaDignity` (9 ступеней), `AvasthaFriendship::
+  {Compound (по умолчанию), Natural}`, `AvasthaPriority::{AfflictionFirst
+  (по умолчанию), DignityFirst}`, `RetrogradeMissingPolicy::{Ignore
+  (по умолчанию), Error}`, `AvasthaOptions`, `PlanetAvastha`, `Avasthas`,
+  `deeptadi_avastha()`, `avasthas()`; сожжение — через `CombustionPolicy`,
+  опции мулатриконы/вредителя/ретро. Имена и соответствие ступеням — по
+  традиции BPHS/Phaladeepika (оговорка в док-комментариях; внешний оракул не
+  использовался).
+- **Варга-дипадья / Вимшопака-бала (`genitura-vedic::varga_dipadya`):**
+  `VargaDipadyaScheme::{Shadvarga, Saptavarga, Dasavarga, Shodasavarga
+  (по умолчанию)}`, константы весов `SHADVARGA_WEIGHTS`/`SAPTAVARGA_WEIGHTS`/
+  `DASAVARGA_WEIGHTS`/`SHODASAVARGA_WEIGHTS` (сумма 20),
+  `VargaDipadyaDignityMode::{FullDignity (по умолчанию), RelationOnly}`,
+  `VargaDipadyaDignity`, `VargaDipadyaBand` (`Negligible`/`Small`/`Moderate`/
+  `Full`), `VargaDipadyaOptions`, `VargaDipadyaPart`, `PlanetVargaDipadya`,
+  `VargaDipadyaReport`, `varga_dipadya()`. **Оговорка:** «варга-дипадья» —
+  запрошенное имя; канонического классического фактора с таким названием нет,
+  реализована **Вимшопака-бала** (BPHS 7.17–27); это не Шадбала и не заменяет
+  `saptavargaja-bala`. Итоги `0…20`, ранги с делением мест, `is_strong` по
+  порогу `strong_threshold` (15.0); узлы не входят.
+- **Йоги (`genitura-vedic::yogas`):** `YogaKind` (23 вида: 5 Махапуруш,
+  Gajakesari, Budhaditya, ChandraMangala, Sunapha/Anapha/Durudhura/Kemadruma,
+  Vesi/Vasi/Ubhayachari, RajaYoga, DhanaYoga, ViparitaRajaYoga (Harsha/
+  Sarala/Vimala), Amala, Saraswati, Lakshmi, Chatussagara, KalaSarpa),
+  `YogaConnection`, `YogaConnectionOptions`, `LakshmiScheme::{Phaladeepika
+  (по умолчанию), Bphs36}`, `YogaOptions`, `YogaOccurrence`, `YogaReport`,
+  `yogas()`, `YOGA_REPORT_SCHEMA_VERSION = 1`. Правила: Панча-Махапуруша с
+  опциями экзальтации/мулатриконы; Budhaditya с требованием несожжённого
+  Меркурия (отключаемо); отмены Kemadruma (опция); Raja/Dhana — связь
+  управителей кендры/триконы и домов `2/5/9/11` (соединение/взаимный
+  аспект/обмен); Viparita — Phaladeepika 6.57 + опция ассоциаций дустхан;
+  Amala/Saraswati (достоинство Юпитера опционально)/Lakshmi/Chatussagara.
+  **Оговорка:** спорная KalaSarpa выключена по умолчанию
+  (`include_kala_sarpa = false`) и помечается в `notes`; не реализованы
+  32 Набхаса-йоги, все 66/30 обменов, Neecha-Bhanga и др. Отчёт
+  детерминирован, serde валидирует сортировку/дубли/`schema_version`.
+- **Фасад и тесты:** все новые типы/функции/константы экспортированы в
+  корень и `prelude`; `Yoga` в корне по-прежнему из панчанги, йоги-отчёт —
+  `YogaOccurrence` (алиас `yogas::Yoga` доступен только в модуле);
+  `extensions_v8.rs` проверяет синтетические `avasthas`/`deeptadi_avastha`/
+  `varga_dipadya`/`yogas` и serde round-trip.
+
+### Добавлено — Sabian-License: загрузчик лицензируемых пользователем таблиц
+
+- **`genitura-chart::sabian`:** `SabianSymbolTable`,
+  `SabianSymbolMetadata`, `SabianError`, константы `SABIAN_SYMBOL_COUNT = 360`,
+  `MAX_SABIAN_SYMBOL_CHARS = 2000`, `MAX_SABIAN_METADATA_CHARS = 4096`,
+  `MAX_SABIAN_TABLE_BYTES = 4 МиБ`; `from_entries`, `from_json_str`,
+  `from_json_file`, `to_json_string`, `metadata()`, `symbol_text()`;
+  `SabianSymbolTable` реализует `SabianSymbolSource` и работает с
+  `sabian_symbol`. JSON (`schema_version = 1`): обязательные `name`/`source`/
+  `license`, опциональные `retrieved`/`language`/`notes`, `symbols` — объект
+  `"1"`…`"360"` (канонические ключи, без пропусков/дублей) или массив из 360
+  строк; текст непустой, без `\0`, ≤2000 символов Unicode; файл ≤4 МиБ.
+  Экспорт всегда канонический объект. **Оговорка:** тексты Сабианских
+  символов (оригинал/переводы) не вшиты и не поставляются из-за авторского
+  права; библиотека предоставляет только загрузчик/индексацию, пользователь
+  несёт ответственность за лицензию и соответствие текстов градусам.
+- **Фасад и тесты:** новые имена в корне/prelude; тесты
+  `crates/genitura-chart/tests/sabian_license.rs` и синтетическая таблица
+  `"Synthetic N"` в `extensions_v8.rs` (реальные тексты не используются).
+
+### Добавлено — FFI: численный backend в JSON и `jpl` в default-features
+
+- **`genitura-ffi`:** необязательное поле запроса
+  `"numerical": {"source": "<source>", "file": "<name>"?}`; допустимые
+  `source`: `jpl_de`, `de440s`, `de440`, `de441`, `de442s`, `de442`,
+  `inpop21a`, `epm2021`, `epm2021h`, `named`. Для `named` обязателен
+  `file` (одиночное имя `.octant` в `data_dir`), для остальных `file`
+  запрещён; конфликт с Octant-полями (`use_vsop87_for_all_planets`,
+  `exclude_bodies`, `planet_theories`, `moon_theory`) → `invalid_request`;
+  при выключенной фиче `jpl` → `jpl_unavailable`. Обновлены заголовок
+  `include/genitura.h` и README. `default = ["octant", "jpl"]`, фичи
+  `octant`/`jpl`; `--no-default-features` возвращает `octant_unavailable`/
+  `jpl_unavailable`. Тесты с контейнерами пропускаются при их отсутствии
+  (CI без `local-data` проходит); проверены `de440s`, `de440`, `named`,
+  `jpl_de` и `inpop21a` (при наличии файла).
+
+### Добавлено — QA JPL/Moon: fuzz `ffi_json`, property-тесты, `moon_backends` и benchmarks-v3
+
+- **Fuzz:** добавлена восьмая цель `fuzz/fuzz_targets/ffi_json.rs` для
+  C ABI/JSON-контракта `genitura-ffi` (валидный JSON-ответ, `schema_version:
+  1`, `ok`, отсутствие паник/`NULL`, освобождение строк, LeakSanitizer);
+  seed-корпус `fuzz/corpus/ffi_json/` — 54 файла (всего в корпусе **126**
+  файлов); `fuzz/Cargo.toml` подключает `genitura-ffi` с default-фичами
+  (`octant`, `jpl`); обновлены `fuzz/README.md` и `scripts/fuzz-smoke.sh`.
+- **Property-тесты (`crates/genitura/tests/properties.rs`):** теперь **43**
+  теста (включая serde-свойства), с фичей `jpl` — **48**; добавлены
+  проверки JPL/DE440s (открытие контейнеров, состояния, окно валидности),
+  ELP/MPP02-дефолта Octant и FFI JSON-фрагментов.
+- **Бенчмарк `moon_backends` и отчёт `docs/calibration/benchmarks-v3.md`:**
+  сравнение ELP/MPP02 LLR (дефолт), ELP/MPP02 DE405, ELP2000-82B и
+  `JplEphemeris` DE440s. Ключевые цифры быстрого прогона 2026-12-22 UTC:
+  `state_moon` — LLR ~473 µs, DE405 ~491 µs, ELP2000 ~1.05 ms, JPL DE440s
+  ~3.28 ms; `apparent_position` Луны — LLR ~4.9 ms, JPL ~40 ms;
+  `NatalChart::compute` — дефолт ~859 ms против ELP2000 ~993 ms. Машина была
+  загружена, цифры шумные и не являются SLA/baseline.
+- **CI/скрипт:** в job `jpl` добавлены `extensions_v8` (`jpl` и `serde,jpl`)
+  и `properties` с `jpl`/`serde,jpl`; в `scripts/check-feature-matrix.sh` —
+  аналогично; обновлены README/NOTICE (счётчик seed, лицензии).
+
+### Изменено — фасад, документация и тесты v0.8
+
+- `crates/genitura/src/lib.rs`: экспорт 7 новых `DEFAULT_ORB_*`, `Sabian*`-
+  загрузчика, профекций `ProfectionAnchor`/`profection`/`daily_profection`/
+  `hourly_profection`, синастрии/композита, ведических авастх/варга-дипадьи/
+  йогов в корень и `prelude`; обновлены док-комментарии корня, `vedic` и
+  `predictive`.
+- Новый интеграционный тест `crates/genitura/tests/extensions_v8.rs` (7
+  тестов; синтетика + vendor Octant, без `local-data`).
+- README (разделы западных аспектов, ведических экстра-расширений, профекций,
+  синастрии/композита, Сабианских символов, FFI, фаззинга, ограничений и
+  дорожной карты), NOTICE (Сабианские тексты и зависимости), CHANGELOG.
+
 ### Добавлено — Octant v5 `d8b44ba`: ELP/MPP02 по умолчанию, `MoonTheory`/`Top2010` и `genitura-jpl`
 
 - **Вендорный Octant обновлён до `d8b44ba` (v5):** контейнеры
@@ -162,27 +326,45 @@
   (`aspect_harmonics.rs`, `planetary_returns.rs`, `primary_directions.rs`),
   фасада `minor_aspects.rs` и `extensions_v6.rs`.
 
-### Ограничения (актуально после v0.6)
+### Ограничения (актуально после v0.8)
 
 - **Ведические:** переменные модели года поддержаны только через
   `*_with_calendar`/`YearArithmetic`; в `SolarReturn` модели
   `SolarYearFrame::{Sidereal, Tropical}` при постоянной айанамше дают
-  одинаковые границы; нет граха-арудх и арудх варг; нет Деептади-авастх и
-  других школ авастх, варга-дипадьи, отдельных классических таблиц для
-  варга-Аштакаварги и пороговой классификации BAV/SAV; для сожжения доступны
-  только стандартные орбисы (`Standard`/`Disabled`); без явной средней
-  долготы/сигхроччи Чешта Марса–Сатурна остаётся упрощённой шкалой; йоги и
-  специальные лагны не реализованы; внешний численный оракул для школьных
-  правил не использовался.
+  одинаковые границы; нет граха-арудх и арудх варг; другие школы авастх,
+  кроме Балади и Деептади (`avastha`), не реализованы; «варга-дипадья»
+  (`varga_dipadya`) — запрошенное имя, фактически реализована Вимшопака-бала
+  (BPHS 7.17–27); отдельных классических таблиц для варга-Аштакаварги и
+  пороговой классификации BAV/SAV нет; для сожжения доступны только
+  стандартные орбисы (`Standard`/`Disabled`); без явной средней
+  долготы/сигхроччи Чешта Марса–Сатурна остаётся упрощённой шкалой; йоги
+  реализованы для 23 видов (`yogas`) — не реализованы 32 Набхаса-йоги, все
+  66/30 обменов, Neecha-Bhanga и др., спорная KalaSarpa выключена по
+  умолчанию; специальные лагны не реализованы; внешний численный оракул для
+  школьных правил не использовался.
 - **Западные:** проверены реальными данными только возвраты Mars, Jupiter,
   Saturn (остальные тела реализованы без полной реальной проверки); Pluto
-  требует контейнера/теории; нет других гармоник кроме септиля/новиля,
-  синастрии/композитов, профекций других уровней и интерпретаций; `Applying
-  Unknown` сохраняется для точек без скорости/точного аспекта.
+  требует контейнера/теории; экзотические гармоники сверх 20 реализованных
+  видов аспектов не добавлены; интерпретаций нет; профекции — только
+  `Annual`/`Monthly`/`Daily`/`Hourly` с опорой `ProfectionAnchor`
+  (ASC/Луна/Солнце/жребий), произвольные опоры/домовые школы не
+  поддерживаются; композит поддерживает только `MidpointPolicy::ShortestArc`
+  и требует одинаковых `Zodiac`/`HouseSystem` (синастрия — одинакового
+  зодиака); `ApplyingState::Unknown` сохраняется для точек без
+  скорости/точного аспекта.
+- **Сабианские символы:** тексты (оригинал/переводы) не входят в библиотеку
+  из-за авторского права; `SabianSymbolTable` — только загрузчик/экспортёр
+  пользовательских лицензированных JSON-таблиц, ответственность за лицензию
+  на пользователе.
+- **FFI:** `default = ["octant", "jpl"]`; `genitura-ffi` на WASM/в браузере
+  не поддерживается; контейнеры `numerical` — только одиночные
+  `.octant`-файлы в `data_dir`; большие DE/EPM-контейнеры открываются
+  заметно дольше `de440s`.
 - **Калибровка:** DE440-отчёт — сетка 20 дат без гравитационного отклонения
   и без сегментов центров Марса…Плутона; формальная таблица допусков не
   утверждена, пороги тестов на полной сетке не обновлялись; внешние
-  школьные правила не калибровались.
+  школьные правила не калибровались; цифры `benchmarks-v3.md` сняты на
+  загруженной машине и шумные (нужен baseline на выделенном раннере).
 
 ### Добавлено — Stronger через Шадбалу, BPHS 51, раздельная Санката и калибровка v2 (`genitura-vedic`, `genitura`)
 

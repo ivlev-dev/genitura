@@ -13,7 +13,7 @@ use std::ffi::{CStr, CString, c_char};
 #[cfg(feature = "octant")]
 use std::fs;
 use std::path::Path;
-#[cfg(feature = "octant")]
+#[cfg(any(feature = "octant", feature = "jpl"))]
 use std::path::PathBuf;
 #[cfg(feature = "octant")]
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -414,4 +414,271 @@ fn natal_chart_json_with_default_config_from_env() {
 fn chart_request_without_octant_feature_returns_error() {
     let response = call(&base_request(Some(Path::new("/tmp"))));
     assert_error(&response, "octant_unavailable");
+}
+
+#[cfg(feature = "jpl")]
+fn local_octant_data_dir() -> Option<PathBuf> {
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let local = workspace_root.join("local-data/octant");
+    local.is_dir().then_some(local)
+}
+
+#[cfg(feature = "jpl")]
+fn assert_valid_numerical_chart(response: &Value) {
+    assert_eq!(response["schema_version"], json!(1));
+    assert_eq!(response["ok"], json!(true), "{response}");
+    assert!(response.get("error").is_none());
+    assert!(response["warnings"].is_array());
+    let chart: NatalChart =
+        serde_json::from_value(response["chart"].clone()).expect("chart JSON deserializes");
+    assert_eq!(chart.provenance().engine().engine(), "octant-jpl");
+    let sun = chart
+        .position(ChartPoint::Body(Body::Sun))
+        .expect("Sun position");
+    let moon = chart
+        .position(ChartPoint::Body(Body::Moon))
+        .expect("Moon position");
+    for longitude in [sun.longitude().degrees(), moon.longitude().degrees()] {
+        assert!(
+            longitude.is_finite(),
+            "longitude must be finite: {longitude}"
+        );
+        assert!(
+            (0.0..360.0).contains(&longitude),
+            "longitude must be normalized: {longitude}"
+        );
+    }
+}
+
+#[cfg(feature = "jpl")]
+fn assert_numerical_source_ok(data_dir: &Path, source: &str) {
+    let mut request = base_request(Some(data_dir));
+    request["numerical"] = json!({ "source": source });
+    let response = call(&request);
+    assert_valid_numerical_chart(&response);
+}
+
+#[cfg(feature = "jpl")]
+#[test]
+fn numerical_de440s_calculates_chart_when_data_available() {
+    let Some(data_dir) = local_octant_data_dir() else {
+        eprintln!("skipping: local-data/octant is not available");
+        return;
+    };
+    if !data_dir.join("de440s.octant").is_file() {
+        eprintln!("skipping: de440s.octant is not available");
+        return;
+    }
+    assert_numerical_source_ok(&data_dir, "de440s");
+}
+
+#[cfg(feature = "jpl")]
+#[test]
+fn numerical_de440_calculates_chart_when_data_available() {
+    let Some(data_dir) = local_octant_data_dir() else {
+        eprintln!("skipping: local-data/octant is not available");
+        return;
+    };
+    if !data_dir.join("de440.octant").is_file() {
+        eprintln!("skipping: de440.octant is not available");
+        return;
+    }
+    assert_numerical_source_ok(&data_dir, "de440");
+}
+
+#[cfg(feature = "jpl")]
+#[test]
+fn numerical_named_de440s_calculates_chart_when_data_available() {
+    let Some(data_dir) = local_octant_data_dir() else {
+        eprintln!("skipping: local-data/octant is not available");
+        return;
+    };
+    if !data_dir.join("de440s.octant").is_file() {
+        eprintln!("skipping: de440s.octant is not available");
+        return;
+    }
+    let mut request = base_request(Some(&data_dir));
+    request["numerical"] = json!({ "source": "named", "file": "de440s.octant" });
+    let response = call(&request);
+    assert_valid_numerical_chart(&response);
+}
+
+#[cfg(feature = "jpl")]
+#[test]
+fn numerical_named_file_is_validated() {
+    let missing_dir = Path::new("/genitura-ffi/does/not/exist");
+
+    let mut request = base_request(Some(missing_dir));
+    request["numerical"] = json!({ "source": "named" });
+    assert_error(&call(&request), "invalid_request");
+
+    let mut request = base_request(Some(missing_dir));
+    request["numerical"] = json!({ "source": "named", "file": "" });
+    assert_error(&call(&request), "invalid_request");
+
+    for invalid_name in ["../evil.octant", "..", "evil.txt", "/etc/passwd"] {
+        let mut request = base_request(Some(missing_dir));
+        request["numerical"] = json!({ "source": "named", "file": invalid_name });
+        let response = call(&request);
+        assert_error(&response, "invalid_request");
+        let message = response["error"]["message"].as_str().unwrap();
+        assert!(
+            !message.contains("evil") && !message.contains("passwd"),
+            "error must not echo file name: {message}"
+        );
+    }
+
+    let mut request = base_request(Some(missing_dir));
+    request["numerical"] = json!({ "source": "named", "file": "does-not-exist.octant" });
+    let response = call(&request);
+    assert_error(&response, "data_error");
+    let message = response["error"]["message"].as_str().unwrap();
+    assert!(
+        !message.contains("genitura-ffi/does/not/exist"),
+        "error must not echo data_dir: {message}"
+    );
+}
+
+#[cfg(feature = "jpl")]
+#[test]
+fn numerical_request_shape_and_conflicts_are_validated() {
+    let missing_dir = Path::new("/genitura-ffi/does/not/exist");
+
+    for numerical in [
+        json!("de440s"),
+        json!({ "source": 1 }),
+        json!({ "source": "de440s", "unknown": true }),
+        json!({ "source": "unknown" }),
+        json!({ "source": "de440s", "file": "de440s.octant" }),
+    ] {
+        let mut request = base_request(Some(missing_dir));
+        request["numerical"] = numerical;
+        let response = call(&request);
+        assert_error(&response, "invalid_request");
+        let message = response["error"]["message"].as_str().unwrap();
+        assert!(
+            !message.contains("genitura-ffi/does/not/exist"),
+            "error must not echo data_dir: {message}"
+        );
+    }
+
+    let conflicts = [
+        json!({ "planet_theories": { "Mercury": "vsop87" } }),
+        json!({ "moon_theory": "elp2000" }),
+        json!({ "exclude_bodies": ["Pluto"] }),
+        json!({ "use_vsop87_for_all_planets": true }),
+    ];
+    for conflict in conflicts {
+        let mut request = base_request(Some(missing_dir));
+        request["numerical"] = json!({ "source": "de440s" });
+        for (key, value) in conflict.as_object().unwrap() {
+            request[key] = value.clone();
+        }
+        let response = call(&request);
+        assert_error(&response, "invalid_request");
+        let message = response["error"]["message"].as_str().unwrap();
+        assert!(
+            !message.contains("genitura-ffi/does/not/exist"),
+            "error must not echo data_dir: {message}"
+        );
+    }
+}
+
+#[cfg(feature = "jpl")]
+#[test]
+fn numerical_inpop21a_calculates_chart_when_data_available() {
+    let data_dir = std::env::var_os("GENITURA_TEST_INPOP21A_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.join("inpop21a.octant").is_file())
+        .or_else(|| local_octant_data_dir().filter(|path| path.join("inpop21a.octant").is_file()));
+    let Some(data_dir) = data_dir else {
+        eprintln!(
+            "skipping: inpop21a.octant is not available in GENITURA_TEST_INPOP21A_DIR or local-data/octant"
+        );
+        return;
+    };
+    assert_numerical_source_ok(&data_dir, "inpop21a");
+}
+
+#[cfg(feature = "jpl")]
+#[test]
+fn numerical_clear_input_rejects_octant_configuration() {
+    let request = json!({
+        "schema_version": 1,
+        "birth": sample_birth_value(),
+        "data_dir": "/genitura-ffi/does/not/exist",
+        "numerical": { "source": "de440s" },
+        "planet_theories": { "Mercury": "vsop87" }
+    });
+    assert_error(&call(&request), "invalid_request");
+}
+
+#[test]
+fn numerical_request_without_data_dir_returns_missing_data_dir() {
+    let mut request = base_request(None);
+    request["numerical"] = json!({ "source": "de440s" });
+    assert_error(&call(&request), "missing_data_dir");
+}
+
+#[cfg(not(feature = "jpl"))]
+#[test]
+fn numerical_request_without_jpl_feature_returns_jpl_unavailable() {
+    let mut request = base_request(Some(Path::new("/tmp")));
+    request["numerical"] = json!({ "source": "de440s" });
+    assert_error(&call(&request), "jpl_unavailable");
+}
+
+#[cfg(all(feature = "jpl", feature = "octant"))]
+fn angular_difference_degrees(a: f64, b: f64) -> f64 {
+    let difference = (a - b).rem_euclid(360.0);
+    difference.min(360.0 - difference)
+}
+
+#[cfg(all(feature = "jpl", feature = "octant"))]
+#[test]
+fn numerical_de440s_agrees_with_octant_within_tolerance() {
+    let Some(data_dir) = local_octant_data_dir() else {
+        eprintln!("skipping: local-data/octant is not available");
+        return;
+    };
+    let required = [
+        "de440s.octant",
+        "vsop87e.octant",
+        "vsop2013.octant",
+        "top2013.octant",
+        "elpmpp02-llr.octant",
+    ];
+    if let Some(missing) = required.iter().find(|name| !data_dir.join(name).is_file()) {
+        eprintln!("skipping: local-data/octant does not contain {missing}");
+        return;
+    }
+
+    let octant_response = call(&base_request(Some(&data_dir)));
+    assert_eq!(octant_response["ok"], json!(true), "{octant_response}");
+    let mut request = base_request(Some(&data_dir));
+    request["numerical"] = json!({ "source": "de440s" });
+    let numerical_response = call(&request);
+    assert_valid_numerical_chart(&numerical_response);
+
+    let octant_chart: NatalChart =
+        serde_json::from_value(octant_response["chart"].clone()).expect("octant chart JSON");
+    let numerical_chart: NatalChart =
+        serde_json::from_value(numerical_response["chart"].clone()).expect("numerical chart JSON");
+    for (label, body) in [("Sun", Body::Sun), ("Moon", Body::Moon)] {
+        let octant = octant_chart
+            .position(ChartPoint::Body(body))
+            .expect("octant position")
+            .longitude()
+            .degrees();
+        let numerical = numerical_chart
+            .position(ChartPoint::Body(body))
+            .expect("numerical position")
+            .longitude()
+            .degrees();
+        let difference = angular_difference_degrees(octant, numerical);
+        assert!(
+            difference < 0.1,
+            "{label} longitude differs by {difference} degrees (octant {octant}, de440s {numerical})"
+        );
+    }
 }

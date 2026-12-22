@@ -11,8 +11,9 @@ publish = false
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [features]
-default = ["octant"]
+default = ["octant", "jpl"]
 octant = ["genitura/octant"]
+jpl = ["genitura/jpl"]
 
 [dependencies]
 genitura = { path = "../genitura", version = "0.1.0", default-features = false, features = [

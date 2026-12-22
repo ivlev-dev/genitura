@@ -5,7 +5,13 @@ workspace. Крейт `genitura` подключается с `default-features =
 фичами `["std", "serde"]`: `octant`, `simd` и тяжёлые данные для целей
 фаззинга не нужны. Зависимости фаззинг-крейта: `libfuzzer-sys`, `serde`,
 `serde_json` (с `float_roundtrip`, как в корневом workspace — иначе
-десериализация собственного JSON-вывода может менять младший бит `f64`).
+десериализация собственного JSON-вывода может менять младший бит `f64`), а
+также `genitura-ffi` для цели `ffi_json`. `genitura-ffi` подключается с
+фичами по умолчанию (`octant`, `jpl`), поэтому сборка фаззинг-крейта тянет
+`genitura-octant`, `genitura-jpl` и `octant` с численным backend'ом: это
+заметно увеличивает время первой сборки, зато цель проверяет полный
+C ABI/JSON-контракт, включая `moon_theory`, `planet_theories` и
+`numerical`.
 
 ## Требования
 
@@ -27,6 +33,7 @@ ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run serde_types -- -detect_leaks
 ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run serde_natal_chart -- -detect_leaks=1 -runs=1000
 ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run serde_vedic -- -detect_leaks=1 -runs=1000
 ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run serde_advanced -- -detect_leaks=1 -runs=1000
+ASAN_OPTIONS=detect_leaks=1 cargo +nightly fuzz run ffi_json -- -detect_leaks=1 -runs=1000
 ```
 
 LeakSanitizer включён (для ASan-сборок `detect_leaks=1` — значение по
@@ -53,7 +60,7 @@ ASAN_OPTIONS=detect_leaks=1 cargo fuzz run civil_datetime -- -detect_leaks=1 -ru
 `fuzz/corpus/<target>/`; артефакты падений — в `fuzz/artifacts/<target>/`
 (оба каталога артефактов в `.gitignore`; seed-корпус — версионируется).
 
-## Цели и инварианты
+## Цели и инварианты (8 целей)
 
 | Цель | Вход | Что проверяется |
 |---|---|---|
@@ -64,6 +71,7 @@ ASAN_OPTIONS=detect_leaks=1 cargo fuzz run civil_datetime -- -detect_leaks=1 -ru
 | `serde_natal_chart` | до 64 КБ JSON | `serde_json::from_slice::<NatalChart>`; для `Ok`: roundtrip и стабильная сериализация, конечность JD момента, границ домов и долгот позиций. |
 | `serde_vedic` | байт-селектор `% 10` + JSON | По очереди `NakshatraPosition`, `VedicChart`, `DashaTree`, `Ashtakavarga`, `Panchanga`, `Upagrahas`, `SudarshanaChart`, `TransitChart`, `ReturnChart`, `ProgressedChart` (до 64 КБ). Для `Ok`: roundtrip и стабильная сериализация. |
 | `serde_advanced` | байт-селектор `% 17` + JSON | По очереди `ShodhanaOptions`, `ShodhanaAshtakavarga`, `ShodhyaPinda`, `GrahaStrength`, `CoLordStrength`, `StrengthFactor`, `Profection`, `ProfectionPeriod`, `ProfectionOptions`, `PrimaryDirection`, `PrimaryDirectionOptions`, `SelenaConvention`, `SabianDegree`, `HeliocentricPosition`, `HeliocentricFrame`, `LotKind`, `AspectKind` (до 64 КБ). Для `Ok`: roundtrip и стабильная сериализация; дополнительно проверяются доменные инварианты валидируемых типов: `ShodhanaAshtakavarga::checks().valid()` и согласованность `pindas`/`options`, `total = rasi + graha` у `ShodhyaPinda`, дом/месяц/управитель у `Profection`, `years = arc / key` у `PrimaryDirection`, положительность `period_days` у `SelenaConvention`, согласованность полей `SabianDegree` с `sabian_degree`, положительное расстояние и `motion` по знаку скорости у `HeliocentricPosition`, точные углы 11 видов `AspectKind`. |
+| `ffi_json` | до 16 КБ байтов UTF-8/произвольных байтов (входы с `NUL` пропускаются) | `genitura_ffi::genitura_natal_chart_json` не паникует и не возвращает `NULL`; ответ — валидный JSON с `schema_version: 1` и булевым `ok`: при `ok: true` есть `chart` и массив `warnings` без `error`, при `ok: false` есть `error.kind`/`error.message` и нет `chart`. Каждый указатель освобождается через `genitura_string_free`; LeakSanitizer не должен находить утечек. Покрываются валидация запроса и новые поля `moon_theory`, `planet_theories`, `numerical` (`source`/`file`, конфликты с Octant-настройками). |
 
 Ограничение длины для JSON-целей (64 КБ) защищает от затрат памяти на
 заведомо огромных входах; `-max_len` libFuzzer поднимает до размера
@@ -82,10 +90,18 @@ Seed-корпус `fuzz/corpus/` сгенерирован из публично�
 профекции (годовая/месячная/период/опции), первичная дирекция и опции,
 `SelenaConvention` (по умолчанию и кастомная), `SabianDegree`,
 `HeliocentricPosition` (оба фрейма), `HeliocentricFrame`, `LotKind`,
-`AspectKind`. Для генерации `NatalChart`, `TransitChart`, `ReturnChart`,
+`AspectKind`. Для `ffi_json` в `fuzz/corpus/ffi_json/` лежат JSON-запросы
+FFI: валидные по схеме запросы с `data_dir` (несуществующий каталог, чтобы
+фаззинг не читал тяжёлые контейнеры), `moon_theory` (`elpmpp02_llr`,
+`elpmpp02_de405`, `elp2000`), `planet_theories`/`exclude_bodies`/
+`use_vsop87_for_all_planets`, `numerical` с разными `source` (включая
+`named` и все известные DE/INPOP/EPM-имена), конфликты `numerical` с
+Octant-полями, невалидные имена файлов, null/пустые/огромные поля (до
+14.8 КБ), глубокую вложенность, невалидный UTF-8, пустой ввод и
+невалидный JSON. Для генерации `NatalChart`, `TransitChart`, `ReturnChart`,
 `ProgressedChart`, `Upagrahas`, `Profection*` и `PrimaryDirection*`
 одноразово использовалась фича `octant` с `vendor/octant/data`; сами цели
-фаззинга `octant` не требуют.
+фаззинга, кроме `ffi_json`, `octant` не требуют.
 
 ## Исправленная находка: утечка памяти при десериализации `Provenance`
 

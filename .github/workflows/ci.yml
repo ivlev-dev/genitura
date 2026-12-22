@@ -59,6 +59,7 @@ jobs:
           - name: serde
             command: |
               cargo test -p genitura --features serde --locked
+              cargo test -p genitura --features serde --test extensions_v8 --locked
               cargo test -p genitura-vedic --features serde --locked
               cargo test -p genitura-predictive --features serde --locked
           - name: parallel
@@ -83,6 +84,9 @@ jobs:
               cargo test -p genitura-jpl --locked
               cargo test -p genitura --features jpl --test extensions_v7 --locked
               cargo test -p genitura --features serde,jpl --test extensions_v7 --locked
+              cargo test -p genitura --features jpl --test extensions_v8 --locked
+              cargo test -p genitura --features serde,jpl --test extensions_v8 --locked
+              cargo test -p genitura --test properties --features serde,jpl --locked
     steps:
       - uses: actions/checkout@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v2

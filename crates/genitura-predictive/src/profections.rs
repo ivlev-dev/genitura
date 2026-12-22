@@ -1,30 +1,55 @@
-//! Профекции (годовые и месячные) по натальной карте.
+//! Профекции по натальной карте: годовые, месячные, дневные и часовые.
 //!
 //! # Соглашения
 //!
-//! * Отсчёт ведётся от **знака Асцендента** натальной карты в выбранном
-//!   зодиаке карты (`Tropical`, `Sidereal` или `Draconic`): профекционные
-//!   дома считаются знаковыми, то есть знак профикционного дома `H` равен
-//!   `знак(ASC) + (H − 1) × 30°` по долготе натальной карты. Система домов
-//!   натальной карты (Placidus, Whole Sign и т. п.) на выбор знака не влияет:
-//!   в классической профекции дома — целознаковые. Для сидерической и
+//! * **Опорный знак.** По умолчанию отсчёт ведётся от **знака Асцендента**
+//!   натальной карты в выбранном зодиаке карты (`Tropical`, `Sidereal` или
+//!   `Draconic`). [`ProfectionAnchor`] позволяет выбрать другую опору:
+//!   Асцендент (`Ascendant`, по умолчанию), Луну (`Moon`), Солнце (`Sun`) или
+//!   жребий (`Lot(LotKind)`). Если выбранное тело или жребий отсутствует в
+//!   [`Positions`](genitura_core::Positions) натальной карты, возвращается
+//!   [`Error::Input`] (`field = "profections.anchor"`).
+//!   Профекционные дома считаются знаковыми: дом `1` — знак опорной точки,
+//!   дом `H` — знак `нормированная(долгота_опоры + (H − 1) × 30°)`. Система
+//!   домов натальной карты (Placidus, Whole Sign и т. п.) на выбор знака не
+//!   влияет: в классической профекции дома — целознаковые. Для сидерической и
 //!   драконической карты знак берётся из уже спроецированных долгот
 //!   натальной карты, поэтому смена зодиака меняет знак профекции вместе с
 //!   картой.
-//! * Годовая профекция: `house = (полных лет mod 12) + 1`, где 1-й дом — знак
-//!   ASC. Возраст считается по **UTC-дате** натального момента
-//!   (`natal.moment().utc()`) и UTC-дате целевого `target`: полный год
-//!   наступает в день годовщины по григорианскому календарю в `00:00 UTC`.
-//!   Время суток игнорируется. День рождения 29 февраля в невисокосный год
-//!   отмечается 28 февраля (как в солярных возвратах).
-//! * Месячная профекция начинается с годового профикционного дома и
-//!   продвигается на один дом вперёд на каждый полный календарный месяц от
-//!   последней годовщины (месяц 0 — месяц годовщины). То есть
-//!   `house = ((годовой дом − 1 + месяцев_с_годовщины) mod 12) + 1`, где
-//!   `месяцев_с_годовщины ∈ 0..=11`. Границы месяцев — те же числа месяца,
-//!   что и у наблюдённой годовщины (`29.02 → 28.02` в невисокосный год,
-//!   `31-е` число в коротком месяце ограничивается последним днём месяца),
-//!   в `00:00 UTC`.
+//! * **Годовая профекция (Annual).** `house = (полных лет mod 12) + 1`,
+//!   где 1-й дом — знак опоры. Возраст считается по **UTC-дате** натального
+//!   момента (`natal.moment().utc()`) и UTC-дате целевого `target`: полный
+//!   год наступает в день годовщины по григорианскому календарю в
+//!   `00:00 UTC`. Время суток игнорируется. День рождения 29 февраля в
+//!   невисокосный год отмечается 28 февраля (как в солярных возвратах).
+//!   Период — `[годовщина, следующая годовщина)` в UTC.
+//! * **Месячная профекция (Monthly).** Начинается с годового профикционного
+//!   дома и продвигается на один дом вперёд на каждый полный календарный
+//!   месяц от последней годовщины (месяц 0 — месяц годовщины): `house =
+//!   ((годовой дом − 1 + month_index) mod 12) + 1`, `month_index ∈ 0..=11`.
+//!   Границы месяцев — те же числа месяца, что и у наблюдённой годовщины
+//!   (`29.02 → 28.02` в невисокосный год, `31-е` число в коротком месяце
+//!   ограничивается последним днём месяца), в `00:00 UTC`. Период —
+//!   `[начало месяца, начало следующего месяца)`.
+//! * **Дневная профекция (Daily).** Начинается с месячного профикционного
+//!   дома и продвигается на один дом вперёд на каждый полный UTC-день от
+//!   начала текущего месячного профикционного периода: `house = ((месячный
+//!   дом − 1 + (day_index mod 12)) mod 12) + 1`, где `day_index` — число
+//!   полных UTC-дней от `00:00 UTC` начала текущего месячного периода до
+//!   `00:00 UTC` даты `target` (`0..=30`, поскольку месяц профекции длится
+//!   28–31 день). Период — `[00:00 UTC целевого дня, 00:00 UTC следующего
+//!   дня)`.
+//! * **Часовая профекция (Hourly).** Начинается с дневного профикционного
+//!   дома и продвигается на один дом вперёд на каждый полный час от начала
+//!   текущего дневного периода: `house = ((дневной дом − 1 + (hour_index mod
+//!   12)) mod 12) + 1`, где `hour_index` — номер полного UTC-часа от
+//!   `00:00 UTC` целевого дня (`0..=23`). Период — `[начало часа, начало
+//!   следующего часа)` в UTC.
+//! * **Точность границ UTC.** Юлианская дата хранится в `f64` (разрешение
+//!   около 40 мкс), поэтому при определении UTC-даты и часа граница
+//!   сдвигается на `1 мс` внутрь следующего интервала; это устраняет
+//!   ложное попадание в предыдущий час/день из-за округления `f64` и не
+//!   влияет на моменты, отстоящие от границы более чем на 1 мс.
 //! * Упрощение: дата рождения берётся в UTC, а не в местной гражданской
 //!   зоне. Для рождения около полуночи местного времени UTC-дата может
 //!   отличаться от локальной; библиотека не хранит локальную гражданскую
@@ -36,15 +61,16 @@
 //! # Период
 //!
 //! [`ProfectionPeriod`] хранит начало и конец активного периода (годовой
-//! годовщины или месячного интервала) как `JulianDate<Utc>` на `00:00 UTC`.
-//! Поля `Debug` периода редактируются, чтобы случайное логирование не
-//! раскрывало даты пользователя.
+//! годовщины, месячного интервала, UTC-суток или UTC-часа) как
+//! `JulianDate<Utc>`. Поля `Debug` периода редактируются, чтобы случайное
+//! логирование не раскрывало даты пользователя.
 
 use std::fmt;
 
 use genitura_chart::NatalChart;
 use genitura_core::{
-    ClassicalPlanet, EclipticLongitude, Error, HouseNumber, InputError, JulianDate, Sign, Utc,
+    Body, ChartPoint, ClassicalPlanet, EclipticLongitude, Error, HouseNumber, InputError,
+    JulianDate, LotKind, Sign, Utc,
 };
 use genitura_time::{CivilDateTime, civil_from_julian_date, days_in_month, julian_date_from_civil};
 
@@ -58,13 +84,33 @@ pub enum ProfectionLevel {
     Annual,
     /// Месячная профекция (один дом на месяц; отсчёт от годового дома).
     Monthly,
+    /// Дневная профекция (один дом на сутки; отсчёт от месячного дома).
+    Daily,
+    /// Часовая профекция (один дом на час; отсчёт от дневного дома).
+    Hourly,
+}
+
+/// Опорная точка, от знака которой отсчитываются профикционные дома.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum ProfectionAnchor {
+    /// Знак Асцендента натальной карты (по умолчанию).
+    #[default]
+    Ascendant,
+    /// Знак Луны натальной карты.
+    Moon,
+    /// Знак Солнца натальной карты.
+    Sun,
+    /// Знак выбранного жребия (`LotKind`) натальной карты.
+    Lot(LotKind),
 }
 
 /// Опции расчёта профекции.
 ///
-/// Поля приватны; доступны [`ProfectionOptions::new`] и [`Default`]. Пока
-/// настраиваемых параметров нет; тип существует для расширяемости API и
-/// сериализации конфигурации.
+/// Поля приватны; доступны [`ProfectionOptions::new`], builder
+/// [`ProfectionOptions::anchor`], геттер [`ProfectionOptions::get_anchor`] и
+/// [`Default`] (опора — [`ProfectionAnchor::Ascendant`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -72,20 +118,32 @@ pub enum ProfectionLevel {
     serde(try_from = "ProfectionOptionsRaw", into = "ProfectionOptionsRaw")
 )]
 pub struct ProfectionOptions {
-    _private: (),
+    anchor: ProfectionAnchor,
 }
 
 impl ProfectionOptions {
-    /// Опции по умолчанию.
+    /// Опции по умолчанию (опора — Асцендент).
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// Задаёт опорную точку профекции.
+    pub fn anchor(mut self, anchor: ProfectionAnchor) -> Self {
+        self.anchor = anchor;
+        self
+    }
+
+    /// Опорная точка профекции.
+    pub fn get_anchor(&self) -> ProfectionAnchor {
+        self.anchor
+    }
 }
 
-/// Активный период профекции: интервал `[start_utc, end_utc)` в UTC
-/// (`00:00 UTC` границ).
+/// Активный период профекции: полуоткрытый интервал `[start_utc, end_utc)` в UTC.
 ///
-/// Инвариант: `start_utc < end_utc`. Ручной [`Debug`] редактирует даты.
+/// Границы: `00:00 UTC` для годовой, месячной и дневной профекции; начало
+/// часа (`минуты = секунды = 0`) для часовой профекции. Инвариант:
+/// `start_utc < end_utc`. Ручной [`Debug`] редактирует даты.
 #[derive(Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -108,12 +166,12 @@ impl ProfectionPeriod {
         Ok(Self { start_utc, end_utc })
     }
 
-    /// Начало периода (`00:00 UTC`).
+    /// Начало периода.
     pub fn start_utc(&self) -> JulianDate<Utc> {
         self.start_utc
     }
 
-    /// Конец периода (`00:00 UTC`, не включается).
+    /// Конец периода (не включается).
     pub fn end_utc(&self) -> JulianDate<Utc> {
         self.end_utc
     }
@@ -128,12 +186,15 @@ impl fmt::Debug for ProfectionPeriod {
     }
 }
 
-/// Результат расчёта профекции (годовой или месячной).
+/// Результат расчёта профекции любого уровня.
 ///
 /// Инварианты: `age_years` — полные годы от UTC-даты рождения до целевой
 /// UTC-даты; `house ∈ 1..=12`; `sign` — знак натальной карты,
 /// соответствующий дому; `lord = sign_lord(sign)`; `month_index` равен
-/// `None` для годовой и `Some(0..=11)` для месячной профекции.
+/// `None` для годовой и `Some(0..=11)` для месячной, дневной и часовой
+/// профекции; `day_index` равен `Some(0..=30)` для дневной и часовой и
+/// `None` для годовой и месячной; `hour_index` равен `Some(0..=23)` для
+/// часовой и `None` для остальных уровней.
 #[derive(Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -142,8 +203,11 @@ impl fmt::Debug for ProfectionPeriod {
 )]
 pub struct Profection {
     level: ProfectionLevel,
+    anchor: ProfectionAnchor,
     age_years: u32,
     month_index: Option<u8>,
+    day_index: Option<u8>,
+    hour_index: Option<u8>,
     house: HouseNumber,
     sign: Sign,
     lord: Option<ClassicalPlanet>,
@@ -154,8 +218,11 @@ impl fmt::Debug for Profection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Profection")
             .field("level", &self.level)
+            .field("anchor", &self.anchor)
             .field("age_years", &self.age_years)
             .field("month_index", &self.month_index)
+            .field("day_index", &self.day_index)
+            .field("hour_index", &self.hour_index)
             .field("house", &self.house)
             .field("sign", &self.sign)
             .field("lord", &self.lord)
@@ -165,9 +232,14 @@ impl fmt::Debug for Profection {
 }
 
 impl Profection {
-    /// Уровень профекции (годовая или месячная).
+    /// Уровень профекции.
     pub fn level(&self) -> ProfectionLevel {
         self.level
+    }
+
+    /// Опорная точка, от которой отсчитаны профикционные дома.
+    pub fn anchor(&self) -> ProfectionAnchor {
+        self.anchor
     }
 
     /// Полное число лет от UTC-даты рождения до целевой UTC-даты.
@@ -175,10 +247,22 @@ impl Profection {
         self.age_years
     }
 
-    /// Номер полного месяца от годовщины `0..=11` для месячной профекции;
-    /// `None` для годовой.
+    /// Номер полного месяца от годовщины `0..=11` для месячной, дневной и
+    /// часовой профекции; `None` для годовой.
     pub fn month_index(&self) -> Option<u8> {
         self.month_index
+    }
+
+    /// Номер полного UTC-дня от начала текущего месячного периода `0..=30`
+    /// для дневной и часовой профекции; `None` для годовой и месячной.
+    pub fn day_index(&self) -> Option<u8> {
+        self.day_index
+    }
+
+    /// Номер полного UTC-часа от начала текущих суток `0..=23` для часовой
+    /// профекции; `None` для остальных уровней.
+    pub fn hour_index(&self) -> Option<u8> {
+        self.hour_index
     }
 
     /// Номер профикционного дома `1..=12`.
@@ -226,6 +310,15 @@ pub fn sign_lord(sign: Sign) -> Option<ClassicalPlanet> {
     }
 }
 
+/// Секунд в сутках.
+const SECONDS_PER_DAY: f64 = 86_400.0;
+/// Защитный сдвиг (секунды) у границ UTC-суток/часов из-за точности `f64`
+/// юлианской даты (~40 мкс).
+const UTC_BOUNDARY_EPSILON_SECONDS: f64 = 1.0e-3;
+/// Допуск проверки длительности дневного и часового периода (сутки).
+#[cfg(feature = "serde")]
+const SUBDAY_DURATION_TOLERANCE_DAYS: f64 = 1.0e-8;
+
 fn profection_date_error(field: &'static str, message: &'static str) -> Error {
     Error::Input(InputError::InvalidValue { field, message })
 }
@@ -243,6 +336,12 @@ fn utc_date(year: i32, month: u8, day: u8) -> Result<JulianDate<Utc>, Error> {
     let civil = CivilDateTime::new(year, month, day, 0, 0, 0)?;
     let jd = julian_date_from_civil(&civil);
     JulianDate::<Utc>::from_jd(jd)
+}
+
+/// Гражданская UTC-дата-время для момента `jd` с защитным сдвигом у границ
+/// (`1 мс`), компенсирующим округление `f64` юлианской даты.
+fn utc_civil_at_jd(jd: f64) -> Result<CivilDateTime, Error> {
+    civil_from_julian_date(jd + UTC_BOUNDARY_EPSILON_SECONDS / SECONDS_PER_DAY)
 }
 
 struct AnnualAnchor {
@@ -327,8 +426,44 @@ fn month_anchor(
     Ok((result_year, result_month, result_day))
 }
 
-fn profection_house_sign(
+fn anchor_longitude(
     natal: &NatalChart,
+    anchor: ProfectionAnchor,
+) -> Result<EclipticLongitude, Error> {
+    match anchor {
+        ProfectionAnchor::Ascendant => Ok(natal.ascendant()),
+        ProfectionAnchor::Moon => natal
+            .position(ChartPoint::Body(Body::Moon))
+            .map(|position| position.longitude())
+            .ok_or_else(|| {
+                profection_date_error(
+                    "profections.anchor",
+                    "Moon is absent from natal chart positions",
+                )
+            }),
+        ProfectionAnchor::Sun => natal
+            .position(ChartPoint::Body(Body::Sun))
+            .map(|position| position.longitude())
+            .ok_or_else(|| {
+                profection_date_error(
+                    "profections.anchor",
+                    "Sun is absent from natal chart positions",
+                )
+            }),
+        ProfectionAnchor::Lot(lot) => natal
+            .position(ChartPoint::Lot(lot))
+            .map(|position| position.longitude())
+            .ok_or_else(|| {
+                profection_date_error(
+                    "profections.anchor",
+                    "lot is absent from natal chart positions",
+                )
+            }),
+    }
+}
+
+fn profection_house_sign(
+    anchor_longitude: EclipticLongitude,
     house_index: u32,
 ) -> Result<(HouseNumber, Sign, Option<ClassicalPlanet>), Error> {
     let house_index = house_index % 12;
@@ -336,7 +471,7 @@ fn profection_house_sign(
         .map_err(|_| profection_date_error("profection.house", "invalid house index"))?;
     let house = HouseNumber::new(house_number)?;
     let longitude = EclipticLongitude::from_degrees(
-        natal.ascendant().degrees() + 30.0 * f64::from(house_number - 1),
+        anchor_longitude.degrees() + 30.0 * f64::from(house_number - 1),
     )?;
     let sign = longitude.sign();
     Ok((house, sign, sign_lord(sign)))
@@ -346,29 +481,34 @@ fn build_profection(
     natal: &NatalChart,
     target: JulianDate<Utc>,
     level: ProfectionLevel,
+    options: &ProfectionOptions,
 ) -> Result<Profection, Error> {
-    let birth_civil = civil_from_julian_date(natal.moment().utc().to_jd())?;
-    let target_civil = civil_from_julian_date(target.to_jd())?;
-    let anchor = annual_anchor(birth_civil, target_civil)?;
+    let birth_civil = utc_civil_at_jd(natal.moment().utc().to_jd())?;
+    let target_civil = utc_civil_at_jd(target.to_jd())?;
+    let annual = annual_anchor(birth_civil, target_civil)?;
+    let base_longitude = anchor_longitude(natal, options.get_anchor())?;
+    let annual_index = annual.age_years % 12;
 
     match level {
         ProfectionLevel::Annual => {
-            let house_index = anchor.age_years % 12;
-            let (house, sign, lord) = profection_house_sign(natal, house_index)?;
-            let next_year = anchor.start_year.checked_add(1).ok_or_else(|| {
+            let (house, sign, lord) = profection_house_sign(base_longitude, annual_index)?;
+            let next_year = annual.start_year.checked_add(1).ok_or_else(|| {
                 profection_date_error("profection.period", "anniversary year overflow")
             })?;
             let end_day = birth_civil
                 .day()
                 .min(days_in_month_checked(next_year, birth_civil.month())?);
             let period = ProfectionPeriod::new(
-                utc_date(anchor.start_year, birth_civil.month(), anchor.start_day)?,
+                utc_date(annual.start_year, birth_civil.month(), annual.start_day)?,
                 utc_date(next_year, birth_civil.month(), end_day)?,
             )?;
             Ok(Profection {
                 level,
-                age_years: anchor.age_years,
+                anchor: options.get_anchor(),
+                age_years: annual.age_years,
                 month_index: None,
+                day_index: None,
+                hour_index: None,
                 house,
                 sign,
                 lord,
@@ -376,22 +516,21 @@ fn build_profection(
             })
         }
         ProfectionLevel::Monthly => {
-            let month_index = months_since_annual_start(birth_civil, target_civil, &anchor)?;
-            let annual_index = anchor.age_years % 12;
+            let month_index = months_since_annual_start(birth_civil, target_civil, &annual)?;
             let house_index = (annual_index + u32::from(month_index)) % 12;
-            let (house, sign, lord) = profection_house_sign(natal, house_index)?;
+            let (house, sign, lord) = profection_house_sign(base_longitude, house_index)?;
             let base_day = birth_civil.day().min(days_in_month_checked(
-                anchor.start_year,
+                annual.start_year,
                 birth_civil.month(),
             )?);
             let (start_year, start_month, start_day) = month_anchor(
-                anchor.start_year,
+                annual.start_year,
                 birth_civil.month(),
                 base_day,
                 i32::from(month_index),
             )?;
             let (end_year, end_month, end_day) = month_anchor(
-                anchor.start_year,
+                annual.start_year,
                 birth_civil.month(),
                 base_day,
                 i32::from(month_index) + 1,
@@ -402,35 +541,166 @@ fn build_profection(
             )?;
             Ok(Profection {
                 level,
-                age_years: anchor.age_years,
+                anchor: options.get_anchor(),
+                age_years: annual.age_years,
                 month_index: Some(month_index),
+                day_index: None,
+                hour_index: None,
                 house,
                 sign,
                 lord,
                 period,
             })
         }
+        ProfectionLevel::Daily | ProfectionLevel::Hourly => {
+            let month_index = months_since_annual_start(birth_civil, target_civil, &annual)?;
+            let monthly_house_index = (annual_index + u32::from(month_index)) % 12;
+            let base_day = birth_civil.day().min(days_in_month_checked(
+                annual.start_year,
+                birth_civil.month(),
+            )?);
+            let (month_start_year, month_start_month, month_start_day) = month_anchor(
+                annual.start_year,
+                birth_civil.month(),
+                base_day,
+                i32::from(month_index),
+            )?;
+            let month_start_jd =
+                utc_date(month_start_year, month_start_month, month_start_day)?.to_jd();
+            let target_date_jd = utc_date(
+                target_civil.year(),
+                target_civil.month(),
+                target_civil.day(),
+            )?
+            .to_jd();
+            let day_difference = (target_date_jd - month_start_jd).round();
+            if !(0.0..=30.0).contains(&day_difference) {
+                return Err(profection_date_error(
+                    "profections.day_index",
+                    "day index must be in 0..=30",
+                ));
+            }
+            let day_index = day_difference as u8;
+            let daily_house_index = (monthly_house_index + u32::from(day_index % 12)) % 12;
+
+            if matches!(level, ProfectionLevel::Daily) {
+                let (house, sign, lord) = profection_house_sign(base_longitude, daily_house_index)?;
+                let start = utc_date(
+                    target_civil.year(),
+                    target_civil.month(),
+                    target_civil.day(),
+                )?;
+                let end = JulianDate::<Utc>::from_jd(start.to_jd() + 1.0)?;
+                let period = ProfectionPeriod::new(start, end)?;
+                Ok(Profection {
+                    level,
+                    anchor: options.get_anchor(),
+                    age_years: annual.age_years,
+                    month_index: Some(month_index),
+                    day_index: Some(day_index),
+                    hour_index: None,
+                    house,
+                    sign,
+                    lord,
+                    period,
+                })
+            } else {
+                let hour_index = target_civil.hour();
+                if hour_index > 23 {
+                    return Err(profection_date_error(
+                        "profections.hour_index",
+                        "hour index must be in 0..=23",
+                    ));
+                }
+                let hourly_house_index = (daily_house_index + u32::from(hour_index % 12)) % 12;
+                let (house, sign, lord) =
+                    profection_house_sign(base_longitude, hourly_house_index)?;
+                let start_civil = CivilDateTime::new(
+                    target_civil.year(),
+                    target_civil.month(),
+                    target_civil.day(),
+                    hour_index,
+                    0,
+                    0,
+                )?;
+                let start_jd = julian_date_from_civil(&start_civil);
+                let start = JulianDate::<Utc>::from_jd(start_jd)?;
+                let end_jd = if hour_index == 23 {
+                    utc_date(
+                        target_civil.year(),
+                        target_civil.month(),
+                        target_civil.day(),
+                    )?
+                    .to_jd()
+                        + 1.0
+                } else {
+                    let end_civil = CivilDateTime::new(
+                        target_civil.year(),
+                        target_civil.month(),
+                        target_civil.day(),
+                        hour_index + 1,
+                        0,
+                        0,
+                    )?;
+                    julian_date_from_civil(&end_civil)
+                };
+                let end = JulianDate::<Utc>::from_jd(end_jd)?;
+                let period = ProfectionPeriod::new(start, end)?;
+                Ok(Profection {
+                    level,
+                    anchor: options.get_anchor(),
+                    age_years: annual.age_years,
+                    month_index: Some(month_index),
+                    day_index: Some(day_index),
+                    hour_index: Some(hour_index),
+                    house,
+                    sign,
+                    lord,
+                    period,
+                })
+            }
+        }
     }
+}
+
+/// Профекция заданного уровня на UTC-момент `target`.
+///
+/// См. соглашения в документации модуля.
+///
+/// # Ошибки
+///
+/// * [`Error::Input`] — `target` раньше даты рождения по UTC, выбранная
+///   опорная точка отсутствует в позициях натальной карты
+///   (`field = "profections.anchor"`) или некорректная календарная дата
+///   периода.
+/// * [`Error::Time`] — ошибка преобразования юлианской даты в гражданскую.
+pub fn profection(
+    natal: &NatalChart,
+    target: JulianDate<Utc>,
+    level: ProfectionLevel,
+    options: &ProfectionOptions,
+) -> Result<Profection, Error> {
+    build_profection(natal, target, level, options)
 }
 
 /// Годовая профекция на UTC-момент `target`.
 ///
 /// Возраст — полные UTC-годы от даты рождения до даты `target`; дом
-/// `(возраст mod 12) + 1`, знак — знак ASC + `(дом − 1) × 30°` в зодиаке
-/// натальной карты. См. соглашения в документации модуля.
+/// `(возраст mod 12) + 1`, знак — знак опорной точки (по умолчанию ASC) +
+/// `(дом − 1) × 30°` в зодиаке натальной карты. См. соглашения в
+/// документации модуля.
 ///
 /// # Ошибки
 ///
-/// * [`Error::Input`] — `target` раньше даты рождения по UTC или
-///   некорректная календарная дата периода.
+/// * [`Error::Input`] — `target` раньше даты рождения по UTC, опорная точка
+///   отсутствует в позициях карты или некорректная календарная дата периода.
 /// * [`Error::Time`] — ошибка преобразования юлианской даты в гражданскую.
 pub fn annual_profection(
     natal: &NatalChart,
     target: JulianDate<Utc>,
     options: &ProfectionOptions,
 ) -> Result<Profection, Error> {
-    let _ = options;
-    build_profection(natal, target, ProfectionLevel::Annual)
+    profection(natal, target, ProfectionLevel::Annual, options)
 }
 
 /// Месячная профекция на UTC-момент `target`.
@@ -447,8 +717,42 @@ pub fn monthly_profection(
     target: JulianDate<Utc>,
     options: &ProfectionOptions,
 ) -> Result<Profection, Error> {
-    let _ = options;
-    build_profection(natal, target, ProfectionLevel::Monthly)
+    profection(natal, target, ProfectionLevel::Monthly, options)
+}
+
+/// Дневная профекция на UTC-момент `target`.
+///
+/// Начинается с месячного профикционного дома и продвигается на один дом на
+/// каждый полный UTC-день от начала текущего месячного периода. Период —
+/// `[00:00 UTC целевого дня, 00:00 UTC следующего дня)`. См. соглашения в
+/// документации модуля.
+///
+/// # Ошибки
+///
+/// Те же, что у [`annual_profection`].
+pub fn daily_profection(
+    natal: &NatalChart,
+    target: JulianDate<Utc>,
+    options: &ProfectionOptions,
+) -> Result<Profection, Error> {
+    profection(natal, target, ProfectionLevel::Daily, options)
+}
+
+/// Часовая профекция на UTC-момент `target`.
+///
+/// Начинается с дневного профикционного дома и продвигается на один дом на
+/// каждый полный час от начала текущих UTC-суток. Период — `[начало часа,
+/// начало следующего часа)`. См. соглашения в документации модуля.
+///
+/// # Ошибки
+///
+/// Те же, что у [`annual_profection`].
+pub fn hourly_profection(
+    natal: &NatalChart,
+    target: JulianDate<Utc>,
+    options: &ProfectionOptions,
+) -> Result<Profection, Error> {
+    profection(natal, target, ProfectionLevel::Hourly, options)
 }
 
 #[cfg(feature = "serde")]
@@ -460,14 +764,26 @@ fn invalid_profection(field: &'static str, message: &'static str) -> Error {
 }
 
 #[cfg(feature = "serde")]
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+fn anchor_is_default(anchor: &ProfectionAnchor) -> bool {
+    matches!(anchor, ProfectionAnchor::Ascendant)
+}
+
+#[cfg(feature = "serde")]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ProfectionOptionsRaw {}
+struct ProfectionOptionsRaw {
+    /// Необязательное поле для обратной совместимости: старый JSON `{}`
+    /// читается как опора `Ascendant`.
+    #[serde(default, skip_serializing_if = "anchor_is_default")]
+    anchor: ProfectionAnchor,
+}
 
 #[cfg(feature = "serde")]
 impl From<ProfectionOptions> for ProfectionOptionsRaw {
-    fn from(_options: ProfectionOptions) -> Self {
-        Self {}
+    fn from(options: ProfectionOptions) -> Self {
+        Self {
+            anchor: options.anchor,
+        }
     }
 }
 
@@ -475,8 +791,8 @@ impl From<ProfectionOptions> for ProfectionOptionsRaw {
 impl TryFrom<ProfectionOptionsRaw> for ProfectionOptions {
     type Error = Error;
 
-    fn try_from(_raw: ProfectionOptionsRaw) -> Result<Self, Self::Error> {
-        Ok(ProfectionOptions::default())
+    fn try_from(raw: ProfectionOptionsRaw) -> Result<Self, Self::Error> {
+        Ok(ProfectionOptions { anchor: raw.anchor })
     }
 }
 
@@ -513,11 +829,17 @@ impl TryFrom<ProfectionPeriodRaw> for ProfectionPeriod {
 struct ProfectionRaw {
     schema_version: u32,
     level: ProfectionLevel,
+    #[serde(default)]
+    anchor: ProfectionAnchor,
     age_years: u32,
     month_index: genitura_core::serde_helpers::RequiredOption<u8>,
     house: HouseNumber,
     sign: Sign,
     lord: genitura_core::serde_helpers::RequiredOption<ClassicalPlanet>,
+    #[serde(default)]
+    day_index: Option<u8>,
+    #[serde(default)]
+    hour_index: Option<u8>,
     period: ProfectionPeriod,
 }
 
@@ -527,11 +849,14 @@ impl From<Profection> for ProfectionRaw {
         Self {
             schema_version: PROFECTION_SCHEMA_VERSION,
             level: profection.level,
+            anchor: profection.anchor,
             age_years: profection.age_years,
             month_index: genitura_core::serde_helpers::RequiredOption(profection.month_index),
             house: profection.house,
             sign: profection.sign,
             lord: genitura_core::serde_helpers::RequiredOption(profection.lord),
+            day_index: profection.day_index,
+            hour_index: profection.hour_index,
             period: profection.period,
         }
     }
@@ -557,12 +882,34 @@ impl TryFrom<ProfectionRaw> for Profection {
                 ));
             }
         }
+        if let Some(day_index) = raw.day_index {
+            if day_index > 30 {
+                return Err(invalid_profection(
+                    "profection.day_index",
+                    "day index must be in 0..=30",
+                ));
+            }
+        }
+        if let Some(hour_index) = raw.hour_index {
+            if hour_index > 23 {
+                return Err(invalid_profection(
+                    "profection.hour_index",
+                    "hour index must be in 0..=23",
+                ));
+            }
+        }
         match raw.level {
             ProfectionLevel::Annual => {
                 if month_index.is_some() {
                     return Err(invalid_profection(
                         "profection.month_index",
                         "annual profection must not have a month index",
+                    ));
+                }
+                if raw.day_index.is_some() || raw.hour_index.is_some() {
+                    return Err(invalid_profection(
+                        "profection.day_index",
+                        "annual profection must not have day or hour indices",
                     ));
                 }
             }
@@ -573,22 +920,66 @@ impl TryFrom<ProfectionRaw> for Profection {
                         "monthly profection requires a month index",
                     ));
                 }
+                if raw.day_index.is_some() || raw.hour_index.is_some() {
+                    return Err(invalid_profection(
+                        "profection.day_index",
+                        "monthly profection must not have day or hour indices",
+                    ));
+                }
+            }
+            ProfectionLevel::Daily => {
+                if month_index.is_none() || raw.day_index.is_none() {
+                    return Err(invalid_profection(
+                        "profection.day_index",
+                        "daily profection requires month and day indices",
+                    ));
+                }
+                if raw.hour_index.is_some() {
+                    return Err(invalid_profection(
+                        "profection.hour_index",
+                        "daily profection must not have an hour index",
+                    ));
+                }
+            }
+            ProfectionLevel::Hourly => {
+                if month_index.is_none() || raw.day_index.is_none() || raw.hour_index.is_none() {
+                    return Err(invalid_profection(
+                        "profection.hour_index",
+                        "hourly profection requires month, day and hour indices",
+                    ));
+                }
             }
         }
         let annual_house = u8::try_from(raw.age_years % 12)
             .map_err(|_| invalid_profection("profection.house", "invalid age"))?
             + 1;
-        let expected_house = match raw.level {
+        let monthly_house = match raw.level {
             ProfectionLevel::Annual => annual_house,
-            ProfectionLevel::Monthly => {
+            _ => {
                 let month_index = month_index.unwrap_or(0);
                 (annual_house - 1 + month_index) % 12 + 1
+            }
+        };
+        let daily_house = match raw.level {
+            ProfectionLevel::Annual | ProfectionLevel::Monthly => monthly_house,
+            ProfectionLevel::Daily | ProfectionLevel::Hourly => {
+                let day_index = raw.day_index.unwrap_or(0);
+                (monthly_house - 1 + day_index % 12) % 12 + 1
+            }
+        };
+        let expected_house = match raw.level {
+            ProfectionLevel::Annual | ProfectionLevel::Monthly | ProfectionLevel::Daily => {
+                daily_house
+            }
+            ProfectionLevel::Hourly => {
+                let hour_index = raw.hour_index.unwrap_or(0);
+                (daily_house - 1 + hour_index % 12) % 12 + 1
             }
         };
         if raw.house.get() != expected_house {
             return Err(invalid_profection(
                 "profection.house",
-                "house does not match age, level and month index",
+                "house does not match age, level and indices",
             ));
         }
         if raw.lord.0 != sign_lord(raw.sign) {
@@ -615,11 +1006,30 @@ impl TryFrom<ProfectionRaw> for Profection {
                     ));
                 }
             }
+            ProfectionLevel::Daily => {
+                if (duration - 1.0).abs() > SUBDAY_DURATION_TOLERANCE_DAYS {
+                    return Err(invalid_profection(
+                        "profection.period",
+                        "daily profection period must last 1 day",
+                    ));
+                }
+            }
+            ProfectionLevel::Hourly => {
+                if (duration - 1.0 / 24.0).abs() > SUBDAY_DURATION_TOLERANCE_DAYS {
+                    return Err(invalid_profection(
+                        "profection.period",
+                        "hourly profection period must last 1 hour",
+                    ));
+                }
+            }
         }
         Ok(Profection {
             level: raw.level,
+            anchor: raw.anchor,
             age_years: raw.age_years,
             month_index,
+            day_index: raw.day_index,
+            hour_index: raw.hour_index,
             house: raw.house,
             sign: raw.sign,
             lord: raw.lord.0,

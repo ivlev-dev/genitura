@@ -12,8 +12,12 @@ use genitura::{BirthData, Body, ChartOptions, NatalChart, Warning};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[cfg(any(feature = "octant", feature = "jpl"))]
+use genitura::Error;
+#[cfg(feature = "jpl")]
+use genitura::{JplEphemeris, NumericalSource};
 #[cfg(feature = "octant")]
-use genitura::{Error, MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
+use genitura::{MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
 
 const SCHEMA_VERSION: u32 = 1;
 
@@ -63,10 +67,20 @@ impl MoonTheoryName {
     }
 }
 
+/// Выбор численного эфемеридного backend'а (`"numerical"` в запросе).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "jpl"), allow(dead_code))]
+struct NumericalRequest {
+    source: String,
+    #[serde(default)]
+    file: Option<String>,
+}
+
 /// Разобранный запрос к `genitura_natal_chart_json`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[cfg_attr(not(feature = "octant"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "octant", feature = "jpl")), allow(dead_code))]
 struct Request {
     schema_version: u32,
     birth: BirthData,
@@ -82,6 +96,8 @@ struct Request {
     planet_theories: BTreeMap<Body, TheoryName>,
     #[serde(default)]
     moon_theory: Option<MoonTheoryName>,
+    #[serde(default)]
+    numerical: Option<NumericalRequest>,
 }
 
 /// Внутренняя ошибка, превращаемая в JSON-ответ `ok: false`.
@@ -288,8 +304,110 @@ fn build_response_from_str(text: &str) -> Result<String, ResponseError> {
     })
 }
 
-#[cfg(feature = "octant")]
 fn compute_chart(request: &Request, data_dir: &Path) -> Result<NatalChart, ResponseError> {
+    let options = request.options.clone().unwrap_or_default();
+    if let Some(numerical) = &request.numerical {
+        #[cfg(feature = "jpl")]
+        if has_octant_configuration(request) {
+            return Err(invalid_request(
+                "`numerical` cannot be combined with Octant-specific fields \
+                 (use_vsop87_for_all_planets, exclude_bodies, planet_theories, moon_theory)",
+            ));
+        }
+        return compute_numerical_chart(request, numerical, data_dir, &options);
+    }
+    compute_octant_chart(request, data_dir, &options)
+}
+
+#[cfg(feature = "jpl")]
+fn has_octant_configuration(request: &Request) -> bool {
+    request.use_vsop87_for_all_planets
+        || !request.exclude_bodies.is_empty()
+        || !request.planet_theories.is_empty()
+        || request.moon_theory.is_some()
+}
+
+#[cfg(feature = "jpl")]
+fn compute_numerical_chart(
+    request: &Request,
+    numerical: &NumericalRequest,
+    data_dir: &Path,
+    options: &ChartOptions,
+) -> Result<NatalChart, ResponseError> {
+    let source = parse_numerical_source(numerical)?;
+    let ephemeris = JplEphemeris::open_source(data_dir, &source).map_err(map_jpl_open_error)?;
+    NatalChart::compute(&ephemeris, &request.birth, options)
+        .map_err(|error| ResponseError::new("calculation_error", error.to_string()))
+}
+
+#[cfg(not(feature = "jpl"))]
+fn compute_numerical_chart(
+    _request: &Request,
+    _numerical: &NumericalRequest,
+    _data_dir: &Path,
+    _options: &ChartOptions,
+) -> Result<NatalChart, ResponseError> {
+    Err(ResponseError::new(
+        "jpl_unavailable",
+        "`numerical` ephemeris requires the `jpl` feature of genitura-ffi",
+    ))
+}
+
+#[cfg(feature = "jpl")]
+fn parse_numerical_source(numerical: &NumericalRequest) -> Result<NumericalSource, ResponseError> {
+    const SOURCES: &str =
+        "jpl_de, de440s, de440, de441, de442s, de442, inpop21a, epm2021, epm2021h, named";
+    if numerical.source == "named" {
+        let file = numerical.file.as_deref().ok_or_else(|| {
+            invalid_request("`numerical.file` is required when `numerical.source` is `named`")
+        })?;
+        if file.is_empty() {
+            return Err(invalid_request("`numerical.file` must not be empty"));
+        }
+        return Ok(NumericalSource::Named(file.to_owned()));
+    }
+    if numerical.file.is_some() {
+        return Err(invalid_request(
+            "`numerical.file` is only allowed when `numerical.source` is `named`",
+        ));
+    }
+    let source = match numerical.source.as_str() {
+        "jpl_de" => NumericalSource::JplDe,
+        "de440s" => NumericalSource::De440s,
+        "de440" => NumericalSource::De440,
+        "de441" => NumericalSource::De441,
+        "de442s" => NumericalSource::De442s,
+        "de442" => NumericalSource::De442,
+        "inpop21a" => NumericalSource::Inpop21a,
+        "epm2021" => NumericalSource::Epm2021,
+        "epm2021h" => NumericalSource::Epm2021h,
+        _ => {
+            return Err(invalid_request(format!(
+                "unknown `numerical.source`; expected one of: {SOURCES}"
+            )));
+        }
+    };
+    Ok(source)
+}
+
+#[cfg(feature = "jpl")]
+fn map_jpl_open_error(error: Error) -> ResponseError {
+    match error {
+        Error::Input(_) => invalid_request("invalid `numerical.file` name"),
+        other => {
+            // Адаптер genitura-jpl санитизирует ошибки загрузки: пути и
+            // произвольные имена файлов в сообщение не попадают.
+            ResponseError::new("data_error", other.to_string())
+        }
+    }
+}
+
+#[cfg(feature = "octant")]
+fn compute_octant_chart(
+    request: &Request,
+    data_dir: &Path,
+    options: &ChartOptions,
+) -> Result<NatalChart, ResponseError> {
     const VSOP87_PLANETS: [Body; 7] = [
         Body::Mercury,
         Body::Venus,
@@ -325,13 +443,16 @@ fn compute_chart(request: &Request, data_dir: &Path) -> Result<NatalChart, Respo
         // санитизирует ошибки загрузки данных).
         ResponseError::new("data_error", error.to_string())
     })?;
-    let options = request.options.clone().unwrap_or_default();
-    NatalChart::compute(&ephemeris, &request.birth, &options)
+    NatalChart::compute(&ephemeris, &request.birth, options)
         .map_err(|error| ResponseError::new("calculation_error", error.to_string()))
 }
 
 #[cfg(not(feature = "octant"))]
-fn compute_chart(_request: &Request, _data_dir: &Path) -> Result<NatalChart, ResponseError> {
+fn compute_octant_chart(
+    _request: &Request,
+    _data_dir: &Path,
+    _options: &ChartOptions,
+) -> Result<NatalChart, ResponseError> {
     Err(ResponseError::new(
         "octant_unavailable",
         "chart calculation requires the `octant` feature of genitura-ffi",

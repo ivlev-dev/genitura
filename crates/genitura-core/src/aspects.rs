@@ -40,6 +40,43 @@ pub const DEFAULT_ORB_SEPTILE_DEG: f64 = 1.5;
 /// в [`AspectOptions::all`] и [`AspectOptions::minor`] новиль не входит,
 /// включайте [`AspectOptions::harmonics`] или [`AspectOptions::complete`].
 pub const DEFAULT_ORB_NOVILE_DEG: f64 = 1.5;
+/// Орбис полусептиля (`360/14° ≈ 25.7143°`, группа 14) по умолчанию
+/// (градусы).
+///
+/// Соглашение проекта для расширенных гармоник: `1.0°`; входит в
+/// [`AspectOptions::extended_harmonics`] и [`AspectOptions::full`].
+pub const DEFAULT_ORB_SEMISEPTILE_DEG: f64 = 1.0;
+/// Орбис дециля (`36°`, группа 10) по умолчанию (градусы).
+///
+/// Соглашение проекта для расширенных гармоник: `1.5°`; входит в
+/// [`AspectOptions::extended_harmonics`] и [`AspectOptions::full`].
+pub const DEFAULT_ORB_DECILE_DEG: f64 = 1.5;
+/// Орбис тредециля (`108°`, группа 10) по умолчанию (градусы).
+///
+/// Соглашение проекта для расширенных гармоник: `1.5°`; входит в
+/// [`AspectOptions::extended_harmonics`] и [`AspectOptions::full`].
+pub const DEFAULT_ORB_TREDECILE_DEG: f64 = 1.5;
+/// Орбис квиндециля (`24°`, группа 15) по умолчанию (градусы).
+///
+/// Соглашение проекта для расширенных гармоник: `1.5°`; входит в
+/// [`AspectOptions::extended_harmonics`] и [`AspectOptions::full`].
+pub const DEFAULT_ORB_QUINDECILE_DEG: f64 = 1.5;
+/// Орбис вигинтиля (`18°`, группа 20) по умолчанию (градусы).
+///
+/// Соглашение проекта для расширенных гармоник: `1.0°`; входит в
+/// [`AspectOptions::extended_harmonics`] и [`AspectOptions::full`].
+pub const DEFAULT_ORB_VIGINTILE_DEG: f64 = 1.0;
+/// Орбис биновиля (`80°`, `2 × 40°`, группа 9) по умолчанию (градусы).
+///
+/// Соглашение проекта для расширенных гармоник: `1.5°`; входит в
+/// [`AspectOptions::extended_harmonics`] и [`AspectOptions::full`].
+pub const DEFAULT_ORB_BINOVILE_DEG: f64 = 1.5;
+/// Орбис трисептиля (`3 × 360/7° ≈ 154.2857°`, группа 7) по умолчанию
+/// (градусы).
+///
+/// Соглашение проекта для расширенных гармоник: `1.0°`; входит в
+/// [`AspectOptions::extended_harmonics`] и [`AspectOptions::full`].
+pub const DEFAULT_ORB_TRISEPTILE_DEG: f64 = 1.0;
 
 /// Вид аспекта (мажорный, минорный или гармонический).
 #[non_exhaustive]
@@ -72,6 +109,20 @@ pub enum AspectKind {
     Septile,
     /// Новиль (нониль), 40° (гармоника 9).
     Novile,
+    /// Полусептиль, `360/14° ≈ 25.714285714285715°` (гармоника 14).
+    Semiseptile,
+    /// Дециль, 36° (гармоника 10).
+    Decile,
+    /// Тредециль, 108° (`3 × 36°`, гармоника 10).
+    Tredecile,
+    /// Квиндециль, 24° (гармоника 15).
+    Quindecile,
+    /// Вигинтиль, 18° (гармоника 20).
+    Vigintile,
+    /// Биновиль, 80° (`2 × 40°`, гармоника 9).
+    Binovile,
+    /// Трисептиль, `3 × 360/7° ≈ 154.28571428571428°` (гармоника 7).
+    Triseptile,
 }
 
 impl AspectKind {
@@ -91,6 +142,13 @@ impl AspectKind {
             Self::Quincunx => 150.0,
             Self::Septile => 360.0 / 7.0,
             Self::Novile => 40.0,
+            Self::Semiseptile => 360.0 / 14.0,
+            Self::Decile => 36.0,
+            Self::Tredecile => 108.0,
+            Self::Quindecile => 24.0,
+            Self::Vigintile => 18.0,
+            Self::Binovile => 80.0,
+            Self::Triseptile => 3.0 * 360.0 / 7.0,
         }
     }
 
@@ -109,6 +167,13 @@ impl AspectKind {
             Self::Quincunx => 10,
             Self::Septile => 11,
             Self::Novile => 12,
+            Self::Semiseptile => 13,
+            Self::Decile => 14,
+            Self::Tredecile => 15,
+            Self::Quindecile => 16,
+            Self::Vigintile => 17,
+            Self::Binovile => 18,
+            Self::Triseptile => 19,
         }
     }
 }
@@ -219,35 +284,46 @@ impl Aspect {
     serde(try_from = "AspectOptionsRaw", into = "AspectOptionsRaw")
 )]
 pub struct AspectOptions {
-    orbs: [Option<f64>; 13],
+    orbs: [Option<f64>; 20],
     include_angles: bool,
     include_nodes: bool,
     include_lots: bool,
 }
 
 impl AspectOptions {
-    /// Пять мажорных аспектов с орбисами по умолчанию.
-    pub fn major() -> Self {
+    fn profile(orbs: [Option<f64>; 20]) -> Self {
         Self {
-            orbs: [
-                Some(DEFAULT_ORB_CONJUNCTION_DEG),
-                Some(DEFAULT_ORB_SEXTILE_DEG),
-                Some(DEFAULT_ORB_SQUARE_DEG),
-                Some(DEFAULT_ORB_TRINE_DEG),
-                Some(DEFAULT_ORB_OPPOSITION_DEG),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            ],
+            orbs,
             include_angles: false,
             include_nodes: false,
             include_lots: false,
         }
+    }
+
+    /// Пять мажорных аспектов с орбисами по умолчанию.
+    pub fn major() -> Self {
+        Self::profile([
+            Some(DEFAULT_ORB_CONJUNCTION_DEG),
+            Some(DEFAULT_ORB_SEXTILE_DEG),
+            Some(DEFAULT_ORB_SQUARE_DEG),
+            Some(DEFAULT_ORB_TRINE_DEG),
+            Some(DEFAULT_ORB_OPPOSITION_DEG),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ])
     }
 
     /// Шесть минорных аспектов с орбисами по умолчанию.
@@ -257,84 +333,134 @@ impl AspectOptions {
     /// [`AspectKind::Sesquiquadrate`] (2°), [`AspectKind::Biquintile`]
     /// (1.5°) и [`AspectKind::Quincunx`] (3°). Мажорные аспекты отключены.
     pub fn minor() -> Self {
-        Self {
-            orbs: [
-                None,
-                None,
-                None,
-                None,
-                None,
-                Some(DEFAULT_ORB_SEMISEXTILE_DEG),
-                Some(DEFAULT_ORB_SEMISQUARE_DEG),
-                Some(DEFAULT_ORB_QUINTILE_DEG),
-                Some(DEFAULT_ORB_SESQUIQUADRATE_DEG),
-                Some(DEFAULT_ORB_BIQUINTILE_DEG),
-                Some(DEFAULT_ORB_QUINCUNX_DEG),
-                None,
-                None,
-            ],
-            include_angles: false,
-            include_nodes: false,
-            include_lots: false,
-        }
+        Self::profile([
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(DEFAULT_ORB_SEMISEXTILE_DEG),
+            Some(DEFAULT_ORB_SEMISQUARE_DEG),
+            Some(DEFAULT_ORB_QUINTILE_DEG),
+            Some(DEFAULT_ORB_SESQUIQUADRATE_DEG),
+            Some(DEFAULT_ORB_BIQUINTILE_DEG),
+            Some(DEFAULT_ORB_QUINCUNX_DEG),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ])
     }
 
-    /// Все одиннадцать аспектов (мажорные и минорные) с орбисами по умолчанию.
+    /// Все одиннадцать классических аспектов (мажорные и минорные) с орбисами
+    /// по умолчанию.
+    ///
+    /// Гармонические аспекты (септиль, новиль и расширенные гармоники) не
+    /// входят; используйте [`AspectOptions::harmonics`],
+    /// [`AspectOptions::complete`], [`AspectOptions::extended_harmonics`] или
+    /// [`AspectOptions::full`].
     pub fn all() -> Self {
-        Self {
-            orbs: [
-                Some(DEFAULT_ORB_CONJUNCTION_DEG),
-                Some(DEFAULT_ORB_SEXTILE_DEG),
-                Some(DEFAULT_ORB_SQUARE_DEG),
-                Some(DEFAULT_ORB_TRINE_DEG),
-                Some(DEFAULT_ORB_OPPOSITION_DEG),
-                Some(DEFAULT_ORB_SEMISEXTILE_DEG),
-                Some(DEFAULT_ORB_SEMISQUARE_DEG),
-                Some(DEFAULT_ORB_QUINTILE_DEG),
-                Some(DEFAULT_ORB_SESQUIQUADRATE_DEG),
-                Some(DEFAULT_ORB_BIQUINTILE_DEG),
-                Some(DEFAULT_ORB_QUINCUNX_DEG),
-                None,
-                None,
-            ],
-            include_angles: false,
-            include_nodes: false,
-            include_lots: false,
-        }
+        Self::profile([
+            Some(DEFAULT_ORB_CONJUNCTION_DEG),
+            Some(DEFAULT_ORB_SEXTILE_DEG),
+            Some(DEFAULT_ORB_SQUARE_DEG),
+            Some(DEFAULT_ORB_TRINE_DEG),
+            Some(DEFAULT_ORB_OPPOSITION_DEG),
+            Some(DEFAULT_ORB_SEMISEXTILE_DEG),
+            Some(DEFAULT_ORB_SEMISQUARE_DEG),
+            Some(DEFAULT_ORB_QUINTILE_DEG),
+            Some(DEFAULT_ORB_SESQUIQUADRATE_DEG),
+            Some(DEFAULT_ORB_BIQUINTILE_DEG),
+            Some(DEFAULT_ORB_QUINCUNX_DEG),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ])
     }
 
-    /// Два гармонических аспекта с орбисами по умолчанию.
+    /// Два базовых гармонических аспекта с орбисами по умолчанию.
     ///
     /// Включены [`AspectKind::Septile`] (1.5°) и [`AspectKind::Novile`]
     /// (1.5°); мажорные и классические минорные аспекты отключены.
     pub fn harmonics() -> Self {
-        Self {
-            orbs: [
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                Some(DEFAULT_ORB_SEPTILE_DEG),
-                Some(DEFAULT_ORB_NOVILE_DEG),
-            ],
-            include_angles: false,
-            include_nodes: false,
-            include_lots: false,
-        }
+        Self::profile([
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(DEFAULT_ORB_SEPTILE_DEG),
+            Some(DEFAULT_ORB_NOVILE_DEG),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ])
+    }
+
+    /// Семь расширенных гармонических аспектов с орбисами по умолчанию.
+    ///
+    /// Включены [`AspectKind::Semiseptile`] (1.0°),
+    /// [`AspectKind::Decile`] (1.5°), [`AspectKind::Tredecile`] (1.5°),
+    /// [`AspectKind::Quindecile`] (1.5°), [`AspectKind::Vigintile`] (1.0°),
+    /// [`AspectKind::Binovile`] (1.5°) и [`AspectKind::Triseptile`] (1.0°).
+    /// Классические, мажорные, минорные, септиль и новиль отключены.
+    pub fn extended_harmonics() -> Self {
+        Self::profile([
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(DEFAULT_ORB_SEMISEPTILE_DEG),
+            Some(DEFAULT_ORB_DECILE_DEG),
+            Some(DEFAULT_ORB_TREDECILE_DEG),
+            Some(DEFAULT_ORB_QUINDECILE_DEG),
+            Some(DEFAULT_ORB_VIGINTILE_DEG),
+            Some(DEFAULT_ORB_BINOVILE_DEG),
+            Some(DEFAULT_ORB_TRISEPTILE_DEG),
+        ])
+    }
+
+    /// Синоним [`AspectOptions::extended_harmonics`].
+    pub fn extended() -> Self {
+        Self::extended_harmonics()
     }
 
     /// Все тринадцать аспектов с орбисами по умолчанию.
     ///
     /// Мажорные и классические минорные аспекты (как в
     /// [`AspectOptions::all`]) плюс [`AspectKind::Septile`] (1.5°) и
-    /// [`AspectKind::Novile`] (1.5°).
+    /// [`AspectKind::Novile`] (1.5°). Расширенные гармоники не входят; для
+    /// всех двадцати видов используйте [`AspectOptions::full`].
     pub fn complete() -> Self {
         Self::all()
             .with_aspect(AspectKind::Septile, DEFAULT_ORB_SEPTILE_DEG)
@@ -343,14 +469,39 @@ impl AspectOptions {
             .expect("default novile orb is valid")
     }
 
+    /// Все двадцать аспектов с орбисами по умолчанию.
+    ///
+    /// Объединяет [`AspectOptions::complete`] (5 мажорных + 6 минорных +
+    /// септиль + новиль) и [`AspectOptions::extended_harmonics`] (7 расширенных
+    /// гармоник: полусептиль, дециль, тредециль, квиндециль, вигинтиль,
+    /// биновиль, трисептиль). Флаги участия углов/узлов/жребиев — как у
+    /// остальных профилей (выключены).
+    pub fn full() -> Self {
+        Self::complete()
+            .with_aspect(AspectKind::Semiseptile, DEFAULT_ORB_SEMISEPTILE_DEG)
+            .expect("default semiseptile orb is valid")
+            .with_aspect(AspectKind::Decile, DEFAULT_ORB_DECILE_DEG)
+            .expect("default decile orb is valid")
+            .with_aspect(AspectKind::Tredecile, DEFAULT_ORB_TREDECILE_DEG)
+            .expect("default tredecile orb is valid")
+            .with_aspect(AspectKind::Quindecile, DEFAULT_ORB_QUINDECILE_DEG)
+            .expect("default quindecile orb is valid")
+            .with_aspect(AspectKind::Vigintile, DEFAULT_ORB_VIGINTILE_DEG)
+            .expect("default vigintile orb is valid")
+            .with_aspect(AspectKind::Binovile, DEFAULT_ORB_BINOVILE_DEG)
+            .expect("default binovile orb is valid")
+            .with_aspect(AspectKind::Triseptile, DEFAULT_ORB_TRISEPTILE_DEG)
+            .expect("default triseptile orb is valid")
+    }
+
+    /// Синоним [`AspectOptions::full`].
+    pub fn all_with_harmonics() -> Self {
+        Self::full()
+    }
+
     /// Ни одного аспекта.
     pub fn none() -> Self {
-        Self {
-            orbs: [None; 13],
-            include_angles: false,
-            include_nodes: false,
-            include_lots: false,
-        }
+        Self::profile([None; 20])
     }
 
     /// Включает вид аспекта с заданным орбисом в градусах и заменяет прежний орбис.
@@ -418,7 +569,7 @@ impl Default for AspectOptions {
 }
 
 #[cfg(feature = "serde")]
-const ASPECT_KINDS_IN_ORDER: [AspectKind; 13] = [
+const ASPECT_KINDS_IN_ORDER: [AspectKind; 20] = [
     AspectKind::Conjunction,
     AspectKind::Sextile,
     AspectKind::Square,
@@ -432,6 +583,13 @@ const ASPECT_KINDS_IN_ORDER: [AspectKind; 13] = [
     AspectKind::Quincunx,
     AspectKind::Septile,
     AspectKind::Novile,
+    AspectKind::Semiseptile,
+    AspectKind::Decile,
+    AspectKind::Tredecile,
+    AspectKind::Quindecile,
+    AspectKind::Vigintile,
+    AspectKind::Binovile,
+    AspectKind::Triseptile,
 ];
 
 #[cfg(feature = "serde")]
@@ -491,7 +649,7 @@ impl TryFrom<AspectRaw> for Aspect {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AspectOptionsRaw {
-    orbs: [Option<f64>; 13],
+    orbs: [Option<f64>; 20],
     include_angles: bool,
     include_nodes: bool,
     include_lots: bool,

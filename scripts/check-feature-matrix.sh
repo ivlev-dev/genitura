@@ -23,6 +23,7 @@ echo "==> test: default (без GENITURA_TEST_DATA_DIR; real-data тесты п�
 run cargo test --workspace --locked
 
 run cargo test -p genitura --features serde --locked
+run cargo test -p genitura --features serde --test extensions_v8 --locked
 run cargo test -p genitura-vedic --features serde --locked
 run cargo test -p genitura-predictive --features serde --locked
 
@@ -43,6 +44,9 @@ run cargo check -p genitura --no-default-features --features std,jpl --locked
 run cargo test -p genitura-jpl --locked
 run cargo test -p genitura --features jpl --test extensions_v7 --locked
 run cargo test -p genitura --features serde,jpl --test extensions_v7 --locked
+run cargo test -p genitura --features jpl --test extensions_v8 --locked
+run cargo test -p genitura --features serde,jpl --test extensions_v8 --locked
+run cargo test -p genitura --test properties --features serde,jpl --locked
 
 run cargo test -p genitura-ffi --locked
 run cargo test -p genitura-ffi --no-default-features --locked

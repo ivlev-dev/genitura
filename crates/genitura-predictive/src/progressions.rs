@@ -659,7 +659,7 @@ const MAX_PROGRESSED_POSITIONS: usize = 17;
 #[cfg(feature = "serde")]
 const MAX_DIRECTED_POSITIONS: usize = 30;
 #[cfg(feature = "serde")]
-const MAX_DIRECTED_ASPECTS: usize = 30 * 29 / 2 * 13;
+const MAX_DIRECTED_ASPECTS: usize = 30 * 29 / 2 * 20;
 
 #[cfg(feature = "serde")]
 fn invalid_progression(field: &'static str, message: &'static str) -> Error {

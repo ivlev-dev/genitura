@@ -293,6 +293,7 @@ dependencies = [
  "genitura-chart",
  "genitura-core",
  "genitura-ephemeris",
+ "genitura-ffi",
  "genitura-jpl",
  "genitura-octant",
  "genitura-predictive",
@@ -326,6 +327,7 @@ dependencies = [
  "genitura-time",
  "rayon",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

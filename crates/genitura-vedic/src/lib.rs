@@ -13,7 +13,9 @@
 //! Шодхана/шодхья-пинда Аштакаварги вынесены в
 //! [`mod@ashtakavarga_shodhana`], а движок силы для выбора соуправителей
 //! (полная Шадбала планеты против явной вирупа-оценки узла) — в
-//! [`mod@strength`].
+//! [`mod@strength`]. Деептади-авастхи вынесены в [`mod@avastha`],
+//! варга-дипадья (Вимшопака-бала по набору варг) — в
+//! [`mod@varga_dipadya`], йоги — в [`mod@yogas`].
 //!
 //! Астрономия (эфемериды, айанамша, тропический/сидерический зодиак, дома)
 //! не дублируется: ведические правила применяются к готовым сидерическим
@@ -79,6 +81,7 @@ compile_error!("genitura-vedic requires the `std` feature; no_std is not support
 pub mod arudha;
 pub mod ashtakavarga;
 pub mod ashtakavarga_shodhana;
+pub mod avastha;
 pub mod chart;
 pub mod dasha;
 pub mod drishti;
@@ -91,7 +94,9 @@ pub mod sudarshana;
 pub mod sudarshana_dasha;
 pub mod upagraha;
 pub mod varga;
+pub mod varga_dipadya;
 pub mod year;
+pub mod yogas;
 
 pub use arudha::{
     ArudhaLongitudePadas, ArudhaMode, ArudhaOptions, ArudhaPadas, CoLordPolicy,
@@ -111,6 +116,10 @@ pub use ashtakavarga_shodhana::{
     ashtakavarga_with_shodhana, ekadhipati_shodhana_row, graha_signs_from_chart,
     occupied_signs_from_chart, shodhana, shodhana_from_chart, shodhya_pinda, shodhya_pindas,
     trikona_shodhana_row,
+};
+pub use avastha::{
+    AvasthaDignity, AvasthaFriendship, AvasthaOptions, AvasthaPriority, Avasthas, DeeptadiAvastha,
+    PlanetAvastha, RetrogradeMissingPolicy, avasthas, deeptadi_avastha,
 };
 pub use chart::{PointEphemeris, VedicChart, VedicOptions, VedicPoint};
 pub use dasha::{
@@ -170,7 +179,16 @@ pub use varga::{
     VargaPosition, VargaScheme, varga_longitude, varga_position, varga_position_with_options,
     varga_sign, varga_sign_with_options,
 };
+pub use varga_dipadya::{
+    DASAVARGA_WEIGHTS, PlanetVargaDipadya, SAPTAVARGA_WEIGHTS, SHADVARGA_WEIGHTS,
+    SHODASAVARGA_WEIGHTS, VargaDipadyaBand, VargaDipadyaDignity, VargaDipadyaDignityMode,
+    VargaDipadyaOptions, VargaDipadyaPart, VargaDipadyaReport, VargaDipadyaScheme, varga_dipadya,
+};
 pub use year::{VariableYearCalendar, YearArithmetic, YearLongitudeProvider};
+pub use yogas::{
+    LakshmiScheme, YOGA_REPORT_SCHEMA_VERSION, YogaConnection, YogaConnectionOptions, YogaKind,
+    YogaOccurrence, YogaOptions, YogaReport, yogas,
+};
 
 use genitura_core::Sign;
 

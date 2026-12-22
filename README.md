@@ -20,8 +20,9 @@
 - **v0.1 — западное ядро:** время и зоны, ΔT, эфемериды и адаптер Octant,
   астрономический слой (включая геометрические гелиоцентрические
   положения), зодиак (тропический, сидерический, драконический) и
-  айанамши/таблицы, дома, углы, семь герметических жребиев, 13 видов
-  аспектов (5 мажорных, 6 минорных и гармонические септиль/новиль), `NatalChart`.
+  айанамши/таблицы, дома, углы, семь герметических жребиев, 20 видов
+  аспектов (5 мажорных, 6 минорных, гармонические септиль/новиль и
+  7 расширенных гармоник), `NatalChart`.
 - **v0.2 — статический Джйотиш (`genitura::vedic`):** накшатры и пады
   (27-схема и 28-накшатровая схема с Абхиджит), 16 варг (шодашаварга),
   граха- и раши-дришти, `VedicChart` над сидерической картой, арудха-пады
@@ -29,7 +30,9 @@
   `CoLordPolicy::Stronger`: полная Шадбала планеты против явной
   вирупа-оценки узла), 11 упаграх (солнечные и временные, включая полярные
   случаи и `SunriseDefinition::FixedSixEighteenLmt`), панчанга
-  (титхи/пакша/накшатра/йога/карана/вара) и Сударшана-карта.
+  (титхи/пакша/накшатра/йога/карана/вара), Сударшана-карта,
+  деептади-авастхи (`avasthas`), варга-дипадья / Вимшопака-бала
+  (`varga_dipadya`) и йоги (`yogas`, 23 вида).
 - **v0.3 — прогнозные методы:**
   - ведический прогноз в `genitura::vedic`: даши Вимшоттари, Йогини (включая
     раздельную Санкату Раху/Кету) и Чара (включая полную антардаша-схему
@@ -45,10 +48,12 @@
   - западный прогноз в `genitura::predictive`: транзиты, вторичные
     прогрессии, солнечные дуги, соляры, лунары и планетарные возвраты
     (`planetary_return`/`planetary_return_after` для Sun…Pluto), профекции
-    (годовые и месячные) и первичные дирекции (прямые/converse/оба
-    `DirectionMode`, аспектные лучи `DirectionAspect`, орбис
-    `max_orb_degrees`); в прогнозных точках поддержаны средняя и истинная
-    Лилит и фиктивная Селена.
+    всех уровней (`Annual`/`Monthly`/`Daily`/`Hourly`, опора
+    `ProfectionAnchor`: Асцендент, Луна, Солнце или жребий), первичные
+    дирекции (прямые/converse/оба `DirectionMode`, аспектные лучи
+    `DirectionAspect`, орбис `max_orb_degrees`), синастрия (`synastry`) и
+    композитные карты (`composite_chart`); в прогнозных точках поддержаны
+    средняя и истинная Лилит и фиктивная Селена.
 
 Версии всех пакетов workspace в `Cargo.toml` пока остаются **0.1.0**:
 v0.2/v0.3 — этапы разработки; API доступен под модулями `genitura::vedic` и
@@ -93,12 +98,14 @@ v0.2/v0.3 — этапы разработки; API доступен под мо�
   для драконического используйте `angles_with_ephemeris`/`houses_with_ephemeris`
   или `NatalChart` (старые функции возвращают `Error::Input`, поле `zodiac`).
   Средняя/истинная айанамша, халдейские деканы, египетские и птолемеевы
-  термины, Сабианские градусы (только индексация и подключаемый источник
-  текстов; сами тексты не поставляются).
+  термины, Сабианские градусы (индексация, подключаемый источник текстов и
+  загрузчик лицензируемых пользователем JSON-таблиц `SabianSymbolTable`;
+  сами тексты не поставляются).
 - **Карта:** 10 систем домов (включая Шрипати), явный fallback, углы
   (`Asc`, `MC`, `DSC`, `IC`, `Vertex`, `AntiVertex`), семь герметических
-  жребиев, 13 видов аспектов (5 мажорных, 6 минорных и септиль/новиль; по
-  умолчанию включены только мажорные), `NatalChart` builder/compute/batch,
+  жребиев, 20 видов аспектов (5 мажорных, 6 минорных, септиль/новиль и
+  7 расширенных гармоник; по умолчанию включены только мажорные),
+  `NatalChart` builder/compute/batch,
   происхождение и предупреждения. Ручной `Debug` редактирует персональные
   данные.
   Опциональная фича `serde` добавляет валидирующую сериализацию/десериализацию
@@ -121,6 +128,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p genitura --features serde,parallel,jpl --all-targets -- -D warnings
 cargo test -p genitura --features jpl --test extensions_v7
+cargo test -p genitura --test extensions_v8
 cargo test -p genitura-jpl
 GENITURA_TEST_DATA_DIR="$PWD/local-data/octant" cargo test --workspace
 cargo test --doc -p genitura
@@ -218,12 +226,11 @@ cargo run -p genitura --example sidereal_chart -- local-data/octant
 `genitura::prelude::*`, а также через профильные модули `genitura::core`,
 `genitura::chart`, `genitura::astro`.
 
-### Виды аспектов: 13 (5 мажорных + 6 минорных + септиль/новиль)
+### Виды аспектов: 20 (5 мажорных + 6 минорных + септиль/новиль + 7 гармоник)
 
-`AspectKind` содержит **13** видов аспектов; орбисы задаются `AspectOptions`
-по виду аспекта. Константы орбисов по умолчанию (`DEFAULT_ORB_*_DEG`, включая
-`DEFAULT_ORB_SEPTILE_DEG = 1.5` и `DEFAULT_ORB_NOVILE_DEG = 1.5`) доступны в
-корне, `prelude` и `genitura::core`.
+`AspectKind` содержит **20** видов аспектов; орбисы задаются `AspectOptions`
+по виду аспекта. Константы орбисов по умолчанию (`DEFAULT_ORB_*_DEG`)
+доступны в корне `genitura`, `prelude` и `genitura::core`.
 
 | Вид | Угол | Орбис по умолчанию | Константа |
 |---|---:|---:|---|
@@ -240,6 +247,13 @@ cargo run -p genitura --example sidereal_chart -- local-data/octant
 | `Quincunx` | 150° | 3° | `DEFAULT_ORB_QUINCUNX_DEG` |
 | `Septile` (гармоника 7) | `360/7° ≈ 51.4286°` | 1.5° | `DEFAULT_ORB_SEPTILE_DEG` |
 | `Novile` (гармоника 9) | 40° | 1.5° | `DEFAULT_ORB_NOVILE_DEG` |
+| `Semiseptile` (гармоника 14) | `360/14° ≈ 25.7143°` | 1.0° | `DEFAULT_ORB_SEMISEPTILE_DEG` |
+| `Decile` (гармоника 10) | 36° | 1.5° | `DEFAULT_ORB_DECILE_DEG` |
+| `Tredecile` (гармоника 10) | 108° | 1.5° | `DEFAULT_ORB_TREDECILE_DEG` |
+| `Quindecile` (гармоника 15) | 24° | 1.5° | `DEFAULT_ORB_QUINDECILE_DEG` |
+| `Vigintile` (гармоника 20) | 18° | 1.0° | `DEFAULT_ORB_VIGINTILE_DEG` |
+| `Binovile` (гармоника 9) | 80° | 1.5° | `DEFAULT_ORB_BINOVILE_DEG` |
+| `Triseptile` (гармоника 7) | `3 × 360/7° ≈ 154.2857°` | 1.0° | `DEFAULT_ORB_TRISEPTILE_DEG` |
 
 Профили `AspectOptions`:
 
@@ -248,17 +262,23 @@ cargo run -p genitura --example sidereal_chart -- local-data/octant
   `NatalChart` по-прежнему считают только мажорные аспекты);
 - `AspectOptions::minor()` — только 6 минорных с орбисами по умолчанию;
 - `AspectOptions::all()` — 11 классических видов (5 мажорных + 6 минорных),
-  без септиля/новиля;
+  без септиля/новиля и расширенных гармоник;
 - `AspectOptions::harmonics()` — только септиль и новиль (по 1.5°);
-- `AspectOptions::complete()` — все **13** видов (мажорные, минорные,
-  септиль и новиль);
+- `AspectOptions::complete()` — 13 видов: мажорные, минорные, септиль и
+  новиль (расширенные гармоники не входят);
+- `AspectOptions::extended_harmonics()` (синоним `extended()`) — 7 новых
+  гармоник: `Semiseptile`, `Decile`, `Tredecile`, `Quindecile`, `Vigintile`,
+  `Binovile`, `Triseptile`;
+- `AspectOptions::full()` (синоним `all_with_harmonics()`) — все **20**
+  видов с орбисами по умолчанию;
 - `AspectOptions::none()` — ни одного; `with_aspect(kind, orb)` включает
   произвольный вид с явным орбисом. Флаги `include_angles`, `include_nodes`,
   `include_lots` по умолчанию `false` во всех профилях.
 
-Serde `AspectOptions` хранит массив из 13 орбисов (формат JSON снова
-расширился относительно 11 видов). Другие гармоники (квиндециль, бисептиль,
-тридециль и т. п.) не добавлены.
+Лимит орбисов — **20** (`AspectOptions` хранит `[Option<f64>; 20]`). Serde
+`AspectOptions` хранит массив из 20 орбисов (`orbs: [Option<f64>; 20]`, формат
+JSON расширился относительно 13 видов). Более экзотические гармоники сверх
+этих семи (бисептиль, сентагон и т. п.) не добавлены.
 
 ### Семь герметических жребиев
 
@@ -333,7 +353,8 @@ Result<Vec<HeliocentricPosition>, Error>` (дата-мажорно: индекс
 | `PointSet::all_bodies()` в карте | **23**: 10 тел (включая Pluto) + 6 углов + 7 жребиев |
 | Карта с `True` Лилит и Селеной | **29**: 14 + `True` Лилит + Селена + 6 углов + 7 жребиев |
 | Максимум позиций `Positions` / serde / `VedicChart` | **30** (10 тел + 4 узла + 2 Лилит + Селена + 6 углов + 7 жребиев); `PointSet` — до 17 бит |
-| Виды аспектов | **13**: 5 мажорных + 6 минорных + `Septile`/`Novile`; по умолчанию `major()` (только 5 мажорных), `minor()` — 6 минорных, `all()` — 11 классических, `harmonics()` — септиль/новиль, `complete()` — все 13 |
+| Виды аспектов | **20**: 5 мажорных + 6 минорных + `Septile`/`Novile` + 7 расширенных гармоник; по умолчанию `major()` (только 5 мажорных), `minor()` — 6 минорных, `all()` — 11 классических, `harmonics()` — септиль/новиль, `complete()` — 13, `extended_harmonics()`/`extended()` — 7 новых, `full()`/`all_with_harmonics()` — все 20 |
+| Массив орбисов `AspectOptions` / serde | **20** (`[Option<f64>; 20]`) |
 | Жребии | 7 всегда в `Positions`; аспекты к ним — только `include_lots(true)` (по умолчанию `false`) |
 
 ## Ведический слой `genitura::vedic` (v0.2–v0.3)
@@ -886,10 +907,11 @@ for planet in result.iter() {
 - Без явной средней долготы/сигхроччи (или кендры) Чешта Марса–Сатурна
   считается по упрощённой шкале скорости, а не по полной формуле BPHS
   27.24–25; `Anuvakra`/`Atichara` без предыдущей позиции не определяются.
-- Нет Деептади-авастх и других школ авастх (реализована только
-  Балади-авастха), нет варга-дипадьи; для сожжения доступны только
-  стандартные орбисы (`CombustionPolicy::{Standard, Disabled}`), без выбора
-  школ орбисов.
+- Другие школы авастх, кроме Балади-авастхи и Деептади-авастх (`avastha`),
+  не реализованы; для сожжения доступны только стандартные орбисы
+  (`CombustionPolicy::{Standard, Disabled}`), без выбора школ орбисов.
+  Варга-дипадья реализована в `varga_dipadya` как Вимшопака-бала (BPHS
+  7.17–27); йоги — в `yogas` (23 вида).
 - `CoLordPolicy::Stronger` интегрирован с Шадбалой: Марс/Сатурн сравниваются
   по полной Шадбале, Кету/Раху — по явной знаковой оценке
   `graha_strength × NODE_VIRUPAS_PER_POINT` (соглашение реализации, не
@@ -902,6 +924,178 @@ for planet in result.iter() {
   Балади-авастхи) зафиксированы опциями; внешний численный оракул (JHora и
   т. п.) не использовался — контрольные значения сверены с формулами BPHS и
   ручными расчётами.
+
+### Деептади-авастхи, варга-дипадья (Вимшопака-бала) и йоги
+
+```rust
+use genitura::prelude::*;
+
+// Деептади-авастхи семи грах: 11 состояний, приоритеты и дружба настраиваются.
+let avastha_options = AvasthaOptions::new()
+    .with_priority(AvasthaPriority::AfflictionFirst)
+    .with_friendship(AvasthaFriendship::Compound);
+let avasthas_report = avasthas(&vedic, &avastha_options)?;
+for planet in avasthas_report.iter() {
+    println!(
+        "{:?}: {} ({:?}), ретро {}, сожжён {}",
+        planet.graha(),
+        planet.avastha().name(),
+        planet.dignity(),
+        planet.retrograde(),
+        planet.combust()
+    );
+}
+let sun_avastha = deeptadi_avastha(&vedic, Graha::Sun, &avastha_options)?;
+
+// Варга-дипадья: фактически Вимшопака-бала (BPHS 7.17–27), сумма весов 20.
+let varga_options = VargaDipadyaOptions::new()
+    .with_scheme(VargaDipadyaScheme::Shodasavarga)
+    .with_dignity_mode(VargaDipadyaDignityMode::FullDignity);
+let varga = varga_dipadya(&vedic, &varga_options)?;
+for planet in varga.ranked() {
+    println!("{:?}: {:.2} баллов, ранг {}", planet.graha(), planet.total(), planet.rank());
+}
+
+// Йоги D-1: 23 вида; спорная KalaSarpa выключена по умолчанию.
+let yoga_report = yogas(&vedic, &YogaOptions::new())?;
+println!("найдено йог: {}", yoga_report.len());
+for occurrence in yoga_report.iter() {
+    println!("{}: {:?}", occurrence.kind().name(), occurrence.grahas());
+}
+```
+
+**Деептади-авастхи (`avasthas`, `deeptadi_avastha`, `Avasthas`, `PlanetAvastha`, `AvasthaOptions`):**
+
+- `DeeptadiAvastha` — 11 состояний: `Deepta` (экзальтация), `Swastha`
+  (собственный знак или мулатрикона), `Pramudita` (великий друг), `Santa`
+  (друг), `Deena` (нейтрал), `Khala` (враг), `Atikhala` (великий враг),
+  `Duhkhita` (дебитация), `Vikala` (соединение с естественным вредителем
+  Солнце/Марс/Сатурн), `Kopa` (сожжение), `Vakra` (ретроградность).
+  `Atikhala` и `Vakra` — расширения модели; имена и соответствия ступеням
+  даны по традиции BPHS/Phaladeepika и являются соглашением реализации,
+  а не сверенным внешним оракулом.
+- `AvasthaDignity` — 9 ступеней знаковой лестницы: `Exalted`,
+  `Moolatrikona`, `OwnSign`, `GreatFriend`, `Friend`, `Neutral`, `Enemy`,
+  `GreatEnemy`, `Debilitated`.
+- `AvasthaPriority::{AfflictionFirst (по умолчанию), DignityFirst}`:
+  `AfflictionFirst` выбирает одно состояние в порядке сожжение → соединение
+  с вредителем → ретроградность → знак; `DignityFirst` сначала берёт
+  ступень знака, а аффликции остаются флагами `PlanetAvastha`
+  (`combust()`, `combustion()`, `retrograde()`, `retrograde_known()`,
+  `malefic_company()`).
+- Дружба `AvasthaFriendship::{Compound (по умолчанию), Natural}`:
+  `Compound` — панчадха-майтри (естественная + временная дружба по D-1),
+  `Natural` — только естественная (без временной).
+- Опции `AvasthaOptions`: `with_combustion_policy` (`CombustionPolicy::
+  {Standard (по умолчанию), Disabled}`), `with_moolatrikona_as_swastha`
+  (по умолчанию `true`), `with_malefic_company` (по умолчанию `true`),
+  `with_retrograde_state` (по умолчанию `true`), `with_missing_retrograde`
+  (`RetrogradeMissingPolicy::{Ignore (по умолчанию), Error}`),
+  `with_priority`, `with_friendship`.
+- `Avasthas` хранит отчёт по семи грахам в порядке `SHADBALA_GRAHAS`;
+  узлы и отсутствующие грахи дают `Error::Input` (`field = "avastha.graha"`).
+  Serde: `Avasthas`/`PlanetAvastha`/`AvasthaOptions` сериализуются и
+  десериализуются.
+
+**Варга-дипадья (`varga_dipadya`, `VargaDipadyaReport`, `VargaDipadyaOptions`, `VargaDipadyaScheme`):**
+
+- Термин «варга-дипадья» — запрошенное имя; канонического санскритского
+  фактора с таким названием в BPHS/Phaladeepika нет. Реализована
+  **Вимшопака-бала** (BPHS 7.17–27) — двадцатибалльная оценка силы планеты
+  по набору варг (сумма весов = 20); «варгадхипати» (управитель знака
+  варги) доступен как `VargaDipadyaPart::sign_lord()`. Это не Шадбала и не
+  замена `saptavargaja-bala`.
+- Схемы `VargaDipadyaScheme` (константы `SHADVARGA_WEIGHTS`,
+  `SAPTAVARGA_WEIGHTS`, `DASAVARGA_WEIGHTS`, `SHODASAVARGA_WEIGHTS`):
+  `Shadvarga` (D1 6, D2 2, D3 4, D9 5, D12 2, D30 1), `Saptavarga`
+  (D1 5, D2 2, D3 3, D7 2.5, D9 4.5, D12 2, D30 1), `Dasavarga`
+  (D1 3, D60 5, остальные восемь по 1.5), `Shodasavarga` (по умолчанию,
+  все 16 варг: D1 3.5, D2 1, D3 1, D4 0.5, D7 0.5, D9 3, D10 0.5, D12 0.5,
+  D16 2, D20 0.5, D24 0.5, D27 0.5, D30 1, D40 0.5, D45 0.5, D60 4).
+- Достоинство `VargaDipadyaDignityMode`:
+  `FullDignity` (по умолчанию) — экзальтация/мулатрикона/собственный знак
+  = 20, великий друг 18, друг 15, нейтрал 10, враг 7, великий враг 5,
+  дебитация 0; вклад варги `вес × баллы / 20`, итог `0…20`;
+  `RelationOnly` — буквальная шкала BPHS 7.24–25 только по отношению к
+  управителю знака (20/18/15/10/7/5, экзальтация и дебитация отдельно не
+  премируются).
+- Дружба — `AvasthaFriendship::{Compound (по умолчанию), Natural}`;
+  временная половина читается по D-1. Узлы в Вимшопаку не входят: отчёт
+  строится для семи грах, для Раху/Кету `planet()` возвращает `None`.
+- Полосы `VargaDipadyaBand` по BPHS 7.27: `< 5` `Negligible`, `[5, 10)`
+  `Small`, `[10, 15)` `Moderate`, `>= 15` `Full`. `is_strong()` — итог не
+  ниже `strong_threshold` (по умолчанию `15.0`, допуск `1e-9`); `rank()` —
+  1 у сильнейшей, равные итоги делят место (1, 2, 2, 4, …). Serde
+  round-trip отчёта и опций.
+
+**Йоги (`yogas`, `YogaReport`, `YogaOptions`, `YogaKind`, `YogaOccurrence`):**
+
+Реализовано **23 вида** (`YogaKind::ALL`): `Ruchaka`, `Bhadra`, `Hamsa`,
+`Malavya`, `Sasa` (Панча-Махапуруша), `Gajakesari`, `Budhaditya`,
+`ChandraMangala`, `Sunapha`, `Anapha`, `Durudhura`, `Kemadruma`, `Vesi`,
+`Vasi`, `Ubhayachari`, `RajaYoga`, `DhanaYoga`, `ViparitaRajaYoga`, `Amala`,
+`Saraswati`, `Lakshmi`, `Chatussagara`, `KalaSarpa`.
+
+- **Панча-Махапуруша:** граха в кендре от Лагны (`1/4/7/10`) в собственном,
+  экзальтированном или мулатриконном знаке; учёт экзальтации и мулатриконы
+  — опции `with_mahapurusha_include_exaltation` /
+  `with_mahapurusha_include_moolatrikona` (по умолчанию включены), точные
+  градусы не проверяются.
+- **Gajakesari:** Юпитер в кендре от Луны. **Budhaditya:** Солнце и Меркурий
+  в одном знаке; по умолчанию требуется несожжённый Меркурий (стандартные
+  орбисы Шадбалы; отключается
+  `with_budhaditya_require_uncombust_mercury`). **ChandraMangala:** Луна и
+  Марс в одном знаке.
+- **Sunapha / Anapha / Durudhura / Kemadruma:** планеты (без Солнца и Луны;
+  узлы — при `include_nodes`, по умолчанию выключены) во 2-м / 12-м от Луны
+  / в обоих (Durudhura вместо пары Sunapha+Anapha). `Kemadruma` — нет планет
+  во 2-м/12-м и с Луной (кроме Солнца); отмены (`kemadruma_cancellation`,
+  по умолчанию включена): Луна в кендре от Лагны, любая граха в кендре от
+  Луны, Луна в своём/экзальтационном/мулатриконном знаке, Юпитер соединён с
+  Луной или аспектирует её знак.
+- **Vesi / Vasi / Ubhayachari:** планеты (без Солнца и Луны) во 2-м / 12-м
+  / обоих от Солнца.
+- **RajaYoga / DhanaYoga:** связь управителей кендры (`1/4/7/10`) и триконы
+  (`1/5/9`), а для Dhana — домов богатства `2/5/9/11`; типы связи
+  (`YogaConnectionOptions`: соединение, взаимный полный аспект, обмен
+  знаками; по умолчанию все включены, `include_aspects(false)` оставляет
+  соединение и обмен). Пары с одним управителем (йогакарака) и
+  скрещённое положение без связи не выдаются; соуправители Скорпиона/
+  Водолея не используются.
+- **ViparitaRajaYoga:** по Phaladeepika 6.57 — `Harsha` (управитель 6-го в
+  дустхане `6/8/12`), `Sarala` (8-го), `Vimala` (12-го, включая свой дом);
+  вариант указывается в описании/`notes`. Дополнительно ассоциации разных
+  управителей дустхан (`viparita_include_associations`, по умолчанию
+  включена). Условие изоляции из Uttarakalamrita не проверяется и явно
+  помечено в `notes`.
+- **Amala:** в 10-м от Лагны или Луны только естественно благотворные
+  (Луна, Меркурий, Юпитер, Венера) и хотя бы одна из них; вредители и узлы
+  (при `include_nodes`) отсутствуют.
+- **Saraswati:** Венера, Юпитер и Меркурий в кендре/триконе/2-м доме
+  (`1/2/4/5/7/9/10`); по умолчанию требуется достоинство Юпитера
+  (собственный/экзальтация/мулатрикона/дружественный знак; отключается
+  `with_saraswati_require_jupiter_dignity`).
+- **Lakshmi:** `LakshmiScheme::Phaladeepika` (по умолчанию) — управитель
+  9-го и Венера в собственном/экзальтационном/мулатриконном знаке и оба в
+  кендре или триконе; `LakshmiScheme::Bphs36` — управитель 9-го в кендре и
+  в сильном знаке (упрощение: сила Лагнеши не оценивается, помечено в
+  `notes`).
+- **Chatussagara:** заняты все четыре кендры; опция
+  `chatussagara_require_all_planets_in_kendras` требует все учтённые грахи в
+  кендрах.
+- **KalaSarpa:** все семь грах строго по одну сторону оси Раху–Кету. Йога
+  спорная/современная (в BPHS и Phaladeepika не найдена), поэтому
+  **выключена по умолчанию** (`include_kala_sarpa = false`); при включении
+  в `notes` ставится предупреждение, планеты на оси не допускаются.
+- **Не реализовано:** 32 Набхаса-йоги, все 66/30 иных йог обмена
+  (Phaladeepika 6.32), Neecha-Bhanga, Гаджа-Кесари с дополнительными
+  условиями силы, Панча-Махапуруша с дробными варгами, арудха-лагна/
+  каракамша-йоги, йоги с точными градусами/орбисами (кроме сожжения
+  Меркурия), йоги от Луны в варгах.
+- Отчёт детерминирован (`occurrences` отсортированы, `grahas`/`houses`/
+  `signs` канонически упорядочены и дедуплицированы); serde-схема
+  `YOGA_REPORT_SCHEMA_VERSION = 1` проверяет версию, сортировку и дубли при
+  десериализации.
 
 ### Ключевые соглашения и дефолты ведического слоя
 
@@ -925,6 +1119,9 @@ for planet in result.iter() {
 | Шодхана и пинда | Трикона и экадхипати-шодхана включены по умолчанию (`ShodhanaOptions`, псевдоним `AshtakavargaReductionOptions`), правило нулей триконы — `TrikonaZeroRule::PreserveIfAnyZero`; шодхья-пинда (`ShodhyaPinda`) считается только по запросу `with_pinda(true)` и только для 7 планет (раши-пинда + граха-пинда, множители PVR Table 28/29). По карте занятость знаков и знаки 7 планет заполняют `shodhana_from_chart`/`ashtakavarga_with_shodhana`; узлы по умолчанию занимают знаки (`with_nodes_occupy_signs(false)` отключает). |
 | Шадбала и Дрик-бала | `shadbala(&chart, &options)`: 7 грах (`SHADBALA_GRAHAS`), единицы — вирупы (`1 рупа = 60 вируп`, `VIRUPAS_PER_RUPA`), минимумы BPHS `[390, 360, 300, 420, 390, 330, 300]`. По умолчанию: окно дня 06:00–18:00 по локальному гражданскому времени момента, варша/маса-управители не заданы (0), аянамша из `chart.zodiac_offset_degrees()` или 0, саптаваргаджа `BphsSanthanam`, мулатрикона `D1Only`, Чешта по скорости/направлению (`MissingCheshtaPolicy::Zero`), точная Чешта — явно через `with_cheshta_kendra`/`with_mean_longitude_and_sighrochcha`, Дрик `Bphs27_19`, Меркурий благотворный, юддха `NorthernLatitudeWithVenus`, сожжение `CombustionPolicy::Standard`, Балади-авастха `BaladiAvasthaRule::Direct`. Все спорные переключатели — в `ShadbalaOptions`. |
 | Сила грах (соуправители) | `co_lord_strength`/`co_lord_strength_with_options`: Марс/Сатурн — полная Шадбала (`total_virupas`), Кету/Раху — явная знаковая оценка `graha_strength × NODE_VIRUPAS_PER_POINT` (`60` вируп за балл; соглашение, не Шадбала узлов); сравнение в вирупах, при равенстве выбирается основной управитель (`tie_broken() == true`). `graha_strength` остаётся упрощённой оценкой из трёх факторов (достоинство в знаке, целознаковый дом, полученные граха-дришти). Полная Шадбала доступна через `shadbala`; `ArudhaOptions::with_shadbala_options` задаёт её опции для `Stronger`. |
+| Деептади-авастхи | `avasthas`/`deeptadi_avastha`: 11 состояний (`Deepta…Vakra`), приоритет `AfflictionFirst` (по умолчанию: сожжение → вредитель → ретро → знак) или `DignityFirst`; дружба `Compound` (панчадха-майтри, по умолчанию) или `Natural`; мулатрикона как `Swastha` и учёт вредителя/ретро включены по умолчанию; сожжение `CombustionPolicy::{Standard, Disabled}`; отсутствие данных о ретроградности — `RetrogradeMissingPolicy::{Ignore, Error}`. `Atikhala`/`Vakra` — расширения модели. |
+| Варга-дипадья (Вимшопака-бала) | `varga_dipadya`: BPHS 7.17–27, сумма весов 20; схема по умолчанию `Shodasavarga`, также `Shadvarga`/`Saptavarga`/`Dasavarga`; `FullDignity` (по умолчанию) или `RelationOnly`; дружба `Compound`/`Natural`; полосы `<5 Negligible`, `[5,10) Small`, `[10,15) Moderate`, `>=15 Full`; `is_strong` — порог 15.0 (допуск `1e-9`); ранги с делением мест; только 7 грах. «Варга-дипадья» — запрошенное имя, канонический фактор — Вимшопака-бала. |
+| Йоги | `yogas`: 23 вида; KalaSarpa по умолчанию **выключена** (`include_kala_sarpa(false)`); узлы в занятости знаков по умолчанию не учитываются (`include_nodes(false)`), отмены Kemadruma включены, Budhaditya требует несожжённый Меркурий, Saraswati — достоинство Юпитера, Lakshmi — `Phaladeepika` (альтернатива `Bphs36`); связи Raja/Dhana/Viparita допускают соединение/взаимный аспект/обмен (`YogaConnectionOptions`). |
 | Даша/гочара/АВ — границы | Все интервалы `[start, end)`; момент на границе принадлежит следующему периоду. Даты даш — `JulianDate<Utc>`. |
 
 ## Западный прогнозный слой `genitura::predictive` (v0.3)
@@ -981,7 +1178,8 @@ println!("возврат Марса: {:?}, отклонение {:.4}″", mars.
 ```rust
 use genitura::prelude::*;
 
-// Профекции: возраст и дома считаются по UTC-дате, знаки — Whole Sign от ASC.
+// Профекции: возраст и дома считаются по UTC-дате, знаки — Whole Sign от
+// опорной точки (по умолчанию ASC; также Moon, Sun или жребий Lot).
 let target = JulianDate::<Utc>::from_jd(
     chart.moment().utc().to_jd() + 30.0 * 365.24219,
 )?;
@@ -995,6 +1193,18 @@ println!(
 );
 let monthly = monthly_profection(&chart, target, &ProfectionOptions::new())?;
 println!("месяц {:?}, дом {}", monthly.month_index(), monthly.house().get());
+
+// Дневная и часовая профекции (UTC-сутки/UTC-час, индекс от начала периода).
+let daily = daily_profection(&chart, target, &ProfectionOptions::new())?;
+println!("день {:?}, дом {}", daily.day_index(), daily.house().get());
+let hourly = hourly_profection(&chart, target, &ProfectionOptions::new())?;
+println!("час {:?}, дом {}", hourly.hour_index(), hourly.house().get());
+
+// Опора на Луну, Солнце или жребий Фортуны.
+let from_moon = ProfectionOptions::new().anchor(ProfectionAnchor::Moon);
+let lunar_profection = annual_profection(&chart, target, &from_moon)?;
+let from_fortune = ProfectionOptions::new().anchor(ProfectionAnchor::Lot(LotKind::Fortune));
+let _ = (lunar_profection, from_fortune);
 
 // Первичные дирекции: прямые к ASC/MC, converse и аспектные лучи.
 let direction_options = PrimaryDirectionOptions::default()
@@ -1024,22 +1234,35 @@ let return_options = ReturnOptions::new().chart_options(ChartOptions::new().poin
 let _ = (transit_options, progressed_options, return_options);
 ```
 
-- **Профекции (`annual_profection`, `monthly_profection`,
-  `ProfectionOptions`, `Profection`, `ProfectionPeriod`, `ProfectionLevel`,
-  `sign_lord`):** годовая профекция `house = (полных_лет mod 12) + 1`, где
-  1-й дом — знак ASC натальной карты; знаки — целознаковые (Whole Sign) в
-  зодиаке карты (`ASC + (house − 1) × 30°`), система домов натальной карты
-  на знак не влияет. Возраст считается по **UTC-дате** натального момента и
-  целевой UTC-даты: полный год наступает в день годовщины в `00:00 UTC`,
-  время суток игнорируется, `29.02` в невисокосный год → `28.02`. Месячная
-  профекция начинается с годового дома и сдвигается на один дом на каждый
-  полный календарный месяц от годовщины (`month_index ∈ 0..=11`). Период
-  `ProfectionPeriod` — полуоткрытый интервал `[start_utc, end_utc)` на
-  `00:00 UTC`. `lord` — традиционный управитель знака (основные управители:
-  Скорпион — Марс, Водолей — Сатурн), цель раньше даты рождения даёт
-  `Error::Input` (`profections.target`). Упрощение: дата рождения берётся в
-  UTC, а не в местной гражданской зоне (библиотека не хранит локальную дату
-  отдельно от `Moment`).
+- **Профекции (`profection`, `annual_profection`, `monthly_profection`,
+  `daily_profection`, `hourly_profection`, `ProfectionOptions`,
+  `ProfectionAnchor`, `Profection`, `ProfectionPeriod`, `ProfectionLevel`,
+  `sign_lord`):** опорный знак по умолчанию — знак Асцендента натальной
+  карты; `ProfectionAnchor::{Ascendant (по умолчанию), Moon, Sun,
+  Lot(LotKind)}` позволяет выбрать Луну, Солнце или жребий (если точки нет в
+  `Positions` — `Error::Input`, поле `profections.anchor`). Профекционные дома
+  целознаковые (Whole Sign) от опоры в зодиаке карты (`опора + (house − 1) ×
+  30°`), система домов карты на знак не влияет. **Годовая (`Annual`):**
+  `house = (полных_лет mod 12) + 1`; возраст — по UTC-дате натального момента
+  и целевой UTC-дате, полный год наступает в день годовщины в `00:00 UTC`,
+  время суток игнорируется, `29.02` в невисокосный год → `28.02`.
+  **Месячная (`Monthly`):** годовой дом + `month_index` (`0..=11`) от
+  последней годовщины. **Дневная (`Daily`):** месячный дом + `day_index`
+  (`0..=30`, число полных UTC-дней от `00:00 UTC` начала текущего месячного
+  периода); период — `[00:00 UTC дня, 00:00 UTC следующего дня)`.
+  **Часовая (`Hourly`):** дневной дом + `hour_index` (`0..=23`, номер полного
+  UTC-часа от `00:00 UTC` дня); период — `[начало часа, начало следующего
+  часа)`. Из-за разрешения `f64` юлианской даты (~40 мкс) границы UTC
+  сдвигаются на **1 мс** внутрь следующего интервала, чтобы момент на границе
+  не попадал ложно в предыдущий день/час. `ProfectionPeriod` — полуоткрытый
+  интервал `[start_utc, end_utc)` в UTC; `lord` — основной традиционный
+  управитель знака (Скорпион — Марс, Водолей — Сатурн), без соуправителей.
+  Упрощение: дата рождения берётся в UTC, а не в местной гражданской зоне.
+  **Serde:** старый JSON без `anchor`/`day_index`/`hour_index` читается как
+  `ProfectionAnchor::Ascendant` и соответствующий уровень; `ProfectionOptions`
+  по умолчанию сериализуется как `{}`, опора — как `{"anchor": "Moon"}` или
+  `{"anchor": {"Lot": "Fortune"}}`; индексы, дом и период валидируются при
+  десериализации.
 - **Первичные дирекции (`primary_directions`, `PrimaryDirectionOptions`,
   `PrimaryDirection`, `PrimaryDirectionMethod`, `DirectionKey`,
   `DirectionMode`, `DirectionAspect`, `PTOLEMY_DEGREES_PER_YEAR`):**
@@ -1071,6 +1294,66 @@ let _ = (transit_options, progressed_options, return_options);
   обычная точка Лилит. По умолчанию наборы прогнозных точек Лилит не
   включают; средняя и истинная Лилит различаются.
 
+### Синастрия и композитные карты
+
+```rust
+use genitura::prelude::*;
+
+// Синастрия: только межкартные аспекты и оверлеи домов.
+let synastry_options = SynastryOptions::new()
+    .aspects(AspectOptions::all())
+    .include_angles(true)
+    .include_nodes(true);
+let syn = synastry(&chart_a, &chart_b, &synastry_options)?;
+println!(
+    "межкартных аспектов {}, A в домах B {}, B в домах A {}",
+    syn.aspects().len(),
+    syn.a_in_b_houses().len(),
+    syn.b_in_a_houses().len()
+);
+
+// Композит: середины по кратчайшей дуге для позиций и домов.
+let composite = composite_chart(&chart_a, &chart_b, &CompositeOptions::new())?;
+println!(
+    "позиций {}, аспектов {}, домов {}",
+    composite.positions().len(),
+    composite.aspects().len(),
+    composite.houses().boundaries().len()
+);
+```
+
+- **Синастрия (`synastry`, `Synastry`, `SynastryOptions`, `SynastryAspect`,
+  `HouseOverlay`):** аспекты считаются только **межкартные** (каждая точка
+  `A` против каждой точки `B`; внутрикартные не включаются). Тела участвуют
+  всегда; углы, узлы, Лилит, жребии и Селена — по флагам `SynastryOptions`
+  (`include_angles = true` по умолчанию, остальные `false`). Флаги участия
+  `AspectOptions` здесь не используются — `AspectOptions` задаёт только виды
+  и орбисы (по умолчанию `major()`); включение при
+  `|separation − exact| <= orb + 1e-12`, `separation ∈ [0, 180]`. Оверлеи
+  домов: точки `A` в домах карты `B` (`a_in_b_houses()`) и наоборот
+  (`b_in_a_houses()`). Обе карты обязаны иметь **одинаковый зодиак**, иначе
+  `Error::Input` (`field = "synastry.zodiac"`). Аспекты и оверлеи
+  детерминированно отсортированы; `SynastryAspect` симметричен при
+  перестановке карт. Serde (`schema_version = 1`) валидирует сортировку,
+  орбисы, `exact_degrees` и оверлеи.
+- **Композит (`composite_chart`, `CompositeChart`, `CompositeOptions`,
+  `MidpointPolicy`):** обе карты должны иметь одинаковые `Zodiac` и
+  `HouseSystem`, иначе `Error::Input` (`composite.zodiac` /
+  `composite.house_system`). Позиции композита — пересечение точек обеих
+  карт; долгота — середина по кратчайшей дуге (`MidpointPolicy::ShortestArc`,
+  единственная поддержанная политика: знаковая разность
+  `d ∈ (-180, 180]`, при ровно `180°` детерминированно `a + 90°`), широта —
+  среднее арифметическое. Позиции производные (`PositionOrigin::Derived`),
+  без расстояния/скорости/`Motion`, дом — по композитным домам. Дома
+  композита: середины по кратчайшей дуге соответствующих границ и мадхья
+  обеих карт. Аспекты считаются между композитными позициями по
+  `CompositeOptions::aspects()` (по умолчанию `AspectOptions::major()`) с
+  правилами участия как в `NatalChart` (тела/Лилит/Селена всегда, узлы/жребии/
+  углы — по флагам); отсортированы детерминированно. `CompositeChart` не
+  хранит данные рождения/момент. Serde (`schema_version = 1`) проверяет
+  версию, политику, порядок позиций/аспектов, производность позиций и
+  соответствие домов/аспектов.
+
 ### Ключевые соглашения и дефолты прогнозного слоя
 
 | Область | Значение по умолчанию / соглашение |
@@ -1079,7 +1362,9 @@ let _ = (transit_options, progressed_options, return_options);
 | Вторичные прогрессии (`ProgressionOptions`) | Правило «1 день = 1 год»: `jd_prog = jd_birth + (jd_target − jd_birth) / year_length_days`. Длина года по умолчанию — средний тропический год `365.24219` (`ProgressionYearLength::Tropical`), альтернатива — юлианский `365.25` (`Julian`). Позиции по умолчанию геоцентрические; точки — Солнце…Нептун (без Плутона); углы по умолчанию не считаются (`ProgressedAngles::None`). Прогрессированные долготы для сидерической/драконической карты проецируются на айанамшу/долготу Северного узла **на прогрессированный момент**. Доступны `SolarArc` (натальные ASC/MC + разность прогрессированного и натального Солнца), `Naibod` (`0.9856° × возраст`) и `DailyHouses` (углы/дома на прогрессированный момент в месте рождения; для драконического зодиака — с узлом на прогрессированный момент). |
 | Солнечные дуги (`SolarArcOptions`) | Дуга — `wrap360(прогрессированное Солнце − натальное Солнце)` в зодиаке натальной карты; для драконического зодиака каждое Солнце берётся в драконическом зодиаке своего момента (у прогрессированного — узел на прогрессированный момент, у натального — на натальный). Все натальные позиции смещаются на дугу; широта сохраняется, скорость/расстояние/движение обнуляются, `origin = Derived`; аспекты считаются между дирекционными точками. |
 | Соляры/лунары/планетарные возвраты (`ReturnOptions`) | Возврат ищется по видимой **геоцентрической тропической** долготе (`apparent_position` с `None`); карта возврата строится в зодиаке натальной карты и проецируется айанамшей или долготой Северного узла **момента возврата** (для драконического зодиака Северный узел в карте возврата — `0°`). Место по умолчанию — место рождения; опции карты по умолчанию — опции натальной карты с зодиаком натальной. Допуск поиска корня по времени — `0.5` с (диапазон `(0, 3600]`). `solar_return` интерпретирует `year` как григорианский год годовщины по UTC (29 февраля → 28 февраля), ищет в окне ±10 суток; `solar_return_after` — первый возврат не раньше `target` в окне 370 суток; `lunar_return` — первый возврат не раньше `target` в окне 32 суток. **`planetary_return` / `planetary_return_after`** — первый момент `t >= target`, когда видимая геоцентрическая тропическая долгота тела равна натальной (для ретроградных планет — первое пересечение в любом направлении); окна поиска: Mercury 240 сут (шаг 3), Venus 1200 (5), Mars 1700 (8), Jupiter 4400 (20), Saturn 11000 (35), Uranus 31000 (60), Neptune 61000 (90), Pluto 92000 (120). `Body::Sun` делегирует `solar_return_after`, `Body::Moon` — `lunar_return` (вид `Solar`/`Lunar`); остальные дают `ReturnKind::Planetary(body)`. Pluto требует соответствующей теории/контейнера в эфемериде. Реальными данными проверены возвраты Mars, Jupiter, Saturn; остальные тела реализованы, но не все проверены реальными данными. `deviation_arcsec()` — отклонение фактической долготы тела от натальной цели в момент возврата. |
-| Профекции (`ProfectionOptions`) | Годовая и месячная (`ProfectionLevel::{Annual, Monthly}`): знаки — Whole Sign от знака ASC в зодиаке карты; годовая `(полных лет mod 12) + 1`, месячная — годовой дом + `month_index` (`0..=11`). Возраст и периоды — по UTC-дате, границы периодов `00:00 UTC`, `29.02 → 28.02` в невисокосный год; `lord = sign_lord(sign)` (основные управители). `ProfectionOptions` пока без параметров. |
+| Профекции (`ProfectionOptions`) | `ProfectionLevel::{Annual, Monthly, Daily, Hourly}`; опора `ProfectionAnchor::{Ascendant (по умолчанию), Moon, Sun, Lot(LotKind)}`; знаки — Whole Sign от опоры в зодиаке карты; годовая `(полных лет mod 12) + 1`, месячная — годовой дом + `month_index` (`0..=11`), дневная — месячный дом + `day_index` (`0..=30` от `00:00 UTC` начала месячного периода), часовая — дневной дом + `hour_index` (`0..=23`). Возраст и периоды — по UTC-дате, границы — `00:00 UTC` (часовая — начало часа), `29.02 → 28.02` в невисокосный год; защитный сдвиг границ на 1 мс внутрь интервала; `lord = sign_lord(sign)` (основные управители). Serde old/new: отсутствующие `anchor`/`day_index`/`hour_index` читаются как ASC/`None`, `ProfectionOptions::default()` пишется как `{}`. |
+| Синастрия (`SynastryOptions`) | Только межкартные аспекты; тела всегда, углы по умолчанию включены, узлы/Лилит/жребии/Селена выключены; `AspectOptions::major()` по умолчанию; оверлеи домов в обе стороны; требуется одинаковый зодиак карт; serde `schema_version = 1`. |
+| Композит (`CompositeOptions`) | `MidpointPolicy::ShortestArc` (единственная политика): середины по кратчайшей дуге, при 180° — `a + 90°`; позиции — пересечение точек карт, `Derived` без движения; дома — середины границ/мадхья; аспекты `AspectOptions::major()` по умолчанию с флагами участия как в `NatalChart`; требуются одинаковые `Zodiac` и `HouseSystem`; serde `schema_version = 1`. |
 | Первичные дирекции (`PrimaryDirectionOptions`) | Метод `PlacidusSemiArc`; `direction_mode` — `Direct` (по умолчанию), `Converse` или `Both`; аспектные лучи `DirectionAspect::{Conjunction, Sextile, Square, Trine, Opposition}` (по умолчанию только `Conjunction`), для несимметричных аспектов оба луча `±A` (оппозиция — `180°`); `max_orb_degrees` по умолчанию `None` (фильтр по остаточной долготе, дата/дуга всегда точные). По умолчанию ключ `Naibod` (`0.9856°/год`), сигнификаторы `ASC`/`MC`, промиссоры — 7 планет, максимальный возраст `100` лет (включительно); `Ptolemy` — `1°/год`, `PTOLEMY_DEGREES_PER_YEAR = 1.0`. Дата UTC — `birth + years × 365.24219` суток; сортировка по дате, промиссору и сигнификатору. `PrimaryDirection` хранит `direction_mode()`, `aspect()`, `ray_degrees()`. Циркумполярные/отсутствующие точки — `Error::Input`. |
 | Истинная Лилит (`LilithKind::True`) | Поддержана в транзитах и прогрессиях через `points(PointSet)`, в карте соляра/лунара через `ReturnOptions::chart_options(ChartOptions::new().points(...))`, в солнечных дугах наследуется из натальной карты. Наборы по умолчанию Лилит не содержат; `Mean` и `True` — отдельные точки и различаются. |
 | Приватность | Ручной `Debug` `TransitChart`, `ProgressedChart`, `DirectedChart`, `ReturnChart`, `Profection` и `PrimaryDirection` редактирует моменты/даты; `PredictivePosition` в `Debug` показывает точку и долготу/широту (результат карты может быть персональными данными). `VedicChart`/`VedicPoint` также содержат результат карты. |
@@ -1336,11 +1621,15 @@ longitude(jd_tt) = longitude_at_epoch + 360° · (jd_tt − epoch_jd_tt) / perio
   десериализации `NatalChart` позиция Селены сверяется с моментом и
   конвенцией.
 
-### Сабианские градусы: индексация и подключаемые тексты
+### Сабианские градусы: индексация и загрузчик лицензируемых таблиц
 
-Тексты Сабианских символов защищены авторским правом и **не вшиты** в
-библиотеку. Реализованы только детерминированная индексация и провайдер
-пользовательских текстов:
+Тексты Сабианских символов (оригинальный сборник М. Э. Джонса, переводы и
+переиздания) защищены авторским правом и **не входят** в библиотеку, `.crate`
+и релизный архив: библиотека не вшивает и не поставляет тексты ни на одном
+языке. Ответственность за наличие лицензии/разрешения правообладателя на
+используемые тексты и за их соответствие градусам несёт пользователь.
+Реализованы только индексация, провайдер пользовательских текстов и
+загрузчик/экспортёр лицензированных пользователем JSON-таблиц:
 
 - `sabian_degree(longitude: EclipticLongitude) -> SabianDegree` —
   сквозная нумерация 360 градусов по полуоткрытым интервалам
@@ -1353,10 +1642,65 @@ longitude(jd_tt) = longitude_at_epoch + 360° · (jd_tt − epoch_jd_tt) / perio
   `prelude`, `genitura::chart` и `genitura::chart::sabian`.
 - `SabianSymbolSource` — трейт `fn symbol(&self, degree: &SabianDegree) -> Option<&str>`;
   `sabian_symbol(longitude, source)` возвращает текст из вашего источника
-  (файл, таблица, БД). Библиотека не поставляет тексты и не проверяет их
-  содержание; лицензию на тексты обеспечивает пользователь. Для
-  сидерического/драконического зодиака передавайте долготу в выбранном
-  зодиаке.
+  (таблица, файл, БД). Для сидерического/драконического зодиака передавайте
+  долготу в выбранном зодиаке.
+- `SabianSymbolTable`, `SabianSymbolMetadata`, `SabianError` (экспортированы в
+  корень и `prelude`) — контейнер 360 текстов с метаданными происхождения и
+  лицензии, JSON-загрузчик `from_json_str`/`from_json_file` и экспорт
+  `to_json_string`; таблица реализует `SabianSymbolSource`.
+- Константы лимитов (корень/prelude/`genitura::chart`):
+  `SABIAN_SYMBOL_COUNT = 360`, `MAX_SABIAN_SYMBOL_CHARS = 2000`,
+  `MAX_SABIAN_METADATA_CHARS = 4096`, `MAX_SABIAN_TABLE_BYTES = 4 * 1024 * 1024`
+  (4 МиБ).
+
+Формат JSON (`schema_version = 1`) — объект со строгим набором полей
+(неизвестные поля запрещены). `symbols` — объект с ключами `"1"`…`"360"`
+без ведущих нулей/знаков (все 360 индексов обязательны, пропуски и дубли
+отклоняются) либо массив ровно из 360 строк (позиция `n − 1` = индекс `n`):
+
+```json
+{
+  "schema_version": 1,
+  "name": "Synthetic example",
+  "source": "Unit-test fixture (not a real symbol collection)",
+  "license": "CC0-1.0 (synthetic placeholders only)",
+  "retrieved": "2026-12-22",
+  "language": "en",
+  "notes": "Synthetic placeholder strings only",
+  "symbols": {
+    "1": "Synthetic symbol 1",
+    "2": "Synthetic symbol 2",
+    "360": "Synthetic symbol 360"
+  }
+}
+```
+
+В примере показаны только три ключа из 360, чтобы не приводить 360 строк; в
+рабочей таблице должны присутствовать все `"1"`…`"360"` (а сами строки
+должны быть вашими лицензированными текстами, а не заглушками из примера).
+`name`, `source`, `license` обязательны и непусты; `retrieved`, `language`,
+`notes` опциональны, но если присутствуют — непусты; длина каждого поля
+метаданных ≤ `MAX_SABIAN_METADATA_CHARS`. Текст символа не пуст и не состоит
+только из пробельных символов, не содержит `\0` и имеет длину ≤
+`MAX_SABIAN_SYMBOL_CHARS` символов Unicode; размер JSON/файла ≤
+`MAX_SABIAN_TABLE_BYTES` байт. `to_json_string()` всегда экспортирует
+канонический объект с ключами `"1"`…`"360"`. Ошибки (некорректный JSON,
+неизвестная версия схемы, пропуск/дубль/неверный ключ индекса, пустой или
+слишком длинный текст, превышение размера, ошибка ввода-вывода) возвращаются
+типизированным `SabianError`.
+
+```rust
+use genitura::prelude::*;
+
+// Таблица заполняется пользователем собственными лицензированными текстами.
+let table = SabianSymbolTable::from_json_file("licensed-sabian-symbols.json")
+    .expect("valid licensed table");
+let longitude = EclipticLongitude::from_degrees(10.5).expect("longitude");
+let text = sabian_symbol(longitude, &table);
+println!("{}: {:?}", sabian_degree(longitude).index(), text);
+let exported = table.to_json_string().expect("canonical JSON");
+assert!(exported.contains("\"schema_version\":1"));
+```
 
 ### Хирон не поддерживается
 
@@ -1541,12 +1885,69 @@ angles, positions, houses, aspects, warnings, provenance}` (поле
   `genitura_string_free(char *)`. Запрос и ответ — JSON со
   `schema_version = 1` (`birth` — `BirthData` serde-схема `genitura`,
   `data_dir`, необязательные `options`, `use_vsop87_for_all_planets`,
-  `exclude_bodies`, `planet_theories`, `moon_theory`:
-  `"elpmpp02_llr"` по умолчанию, `"elpmpp02_de405"` или `"elp2000"`;
-  неизвестное значение — `invalid_request`); неизвестные поля отклоняются.
-  Дефолтный запрос требует v5-файлы `vsop87e.octant`, `elpmpp02-llr.octant`,
-  `vsop2013.octant`, `top2013.octant`; для vendor-данных без `local-data`
-  используйте `"moon_theory": "elp2000"`.
+  `exclude_bodies`, `planet_theories`, `moon_theory`,
+  `numerical`); неизвестные поля отклоняются (`deny_unknown_fields`).
+- **Octant-режим** (запрос без `numerical`): `moon_theory`
+  (`"elpmpp02_llr"` по умолчанию, `"elpmpp02_de405"` или `"elp2000"`;
+  неизвестное значение — `invalid_request`), `planet_theories`
+  (`"vsop87"`, `"vsop2010"`, `"vsop2013"`, `"top2013"`), `exclude_bodies`,
+  `use_vsop87_for_all_planets`. Дефолтный запрос требует v5-файлы
+  `vsop87e.octant`, `elpmpp02-llr.octant`, `vsop2013.octant`,
+  `top2013.octant`; для vendor-данных без `local-data` используйте
+  `"moon_theory": "elp2000"`.
+- **Численный режим (`numerical`):**
+  `"numerical": {"source": "<source>", "file": "<name>"?}` выбирает
+  `JplEphemeris` (численный `.octant`-контейнер) вместо Octant. Допустимые
+  `source`: `"jpl_de"`, `"de440s"`, `"de440"`, `"de441"`, `"de442s"`,
+  `"de442"`, `"inpop21a"`, `"epm2021"`, `"epm2021h"`, `"named"`.
+  `file` **обязателен только** для `source: "named"` (одиночное имя
+  `.octant` в `data_dir`, без путей/симлинков) и **запрещён** для остальных
+  `source`; пустое/недопустимое имя, неизвестный `source` и лишнее поле —
+  `invalid_request`. Поля Octant-конфигурации
+  (`use_vsop87_for_all_planets`, `exclude_bodies`, `planet_theories`,
+  `moon_theory`) при наличии `numerical` должны отсутствовать или быть
+  пустыми/`false`; конфликт → `invalid_request`. Если фича `jpl` выключена,
+  запрос с `numerical` возвращает `jpl_unavailable`; если выключена
+  `octant`, запрос без `numerical` возвращает `octant_unavailable`.
+  Контейнеры проверяются по SHA-256; отсутствие/повреждение →
+  `data_error` (сообщение без путей).
+
+Примеры запросов:
+
+```json
+{
+  "schema_version": 1,
+  "birth": { "...": "BirthData JSON" },
+  "data_dir": "/path/to/local-data/octant",
+  "numerical": { "source": "de440s" }
+}
+```
+
+```json
+{
+  "schema_version": 1,
+  "birth": { "...": "BirthData JSON" },
+  "data_dir": "/path/to/inpop-data",
+  "numerical": { "source": "inpop21a" }
+}
+```
+
+```json
+{
+  "schema_version": 1,
+  "birth": { "...": "BirthData JSON" },
+  "data_dir": "/path/to/data",
+  "numerical": { "source": "named", "file": "de440s.octant" }
+}
+```
+
+- **Ошибки (`error.kind`):** `null_pointer`, `invalid_utf8`, `invalid_json`,
+  `invalid_request`, `unsupported_schema_version`, `missing_data_dir`,
+  `octant_unavailable`, `jpl_unavailable`, `data_error`, `calculation_error`,
+  `serialization_error`, `panic`, `internal_error`. Успешный ответ:
+  `{"schema_version": 1, "ok": true, "chart": {...}, "warnings": [...]}`;
+  ошибка: `{"schema_version": 1, "ok": false, "error": {"kind": "...",
+  "message": "..."}}`.
 - Владение и безопасность: обе функции возвращают NUL-терминированную
   UTF-8-строку, владелец — вызывающий; освобождать ровно один раз через
   `genitura_string_free` (`NULL` — безопасный no-op). `request_json == NULL`
@@ -1558,19 +1959,27 @@ angles, positions, houses, aspects, warnings, provenance}` (поле
   `crates/genitura-ffi/src/ffi.rs` с `// SAFETY:`-комментариями; в остальных
   крейтах действует `#![forbid(unsafe_code)]`. `data_dir` должен быть
   доверенным и неизменяемым; путь не эхоится в ошибках; сеть и переменные
-  окружения не читаются.
+  окружения не читаются. Для `numerical` подходят только одиночные
+  `.octant`-файлы внутри `data_dir`; большие контейнеры (DE440/DE441/
+  EPM2021H) открываются заметно дольше `de440s.octant`.
 - Сборка и фичи:
 
 ```sh
 cargo build -p genitura-ffi
 cargo test -p genitura-ffi
 cargo test -p genitura-ffi --no-default-features
+cargo test -p genitura-ffi --no-default-features --features jpl
+cargo test -p genitura-ffi --no-default-features --features octant
 ```
 
-  Фича `default = ["octant"]` включает адаптер Octant (расчёт карты по
-  `data_dir`). Без фичи `octant` (`--no-default-features`)
-  `genitura_version()` работает, а запросы карты возвращают JSON-ошибку
-  `octant_unavailable` (после проверки наличия `data_dir`).
+  `default = ["octant", "jpl"]`: фича `octant` включает адаптер
+  `OctantEphemeris`, фича `jpl` — численный backend `JplEphemeris`. Запрос
+  без `numerical` считается по контейнерам Octant, с `numerical` — по
+  численному контейнеру. С `--no-default-features` (оба адаптера выключены)
+  `genitura_version()` и валидация JSON работают, запрос с `numerical`
+  возвращает `jpl_unavailable`, без `numerical` — `octant_unavailable` после
+  проверки `data_dir`. Тесты с реальными контейнерами аккуратно
+  пропускаются, если нужных файлов нет (CI без `local-data` проходит).
 
 ### WASM (`wasm32-unknown-unknown`)
 
@@ -1596,8 +2005,9 @@ C FFI-обёртка `genitura-ffi` предназначена только дл
 `genitura --features serde,parallel,jpl`), `test` (матрица `default`, `serde`,
 `parallel`, `no-default`, `force-scalar`, `jpl` — проверка
 `genitura --features jpl` и `--no-default-features --features std,jpl`, тесты
-`genitura-jpl` и `extensions_v7`), `ffi` (тесты default и
-`--no-default-features`, сборка библиотек), `wasm` (две проверки
+`genitura-jpl`, `extensions_v7`, `extensions_v8` и `properties` с `jpl` /
+`serde,jpl`), `ffi` (тесты default и `--no-default-features`, сборка
+библиотек), `wasm` (две проверки
 `wasm32-unknown-unknown`: `std` и `std,serde`), `msrv` (`1.85.0`) и `docs`
 (`RUSTDOCFLAGS="-D warnings"`). Локальный аналог —
 `scripts/check-feature-matrix.sh` (включает FFI, `jpl` и WASM-проверки; если
@@ -1607,15 +2017,25 @@ target `wasm32-unknown-unknown` или тулчейн `1.85.0` не устано
 ## Фаззинг (`cargo-fuzz`)
 
 В каталоге `fuzz/` находится отдельный Cargo-workspace (`fuzz/Cargo.toml`,
-не входит в корневой workspace) с семью fuzz-целями `cargo-fuzz`:
+не входит в корневой workspace) с **восемью** fuzz-целями `cargo-fuzz`:
 `civil_datetime`, `tzid`, `serde_birth_data`, `serde_types`,
-`serde_natal_chart`, `serde_vedic`, `serde_advanced`. Seed-корпус
-`fuzz/corpus/` содержит **72** файла (по целям: 6 + 12 + 2 + 17 + 3 + 10 +
-22); `fuzz/README.md` описывает цели, инварианты и ограничения
+`serde_natal_chart`, `serde_vedic`, `serde_advanced`, `ffi_json`. Seed-корпус
+`fuzz/corpus/` содержит **126** файлов (по целям: 6 + 12 + 2 + 17 + 3 + 10 +
+22 + 54); `fuzz/README.md` описывает цели, инварианты и ограничения
 длины/глубины входа.
 
+- `ffi_json` — новая цель для C ABI/JSON-контракта `genitura-ffi`
+  (`genitura_natal_chart_json` не паникует и не возвращает `NULL`; ответ —
+  валидный JSON с `schema_version: 1` и `ok`; каждый указатель освобождается
+  через `genitura_string_free`, LeakSanitizer не должен находить утечек).
+  Покрываются валидация запроса и поля `moon_theory`, `planet_theories`,
+  `numerical` (`source`/`file`, конфликты с Octant-настройками). Seed-корпус
+  `fuzz/corpus/ffi_json/` — 54 JSON-запроса (валидные схемы с
+  несуществующим `data_dir`, все `source`, конфликты, невалидные имена,
+  null/пустые/огромные поля, вложенность, невалидный UTF-8/JSON).
 - `fuzz`-крейт подключает `genitura` с `default-features = false`,
-  фичами `std,serde`; зависимости фаззинга (`libfuzzer-sys` и др.) —
+  фичами `std,serde`; для цели `ffi_json` также `genitura-ffi` с фичами по
+  умолчанию (`octant`, `jpl`). Зависимости фаззинга (`libfuzzer-sys` и др.) —
   dev-only вне поставки библиотеки.
 - `scripts/fuzz-smoke.sh` собирает цели и прогоняет каждую на копии корпуса
   (`RUNS=1000` по умолчанию) с включённым **LeakSanitizer**
@@ -1768,21 +2188,28 @@ target `wasm32-unknown-unknown` или тулчейн `1.85.0` не устано
   (`IshtaKashtaPhala`), сожжение (`CombustionInfo`, стандартные орбисы),
   Балади-авастху (`BaladiAvastha`) и точную Чешту через
   `with_mean_longitude_and_sighrochcha`/`with_cheshta_kendra`. Остающиеся
-  ограничения Шадбалы: нет Деептади-авастх и других школ авастх, нет
-  варга-дипадьи, нет выбора школ орбисов сожжения (только
-  `CombustionPolicy::{Standard, Disabled}`); без явной средней
-  долготы/сигхроччи (или кендры) Чешта для Марса–Сатурна заменена явно
-  упрощённой шкалой движения; Раху/Кету в Шадбалу не входят. Варга-Аштакаварга
-  реализована (`ashtakavarga_for_varga`, D9/любая варга по тем же таблицам —
-  соглашение), отдельных классических таблиц для варг нет.
+  ограничения Шадбалы: другие школы авастх, кроме Балади-авастхи и
+  Деептади-авастх (`avasthas`/`deeptadi_avastha`), не реализованы; нет выбора
+  школ орбисов сожжения (только `CombustionPolicy::{Standard, Disabled}`); без явной
+  средней долготы/сигхроччи (или кендры) Чешта для Марса–Сатурна заменена
+  явно упрощённой шкалой движения; Раху/Кету в Шадбалу не входят.
+  Варга-Аштакаварга реализована (`ashtakavarga_for_varga`, D9/любая варга
+  по тем же таблицам — соглашение), отдельных классических таблиц для варг
+  нет. Варга-дипадья (`varga_dipadya`) реализована как Вимшопака-бала
+  (BPHS 7.17–27), а не отдельная классическая «варга-дипадья»; узлы в неё
+  не входят. Йоги (`yogas`) реализованы для 23 видов: не реализованы
+  32 Набхаса-йоги, все 66/30 иных йог обмена, Neecha-Bhanga, йоги с
+  дробными варгами/точными орбисами и др. (см. раздел выше); спорная
+  KalaSarpa выключена по умолчанию. Специальные лагны (Хора, Гатака,
+  Бхава и т. п.) не реализованы.
   `CoLordPolicy::Stronger` использует
   полную Шадбалу для Марса/Сатурна и явную вирупа-оценку узла
   (`NODE_VIRUPAS_PER_POINT`; соглашение, не классическая Шадбала). Упрощённый
   движок силы грах (`graha_strength`, `co_lord_strength` с сохранёнными
   разложениями `GrahaStrength`/`CoLordStrength`) остаётся публичным для
   обратной совместимости; в нём нет сожжения.
-  Йоги и специальные лагны не реализованы. Раху/Кету в обычных аспектах —
-  схема по умолчанию `SeventhOnly` (соглашение, не буква BPHS 26).
+  Раху/Кету в обычных аспектах — схема по умолчанию `SeventhOnly`
+  (соглашение, не буква BPHS 26).
 - **Панчанга:** реализованы базовые титхи/пакша/накшатра/йога/карана и
   опциональный вар-день; `PanchangaOptions::vara` по умолчанию `None`
   (гражданская дата не подменяет классический вар-день от восхода). Карана
@@ -1835,11 +2262,13 @@ target `wasm32-unknown-unknown` или тулчейн `1.85.0` не устано
 ### Ограничения западного прогнозного слоя (v0.3)
 
 - Реализованы транзиты, вторичные прогрессии, солнечные дуги, соляры,
-  лунары и планетарные возвраты Sun…Pluto, годовые/месячные профекции,
+  лунары и планетарные возвраты Sun…Pluto, профекции всех четырёх уровней
+  (`Annual`/`Monthly`/`Daily`/`Hourly`) с опорой `ProfectionAnchor`,
   прямые/converse/обе первичные дирекции (`DirectionMode`), аспектные лучи
-  (`DirectionAspect`) и орбис-фильтр `max_orb_degrees`. Нет синастрии и
-  композитов, интерпретаций (библиотека возвращает факторы, а не
-  предсказания) и других гармонических аспектов сверх септиля/новиля.
+  (`DirectionAspect`) и орбис-фильтр `max_orb_degrees`, синастрия и
+  композитные карты. Нет интерпретаций (библиотека возвращает факторы, а не
+  предсказания) и более экзотических гармоник сверх 20 реализованных видов
+  аспектов.
   Планетарные возвраты реальными данными проверены для Mars, Jupiter,
   Saturn; остальные тела (Mercury, Venus, Uranus, Neptune, Pluto)
   реализованы, но не все проверены реальными данными; Pluto требует
@@ -1856,9 +2285,14 @@ target `wasm32-unknown-unknown` или тулчейн `1.85.0` не устано
   истинная Лилит включается через `ReturnOptions::chart_options` с
   `PointSet`, содержащим `EphemerisPoint::Lilith(LilithKind::True)`.
 - Профекции считаются строго по UTC-датам (не по локальной гражданской дате
-  рождения) и по целознаковым домам от знака ASC; `lord` — основной
-  традиционный управитель знака (без соуправителей). Другие уровни
-  (профекции от других точек/домов) не реализованы.
+  рождения) и по целознаковым домам от выбранной опоры (`ProfectionAnchor`;
+  по умолчанию ASC); `lord` — основной традиционный управитель знака (без
+  соуправителей). Опоры — только Асцендент, Луна, Солнце или один из семи
+  герметических жребиев; произвольные точки/домовые опоры не поддерживаются.
+  Дневная/часовая профекции используют защитный сдвиг границ на 1 мс из-за
+  `f64`-разрешения юлианской даты. Синастрия и композит работают только с
+  одинаковым зодиаком (композит — ещё и с одинаковой системой домов);
+  произвольные политики середины кроме `ShortestArc` не реализованы.
 - Вторичные прогрессии — только классическое «1 день = 1 год» с тропическим
   (по умолчанию) или юлианским годом; произвольные `YearLength` из даш не
   используются. Для `DailyHouses` требуются дома натальной карты.
@@ -1877,13 +2311,16 @@ target `wasm32-unknown-unknown` или тулчейн `1.85.0` не устано
 - **Не поддерживаются:** Хирон (решение пользователя; нет `Body::Chiron`,
   модели/таблицы и данных; SPK-ядра с Хироном/астероидами пока не обёрнуты в
   `Body`); Плутон — только при наличии соответствующего
-  контейнера и явной конфигурации/наборе точек; другие гармоники кроме
-  септиля/новиля; произвольные арабские жребии сверх семи герметических;
-  интерпретации, UI/CLI/сервер; юлианский календарь на входе (входные даты —
-  только пролептический григорианский); `no_std`; Деептади-авастхи, варга-дипадья
-  и отдельные классические таблицы для варга-Аштакаварги; школы орбисов
-  сожжения; синастрия/композиты; профекции от других точек/домов;
-  тексты Сабианских символов; `genitura-ffi` на WASM/в браузере и
+  контейнера и явной конфигурации/наборе точек; более экзотические гармоники
+  сверх 20 реализованных видов аспектов; произвольные арабские жребии сверх
+  семи герметических; интерпретации, UI/CLI/сервер; юлианский календарь на
+  входе (входные даты — только пролептический григорианский); `no_std`;
+  другие школы авастх, кроме Балади и Деептади; отдельные классические
+  таблицы для варга-Аштакаварги; школы орбисов сожжения; полный набор йог
+  сверх 23 реализованных (32 Набхаса, все 66 обменов, Neecha-Bhanga и др.);
+  произвольные опоры профекций кроме ASC/Луны/Солнца/жребия; встроенные
+  тексты Сабианских символов (есть только загрузчик `SabianSymbolTable` для
+  ваших лицензированных текстов); `genitura-ffi` на WASM/в браузере и
   публикация крейтов в crates.io (все крейты имеют `publish = false`).
 - **Гелиоцентрические положения ограничены геометрией:** это разность
   барицентрических состояний тела и Солнца (`Ephemeris::state`) без
@@ -1900,10 +2337,14 @@ target `wasm32-unknown-unknown` или тулчейн `1.85.0` не устано
   претендует на «единственно верную» фазу. Численная сверка с внешним
   оракулом не имеет смысла; проверяются формула, инварианты, проекция и
   serde.
-- **Сабианские символы:** библиотека **не поставляет тексты** (авторское
-  право); только индексация `sabian_degree` и трейт `SabianSymbolSource`
-  для пользовательского лицензированного источника. Ответственность за
-  лицензию и соответствие текстов градусам — на пользователе.
+- **Сабианские символы:** библиотека **не поставляет и не вшивает тексты**
+  (авторское право); доступны индексация `sabian_degree`, трейт
+  `SabianSymbolSource`, а также загрузчик/экспортёр `SabianSymbolTable` для
+  пользовательских лицензированных JSON-таблиц (`from_json_str`,
+  `from_json_file`, `to_json_string`; лимиты 360 записей, 2000 символов на
+  текст, 4 МиБ на файл). Ответственность за лицензию, происхождение и
+  соответствие текстов градусам — на пользователе; библиотека не проверяет
+  правомерность текстов.
 - **Ограничение истинной Лилит:** оскулирующий апогей Луны по определению
   колеблется вокруг средней (амплитуда ±30°); приведённая численная оценка
   на Octant ELP2000-82B (расхождение с Swiss до ~106″ по долготе и ~8.3″ по
@@ -1941,32 +2382,39 @@ target `wasm32-unknown-unknown` или тулчейн `1.85.0` не устано
 
 - **Property/fuzz-тесты, бенчмарки и CI:** детерминированные property-тесты
   (`crates/genitura/tests/properties.rs`, `proptest 1.11.0` с фиксированным
-  seed; **36** тестов: **34** без `serde` и **2** под `serde`),
-  criterion-бенчмарки (`crates/genitura/benches/`, отчёты
-  [`docs/calibration/benchmarks.md`](docs/calibration/benchmarks.md) и
-  [`docs/calibration/benchmarks-v2.md`](docs/calibration/benchmarks-v2.md)),
-  `cargo-fuzz`-корпус (`fuzz/`, 7 целей, 72 seed, `scripts/fuzz-smoke.sh`) и
-  CI-матрица фич (`.github/workflows/ci.yml`,
-  `scripts/check-feature-matrix.sh`) добавлены. Остаются бенчмарки Шадбалы/
-  Дрик-балы, сравнение бенчмарков с baseline на выделенном раннере и
-  регулярный fuzz-прогон с большим временем (targeted fuzzing новых JSON-типов).
+  seed; **43** теста, **48** с `--features jpl`), criterion-бенчмарки
+  (`crates/genitura/benches/`, отчёты
+  [`docs/calibration/benchmarks.md`](docs/calibration/benchmarks.md),
+  [`docs/calibration/benchmarks-v2.md`](docs/calibration/benchmarks-v2.md) и
+  [`docs/calibration/benchmarks-v3.md`](docs/calibration/benchmarks-v3.md),
+  включая `moon_backends` для ELP/MPP02 LLR/DE405, ELP2000 и JPL DE440s),
+  `cargo-fuzz`-корпус (`fuzz/`, **8** целей, **126** seed, включая
+  `ffi_json` с 54 seed, `scripts/fuzz-smoke.sh`) и CI-матрица фич
+  (`.github/workflows/ci.yml`, `scripts/check-feature-matrix.sh`) добавлены;
+  fuzz/property/bench для JPL/ELP/MPP02 покрыты. Остаются бенчмарки
+  Шадбалы/Дрик-балы, сравнение бенчмарков с baseline на выделенном стабильном
+  раннере (цифры `benchmarks-v3` сняты на загруженной машине), регулярный
+  fuzz-прогон с большим временем и targeted fuzzing новых serde-типов
+  (авастхи/йоги/варга-дипадья/синастрия/композит).
 - **Расширение школьных вариантов и прогнозных методов:**
   - применение движка силы в `StrongestOfThree` Сударшана-даши;
-  - Шадбала/Дрик-бала: Деептади-авастхи и другие школы авастх, варга-дипадья,
-    школы орбисов сожжения, отдельные классические таблицы для
-    варга-Аштакаварги, пороговая классификация BAV/SAV, йоги, дополнительные
-    варианты варг;
-  - дополнительные гармонические аспекты и произвольный реестр арабских
-    жребиев сверх семи герметических;
-  - другие школы и уровни профекций, синастрия/композиты и новые прогнозные
-    методы по мере утверждения;
+  - Шадбала/Дрик-бала: другие школы авастх сверх Балади и Деептади, школы
+    орбисов сожжения, отдельные классические таблицы для варга-Аштакаварги,
+    пороговая классификация BAV/SAV, дополнительные варианты варг; в йогах —
+    32 Набхаса-йоги, все 66/30 обменов, Neecha-Bhanga и др.;
+  - более экзотические гармоники сверх 7 добавленных (бисептиль, сентагон и
+    т. п.) и произвольный реестр арабских жребиев сверх семи герметических;
+  - дополнительные опоры/школы профекций, новые прогнозные методы и
+    политики композита сверх `MidpointPolicy::ShortestArc` по мере
+    утверждения;
   - дополнительные школьные опции упаграх и проверка спорных правил.
 - **Юридическая проверка:** эталонные значения Swiss (Q3), условия IMCCE
   (VSOP2010/VSOP2013/TOP2010/TOP2013, INPOP21a, ELP/MPP02), условия
   NASA/JPL-Caltech/NAIF (JPL DE/SPK) и Terms of Use ИПА РАН
   (EPM2021/EPM2021H), атрибуция VSOP87/ELP2000-82B, строка copyright в
   `LICENSE-MIT`; Сабианские тексты не входят в поставку (пользователь
-  подключает собственный лицензированный источник через `SabianSymbolSource`).
+  подключает собственный лицензированный источник через `SabianSymbolSource`
+  или JSON-таблицу `SabianSymbolTable`).
 - **Калибровка:** калибровка ядра 1600–2400 против JPL DE440 выполнена
   ([accuracy-de440.md](docs/calibration/accuracy-de440.md)); после Octant v5
   новый дефолт Луны ELP/MPP02 (LLR) пересчитан против `JplEphemeris`/DE440
@@ -2026,9 +2474,19 @@ cargo test -p genitura --test extensions_v7
 cargo test -p genitura --features jpl --test extensions_v7
 cargo test -p genitura-jpl
 
+# Расширения v0.8: 20 видов аспектов, профекции Daily/Hourly и ProfectionAnchor,
+# синастрия/композит, ведические авастхи/варга-дипадья/йоги, SabianSymbolTable
+# (синтетика + vendor Octant; без local-data).
+cargo test -p genitura --test extensions_v8
+cargo test -p genitura --features serde --test extensions_v8
+cargo test -p genitura --features jpl --test extensions_v8
+cargo test -p genitura --features serde,jpl --test extensions_v8
+
 # FFI и WASM-проверки.
 cargo test -p genitura-ffi
 cargo test -p genitura-ffi --no-default-features
+cargo test -p genitura-ffi --no-default-features --features jpl
+cargo test -p genitura-ffi --no-default-features --features octant
 cargo check -p genitura --target wasm32-unknown-unknown \
   --no-default-features --features std,serde
 
@@ -2041,10 +2499,13 @@ cargo test -p genitura --test properties
 cargo test -p genitura --test properties --features serde
 cargo test -p genitura --test properties --features parallel
 cargo test -p genitura --test properties --features force-scalar
+cargo test -p genitura --test properties --features jpl
 
 # Сборка и быстрый прогон критерион-бенчмарков (подробности и цифры —
-# в docs/calibration/benchmarks.md и docs/calibration/benchmarks-v2.md).
+# в docs/calibration/benchmarks.md, benchmarks-v2.md и benchmarks-v3.md).
 cargo bench -p genitura --no-run
+cargo bench -p genitura --features jpl --bench moon_backends -- \
+  --sample-size 10 --measurement-time 0.2 --warm-up-time 0.1
 cargo bench -p genitura -- --sample-size 10 --measurement-time 0.2 --warm-up-time 0.1
 cargo bench -p genitura --features force-scalar --bench astro -- \
   --sample-size 10 --measurement-time 0.2 --warm-up-time 0.1
@@ -2062,32 +2523,36 @@ GENITURA_OCTANT_TEST_PLANETARY_DIR="$PWD/local-data/octant" \
 адаптера. Тесты `genitura-vedic`/`genitura-predictive` и интеграционные
 тесты фасада `vedic_*`, `predictive*`, `selena`, `sabian`, `lilith`,
 `lots`, `minor_aspects`, `heliocentric`, `shadbala`, `extensions_v4`,
-`extensions_v5`, `extensions_v6`, `extensions_v7`
+`extensions_v5`, `extensions_v6`, `extensions_v7`, `extensions_v8`
 используют встроенные числовые фикстуры, синтетический `Ephemeris` и/или
 копируют контейнеры из `vendor/octant` во временный каталог; от `local-data`
 они не зависят (в `extensions_v7` и `genitura-jpl` реальные численные
 сценарии аккуратно пропускаются при отсутствии локальных контейнеров).
 FFI-тесты копируют vendor-данные (`vsop87e.octant` + `elp82b.octant`) во
-временный каталог и явно выбирают `"moon_theory": "elp2000"`; тест дефолтного
-ELP/MPP02 работает только при наличии `GENITURA_TEST_DATA_DIR`/`local-data` и
-иначе пропускается.
+временный каталог и явно выбирают `"moon_theory": "elp2000"`; тесты
+дефолтного ELP/MPP02 и численных backend'ов (`de440s`, `de440`, `jpl_de`,
+`inpop21a`) работают только при наличии нужных контейнеров
+(`GENITURA_TEST_DATA_DIR`/`local-data`, `GENITURA_TEST_INPOP21A_DIR`) и иначе
+пропускаются, поэтому CI job FFI проходит без `local-data`.
 
 Property-тесты фасада (`crates/genitura/tests/properties.rs`) запускают
 `proptest` со случайными входами, фиксированным seed (`RngSeed::Fixed`) и без
-записи регрессий на диск: любое падение воспроизводимо. Всего **36**
-property-тестов: **34** без `serde` и **2** дополнительных под фичей `serde`.
+записи регрессий на диск: любое падение воспроизводимо. Всего **43**
+property-теста (включая serde-свойства); с `--features jpl` — **48**
+(добавляются 5 свойств JPL/DE440s, в том числе FFI JSON-фрагменты и
+проверки открытия численных контейнеров).
 Астрономические свойства и property-тесты карты/прогнозов используют
 синтетический `Ephemeris` с круговыми орбитами в самом тесте и потому
 проходят как без `GENITURA_TEST_DATA_DIR`, так и с ним. Проверяются
-углы/единицы и `-0.0`, аспекты (включая профили minor/all и 11 классических видов),
-дома всех 10 систем (включая южное полушарие), пакетные астро-функции против
+углы/единицы и `-0.0`, аспекты (включая профили minor/all/complete/full и
+все 20 видов), дома всех 10 систем (включая южное полушарие), пакетные астро-функции против
 одиночных, ортогональность матриц вращения/прецессии/нутации, накшатры/пады/
 16 варг, Аштакаварга, гочара, даши Вимшоттари/Йогини/Чара,
 `NatalChart::batch == single`, линейность вторичных прогрессий, солнечные
 дуги, транзиты, соляр/лунар, гелиоцентрику (батч/фреймы/инварианты),
 Селену и Сабианские индексы, профекции и первичные дирекции,
 шодхану/пинду и движок силы, `serde` round-trip (под фичей `serde`).
-Бенчмарки (`crates/genitura/benches/{astro,chart,vedic,predictive}.rs`,
+Бенчмарки (`crates/genitura/benches/{astro,chart,vedic,predictive,moon_backends}.rs`,
 `harness = false`) используют criterion и тот же синтетический движок;
 `--features force-scalar` отключает runtime SIMD-ядра для сравнения, а
 `--features parallel` включает rayon для `NatalChart::batch`. Отчёт по новым
@@ -2096,7 +2561,16 @@ property-тестов: **34** без `serde` и **2** дополнительны
 `astro/heliocentric` (2026-12-19, тот же CPU/режим 10 сэмплов) дал для
 8 эпох × 8 тел: `EclipticJ2000` **10.758 µs** [9.6698; 11.828],
 `TrueEclipticOfDate` **441.91 µs** [393.92; 477.17] (было 6.8945 ms),
-`single_mars_of_date_x8` **378.64 µs** [362.35; 400.28]. Criterion
+`single_mars_of_date_x8` **378.64 µs** [362.35; 400.28].
+Новый бенчмарк `moon_backends` и отчёт
+[`docs/calibration/benchmarks-v3.md`](docs/calibration/benchmarks-v3.md)
+(2026-12-22 UTC, быстрый прогон на загруженной машине — цифры шумные, не
+SLA) сравнивают лунные backend'ы: `state_moon` — ELP/MPP02 LLR (дефолт)
+**~473 µs**, ELP/MPP02 DE405 **~491 µs**, ELP2000-82B **~1.05 ms**,
+JPL DE440s **~3.28 ms**; `apparent_position` для Луны — LLR **~4.9 ms**,
+JPL DE440s **~40 ms**; `NatalChart::compute` — дефолт **~859 ms** против
+ELP2000 **~993 ms** (разница в пределах шума и джиттера загруженной машины).
+Criterion
 подключён как dev-dependency (`criterion 0.7.0`), property-тесты —
 `proptest = "=1.11.0"` (MSRV 1.85); runtime-зависимости не меняются.
 Форматирование и линтер:
@@ -2154,6 +2628,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 - [Исторический отчёт калибровки 1600–2400 (v2, Moshier)](docs/calibration/accuracy-v2.md)
 - [Бенчмарки: методика и замеры](docs/calibration/benchmarks.md)
 - [Бенчмарки v2: новые слои и оптимизация гелиоцентрики](docs/calibration/benchmarks-v2.md)
+- [Бенчмарки v3: лунные backend'ы (ELP/MPP02, ELP2000, JPL DE440s)](docs/calibration/benchmarks-v3.md)
 - [Журнал изменений](CHANGELOG.md)
 - [NOTICE: сторонние компоненты и данные](NOTICE)
 - [Происхождение данных `genitura-data`](crates/genitura-data/PROVENANCE.md)

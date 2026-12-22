@@ -127,7 +127,7 @@ const NODES_IN_ORDER: [Node; 4] = [
 
 const LILITH_KINDS_IN_ORDER: [LilithKind; 2] = [LilithKind::Mean, LilithKind::True];
 
-const ASPECT_KINDS_IN_ORDER: [AspectKind; 13] = [
+const ASPECT_KINDS_IN_ORDER: [AspectKind; 20] = [
     AspectKind::Conjunction,
     AspectKind::Sextile,
     AspectKind::Square,
@@ -141,6 +141,13 @@ const ASPECT_KINDS_IN_ORDER: [AspectKind; 13] = [
     AspectKind::Quincunx,
     AspectKind::Septile,
     AspectKind::Novile,
+    AspectKind::Semiseptile,
+    AspectKind::Decile,
+    AspectKind::Tredecile,
+    AspectKind::Quindecile,
+    AspectKind::Vigintile,
+    AspectKind::Binovile,
+    AspectKind::Triseptile,
 ];
 
 /// Натальная карта — неизменяемый результат одного расчёта.
@@ -809,6 +816,13 @@ const fn aspect_kind_order(kind: AspectKind) -> u8 {
         AspectKind::Quincunx => 10,
         AspectKind::Septile => 11,
         AspectKind::Novile => 12,
+        AspectKind::Semiseptile => 13,
+        AspectKind::Decile => 14,
+        AspectKind::Tredecile => 15,
+        AspectKind::Quindecile => 16,
+        AspectKind::Vigintile => 17,
+        AspectKind::Binovile => 18,
+        AspectKind::Triseptile => 19,
         _ => u8::MAX,
     }
 }
@@ -909,6 +923,73 @@ mod tests {
             ChartPoint::Lot(LotKind::Spirit),
             &all
         ));
+    }
+
+    #[test]
+    fn full_aspect_profile_detects_extended_harmonics_and_sorting() {
+        let latitude = EclipticLatitude::from_degrees(0.0).expect("latitude");
+        let house = genitura_core::HouseNumber::new(1).expect("house");
+        let entries = [
+            (Body::Sun, 0.0),
+            (Body::Moon, 36.0),
+            (Body::Mars, 24.0),
+            (Body::Jupiter, 18.0),
+            (Body::Venus, 360.0 / 14.0),
+            (Body::Saturn, 108.0),
+            (Body::Uranus, 80.0),
+            (Body::Neptune, 3.0 * 360.0 / 7.0),
+        ];
+        let positions = Positions::new(
+            entries
+                .iter()
+                .map(|(body, degrees)| {
+                    PointPosition::new(
+                        ChartPoint::Body(*body),
+                        EclipticLongitude::from_degrees(*degrees).expect("longitude"),
+                        latitude,
+                        house,
+                        PositionOrigin::Derived,
+                    )
+                })
+                .collect(),
+        )
+        .expect("positions");
+        let options = AspectOptions::full();
+        let aspects = compute_aspects(&positions, &options).expect("full aspects");
+        let has = |first: Body, second: Body, kind: AspectKind| {
+            aspects.iter().any(|aspect| {
+                aspect.kind() == kind
+                    && aspect.first() == ChartPoint::Body(first)
+                    && aspect.second() == ChartPoint::Body(second)
+            })
+        };
+        assert!(has(Body::Sun, Body::Moon, AspectKind::Decile));
+        assert!(has(Body::Sun, Body::Mars, AspectKind::Quindecile));
+        assert!(has(Body::Sun, Body::Jupiter, AspectKind::Vigintile));
+        assert!(has(Body::Sun, Body::Venus, AspectKind::Semiseptile));
+        assert!(has(Body::Sun, Body::Saturn, AspectKind::Tredecile));
+        assert!(has(Body::Sun, Body::Uranus, AspectKind::Binovile));
+        assert!(has(Body::Sun, Body::Neptune, AspectKind::Triseptile));
+        for aspect in &aspects {
+            assert!(options.orb_degrees(aspect.kind()).is_some());
+            assert!(aspect.orb_degrees() <= 8.0 + 1e-12);
+        }
+        for pair in aspects.windows(2) {
+            let left = (
+                pair[0].first(),
+                pair[0].second(),
+                aspect_kind_order(pair[0].kind()),
+            );
+            let right = (
+                pair[1].first(),
+                pair[1].second(),
+                aspect_kind_order(pair[1].kind()),
+            );
+            assert!(left < right);
+        }
+        assert!(aspect_kind_order(AspectKind::Novile) < aspect_kind_order(AspectKind::Semiseptile));
+        assert!(aspect_kind_order(AspectKind::Semiseptile) < aspect_kind_order(AspectKind::Decile));
+        assert!(aspect_kind_order(AspectKind::Triseptile) < u8::MAX);
     }
 
     #[test]
@@ -1023,7 +1104,7 @@ const CHART_SCHEMA_VERSION: u32 = 1;
 #[cfg(feature = "serde")]
 const MAX_CHART_POSITIONS: usize = 30;
 #[cfg(feature = "serde")]
-const MAX_CHART_ASPECTS: usize = MAX_CHART_POSITIONS * (MAX_CHART_POSITIONS - 1) / 2 * 13;
+const MAX_CHART_ASPECTS: usize = MAX_CHART_POSITIONS * (MAX_CHART_POSITIONS - 1) / 2 * 20;
 #[cfg(feature = "serde")]
 const MAX_CHART_WARNINGS: usize = 16;
 

@@ -20,6 +20,9 @@ path = "../crates/genitura"
 default-features = false
 features = ["std", "serde"]
 
+[dependencies.genitura-ffi]
+path = "../crates/genitura-ffi"
+
 [[bin]]
 name = "civil_datetime"
 path = "fuzz_targets/civil_datetime.rs"
@@ -65,6 +68,13 @@ bench = false
 [[bin]]
 name = "serde_advanced"
 path = "fuzz_targets/serde_advanced.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ffi_json"
+path = "fuzz_targets/ffi_json.rs"
 test = false
 doc = false
 bench = false

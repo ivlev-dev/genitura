@@ -2365,7 +2365,7 @@ fn combustion_orb(graha: Graha, retrograde: bool) -> Option<f64> {
     }
 }
 
-fn combustion_info(
+pub(crate) fn combustion_info(
     graha: Graha,
     sun_lon: f64,
     graha_lon: f64,

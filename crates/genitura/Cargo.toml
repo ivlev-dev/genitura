@@ -49,6 +49,7 @@ workspace = true
 
 [dev-dependencies]
 criterion = "0.7.0"
+genitura-ffi = { path = "../genitura-ffi", default-features = false }
 proptest = "=1.11.0"
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -67,4 +68,8 @@ harness = false
 
 [[bench]]
 name = "predictive"
+harness = false
+
+[[bench]]
+name = "moon_backends"
 harness = false

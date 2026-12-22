@@ -17,7 +17,11 @@ std = [
     "genitura-ephemeris/std",
 ]
 parallel = ["dep:rayon"]
-serde = ["dep:serde", "genitura-core/serde", "genitura-time/serde", "genitura-astro/serde"]
+serde = [
+    "genitura-core/serde",
+    "genitura-time/serde",
+    "genitura-astro/serde",
+]
 
 [dependencies]
 genitura-core = { workspace = true }
@@ -26,7 +30,8 @@ genitura-time = { workspace = true }
 genitura-astro = { workspace = true }
 genitura-ephemeris = { workspace = true }
 rayon = { version = "1.12.0", optional = true }
-serde = { workspace = true, optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

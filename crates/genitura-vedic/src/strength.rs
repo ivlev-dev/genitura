@@ -385,7 +385,7 @@ impl CoLordStrength {
     }
 }
 
-fn sign_lord(sign: Sign) -> Graha {
+pub(crate) fn sign_lord(sign: Sign) -> Graha {
     match sign {
         Sign::Aries => Graha::Mars,
         Sign::Taurus => Graha::Venus,
@@ -403,7 +403,7 @@ fn sign_lord(sign: Sign) -> Graha {
     }
 }
 
-fn exaltation_sign(graha: Graha) -> Option<Sign> {
+pub(crate) fn exaltation_sign(graha: Graha) -> Option<Sign> {
     match graha {
         Graha::Sun => Some(Sign::Aries),
         Graha::Moon => Some(Sign::Taurus),
@@ -417,14 +417,14 @@ fn exaltation_sign(graha: Graha) -> Option<Sign> {
     }
 }
 
-fn debilitation_sign(graha: Graha) -> Option<Sign> {
+pub(crate) fn debilitation_sign(graha: Graha) -> Option<Sign> {
     exaltation_sign(graha).map(|sign| {
         let index = (u16::from(sign_index(sign)) + 6) % 12;
         crate::sign_from_index(u8::try_from(index).expect("sign index fits in u8"))
     })
 }
 
-fn moolatrikona_sign(graha: Graha) -> Option<Sign> {
+pub(crate) fn moolatrikona_sign(graha: Graha) -> Option<Sign> {
     match graha {
         Graha::Sun => Some(Sign::Leo),
         Graha::Moon => Some(Sign::Taurus),
@@ -437,7 +437,7 @@ fn moolatrikona_sign(graha: Graha) -> Option<Sign> {
     }
 }
 
-fn owns_sign(graha: Graha, sign: Sign) -> bool {
+pub(crate) fn owns_sign(graha: Graha, sign: Sign) -> bool {
     match graha {
         Graha::Sun => sign == Sign::Leo,
         Graha::Moon => sign == Sign::Cancer,
@@ -452,7 +452,7 @@ fn owns_sign(graha: Graha, sign: Sign) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NaturalRelation {
+pub(crate) enum NaturalRelation {
     Friend,
     Neutral,
     Enemy,
@@ -487,7 +487,7 @@ fn natural_enemies(graha: Graha) -> &'static [Graha] {
 }
 
 /// Естественное отношение планеты `graha` к планете-управителю `lord`.
-fn natural_relation(graha: Graha, lord: Graha) -> NaturalRelation {
+pub(crate) fn natural_relation(graha: Graha, lord: Graha) -> NaturalRelation {
     if natural_friends(graha).contains(&lord) {
         NaturalRelation::Friend
     } else if natural_enemies(graha).contains(&lord) {
@@ -497,7 +497,7 @@ fn natural_relation(graha: Graha, lord: Graha) -> NaturalRelation {
     }
 }
 
-fn dignity_in_sign(graha: Graha, sign: Sign) -> GrahaDignity {
+pub(crate) fn dignity_in_sign(graha: Graha, sign: Sign) -> GrahaDignity {
     if exaltation_sign(graha) == Some(sign) {
         GrahaDignity::Exalted
     } else if debilitation_sign(graha) == Some(sign) {
@@ -538,7 +538,7 @@ fn house_factor(house: HouseNumber) -> (i32, StrengthReason) {
     }
 }
 
-fn is_natural_benefic(graha: Graha) -> bool {
+pub(crate) fn is_natural_benefic(graha: Graha) -> bool {
     matches!(
         graha,
         Graha::Moon | Graha::Mercury | Graha::Jupiter | Graha::Venus

@@ -18,7 +18,9 @@
 //! `jpl` (`jpl`, `JplEphemeris`), айанамши ([`ayanamsha_value`],
 //! [`mean_ayanamsha_value`]) и
 //! таблицы ([`decan_at`], [`term_at`], [`sabian_degree`], `SabianDegree`,
-//! [`sabian_symbol`]) M4, а также углы ([`angles`],
+//! [`sabian_symbol`], а также [`SabianSymbolTable`] /
+//! [`SabianSymbolMetadata`] / [`SabianError`] — загрузчик лицензируемых
+//! пользователем JSON-таблиц текстов без встроенных текстов) M4, а также углы ([`angles`],
 //! [`Angles`]), системы домов ([`houses()`]) и сборка карты ([`BirthData`],
 //! [`NatalChart`], [`NatalChartBuilder`]) M5; ведический слой v0.2/v0.3
 //! ([`vedic`]: накшатры/пады, 27- и 28-накшатровая схема с Абхиджит, 16 варг,
@@ -37,12 +39,18 @@
 //! сдвиг зодиака) и
 //! западный прогнозный слой v0.3 ([`predictive`]: транзиты, вторичные
 //! прогрессии, солнечные дуги, соляры, лунары и планетарные возвраты
-//! ([`planetary_return`], [`planetary_return_after`]), профекции и первичные
-//! дирекции (прямые/converse/оба [`DirectionMode`], аспектные лучи
-//! [`DirectionAspect`] и орбис `max_orb_degrees`); в ядре и транзитах
-//! доступны септиль/новиль (`AspectKind::{Septile, Novile}`) и профили
-//! `AspectOptions::{harmonics, complete}`; истинная Лилит поддержана во всех
-//! прогнозных точках).
+//! ([`planetary_return`], [`planetary_return_after`]), профекции
+//! (`Annual`/`Monthly`/`Daily`/`Hourly` с опорой [`ProfectionAnchor`]:
+//! Асцендент, Луна, Солнце или жребий), первичные дирекции
+//! (прямые/converse/оба [`DirectionMode`], аспектные лучи
+//! [`DirectionAspect`] и орбис `max_orb_degrees`), синастрия ([`synastry()`],
+//! [`Synastry`]) и композитные карты ([`composite_chart`],
+//! [`CompositeChart`]); в ядре и транзитах доступны 20 видов аспектов —
+//! 5 мажорных, 6 минорных, септиль/новиль и 7 расширенных гармоник
+//! (`AspectKind::{Semiseptile, Decile, Tredecile, Quindecile, Vigintile,
+//! Binovile, Triseptile}`), профили `AspectOptions::{harmonics, complete,
+//! extended_harmonics, extended, full, all_with_harmonics}`; истинная Лилит
+//! поддержана во всех прогнозных точках).
 //!
 //! # Пример: ядро
 //!
@@ -193,10 +201,11 @@ pub use genitura_astro::{
     node_position, selena_position, sidereal_time, true_lilith,
 };
 pub use genitura_chart::{
-    Angles, BirthData, BirthDataBuilder, NatalChart, NatalChartBuilder, SabianDegree,
-    SabianSymbolSource, angles, angles_with_ephemeris, ayanamsha_value, decan_at, houses,
-    houses_with_ephemeris, mean_ayanamsha_value, sabian_degree, sabian_symbol, term_at,
-    zodiac_offset_degrees,
+    Angles, BirthData, BirthDataBuilder, MAX_SABIAN_METADATA_CHARS, MAX_SABIAN_SYMBOL_CHARS,
+    MAX_SABIAN_TABLE_BYTES, NatalChart, NatalChartBuilder, SABIAN_SYMBOL_COUNT, SabianDegree,
+    SabianError, SabianSymbolMetadata, SabianSymbolSource, SabianSymbolTable, angles,
+    angles_with_ephemeris, ayanamsha_value, decan_at, houses, houses_with_ephemeris,
+    mean_ayanamsha_value, sabian_degree, sabian_symbol, term_at, zodiac_offset_degrees,
 };
 pub use genitura_core::*;
 pub use genitura_ephemeris::{Accuracy, BarycentricState, BodyInfo, Ephemeris, ValidityWindow};
@@ -209,17 +218,19 @@ pub use genitura_jpl::{
 #[cfg(feature = "octant")]
 pub use genitura_octant::{MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
 pub use genitura_predictive::{
-    ApplyingState, DEFAULT_RETURN_TOLERANCE_SECONDS, DirectedChart, DirectionAspect, DirectionKey,
-    DirectionMode, JULIAN_PROGRESSION_YEAR_DAYS, LunarReturn, MAX_RETURN_TOLERANCE_SECONDS,
+    ApplyingState, CompositeChart, CompositeOptions, DEFAULT_RETURN_TOLERANCE_SECONDS,
+    DirectedChart, DirectionAspect, DirectionKey, DirectionMode, HouseOverlay,
+    JULIAN_PROGRESSION_YEAR_DAYS, LunarReturn, MAX_RETURN_TOLERANCE_SECONDS, MidpointPolicy,
     NAIBOD_DEGREES_PER_YEAR, PTOLEMY_DEGREES_PER_YEAR, PredictivePosition, PrimaryDirection,
-    PrimaryDirectionMethod, PrimaryDirectionOptions, Profection, ProfectionLevel,
+    PrimaryDirectionMethod, PrimaryDirectionOptions, Profection, ProfectionAnchor, ProfectionLevel,
     ProfectionOptions, ProfectionPeriod, ProgressedAngleValues, ProgressedAngles, ProgressedChart,
     ProgressionOptions, ProgressionYearLength, ReturnChart, ReturnKind, ReturnOptions,
-    SolarArcOptions, SolarReturn, TROPICAL_PROGRESSION_YEAR_DAYS, TransitAspect, TransitChart,
-    TransitOptions, annual_profection, lunar_return, monthly_profection, planetary_return,
-    planetary_return_after, primary_directions, secondary_progressions, secondary_progressions_at,
-    sign_lord, solar_arc_directions, solar_arc_directions_at, solar_return, solar_return_after,
-    transit_chart,
+    SolarArcOptions, SolarReturn, Synastry, SynastryAspect, SynastryOptions,
+    TROPICAL_PROGRESSION_YEAR_DAYS, TransitAspect, TransitChart, TransitOptions, annual_profection,
+    composite_chart, daily_profection, hourly_profection, lunar_return, monthly_profection,
+    planetary_return, planetary_return_after, primary_directions, profection,
+    secondary_progressions, secondary_progressions_at, sign_lord, solar_arc_directions,
+    solar_arc_directions_at, solar_return, solar_return_after, synastry, transit_chart,
 };
 pub use genitura_time::{
     AmbiguityPolicy, CivilDateTime, DeltaT, FixedOffset, FoldChoice, GapChoice, Moment,
@@ -229,17 +240,20 @@ pub use genitura_time::{
 pub use genitura_vedic::{
     ABHIJIT_END_DEGREES, ABHIJIT_START_DEGREES, ArudhaLongitudePadas, ArudhaMode, ArudhaOptions,
     ArudhaPadas, Ashtakavarga, AshtakavargaChecks, AshtakavargaOptions, AshtakavargaPlanet,
-    AshtakavargaReductionOptions, AshtakavargaTables, AshtakavargaTradition, BaladiAvastha,
-    BaladiAvasthaRule, CharaAntardashaScheme, CharaCoLordRule, CharaDashaOptions,
-    CharaDurationRule, CharaScheme, CheshtaBala, CheshtaMotion, CheshtaSource, CoLordPolicy,
-    CoLordReason, CoLordStrength, CombustionInfo, CombustionPolicy, DashaChecks, DashaLord,
-    DashaOptions, DashaPeriod, DashaSeed, DashaSystem, DashaTree, DayWindow, DignityAdjustment,
+    AshtakavargaReductionOptions, AshtakavargaTables, AshtakavargaTradition, AvasthaDignity,
+    AvasthaFriendship, AvasthaOptions, AvasthaPriority, Avasthas, BaladiAvastha, BaladiAvasthaRule,
+    CharaAntardashaScheme, CharaCoLordRule, CharaDashaOptions, CharaDurationRule, CharaScheme,
+    CheshtaBala, CheshtaMotion, CheshtaSource, CoLordPolicy, CoLordReason, CoLordStrength,
+    CombustionInfo, CombustionPolicy, DASAVARGA_WEIGHTS, DashaChecks, DashaLord, DashaOptions,
+    DashaPeriod, DashaSeed, DashaSystem, DashaTree, DayWindow, DeeptadiAvastha, DignityAdjustment,
     DrikAspect, DrikBala, DrikBalaScheme, FirstPeriodMode, GocharaEntry, GocharaOptions,
     GocharaReference, GocharaResult, Graha, GrahaDignity, GrahaStrength, HoraScheme,
-    IshtaKashtaPhala, KalaBala, Karana, MandiScheme, MissingCheshtaPolicy, MoolatrikonaScope,
-    NODE_VIRUPAS_PER_POINT, Nakshatra, NakshatraLord, NakshatraPosition, NakshatraScheme,
-    NodeAspectScheme, NodeGocharaScheme, Paksha, Panchanga, PanchangaOptions, PartForGulika,
-    PlanetShadbala, PolarFallback, SHADBALA_GRAHAS, SHADBALA_REQUIRED_MINIMUM_VIRUPAS,
+    IshtaKashtaPhala, KalaBala, Karana, LakshmiScheme, MandiScheme, MissingCheshtaPolicy,
+    MoolatrikonaScope, NODE_VIRUPAS_PER_POINT, Nakshatra, NakshatraLord, NakshatraPosition,
+    NakshatraScheme, NodeAspectScheme, NodeGocharaScheme, Paksha, Panchanga, PanchangaOptions,
+    PartForGulika, PlanetAvastha, PlanetShadbala, PlanetVargaDipadya, PolarFallback,
+    RetrogradeMissingPolicy, SAPTAVARGA_WEIGHTS, SHADBALA_GRAHAS,
+    SHADBALA_REQUIRED_MINIMUM_VIRUPAS, SHADVARGA_WEIGHTS, SHODASAVARGA_WEIGHTS,
     SHODHYA_GRAHA_MULTIPLIERS, SHODHYA_RASI_MULTIPLIERS, SankataLords, SaptavargajaDignity,
     SaptavargajaPart, SaptavargajaScheme, SecondCycleRule, Shadbala, ShadbalaOptions,
     ShashtiamsaScheme, ShodhanaAshtakavarga, ShodhanaChecks, ShodhanaOptions, ShodhyaPinda,
@@ -248,28 +262,31 @@ pub use genitura_vedic::{
     SudarshanaDashaOptions, SudarshanaPeriod, SudarshanaPoint, SudarshanaWheel, SunriseDefinition,
     TemporalUpagrahas, Tithi, TrikonaZeroRule, TrimsamsaScheme, Upagraha, UpagrahaOptions,
     UpagrahaPosition, UpagrahaUnavailable, Upagrahas, VIRUPAS_PER_RUPA, Vara, Varga,
-    VargaLongitudeMode, VargaOptions, VargaPosition, VargaScheme, VariableYearCalendar,
-    VarshaMasaDinaHoraBala, VedhaCause, VedhaReference, VedicAspectOptions, VedicChart,
-    VedicOptions, VedicPoint, VelaMoment, VimshottariOptions, VimshottariSeed, ViparitaCause,
-    WeekdayBoundary, YearArithmetic, YearLength, YearLongitudeProvider, Yoga, Yogini,
-    YoginiOptions, YoginiStartRule, YuddhaEvent, YuddhaRule, arudha_longitude_padas,
+    VargaDipadyaBand, VargaDipadyaDignity, VargaDipadyaDignityMode, VargaDipadyaOptions,
+    VargaDipadyaPart, VargaDipadyaReport, VargaDipadyaScheme, VargaLongitudeMode, VargaOptions,
+    VargaPosition, VargaScheme, VariableYearCalendar, VarshaMasaDinaHoraBala, VedhaCause,
+    VedhaReference, VedicAspectOptions, VedicChart, VedicOptions, VedicPoint, VelaMoment,
+    VimshottariOptions, VimshottariSeed, ViparitaCause, WeekdayBoundary,
+    YOGA_REPORT_SCHEMA_VERSION, YearArithmetic, YearLength, YearLongitudeProvider, Yoga,
+    YogaConnection, YogaConnectionOptions, YogaKind, YogaOccurrence, YogaOptions, YogaReport,
+    Yogini, YoginiOptions, YoginiStartRule, YuddhaEvent, YuddhaRule, arudha_longitude_padas,
     arudha_longitude_padas_from_graha_longitudes, arudha_pada_for_sign, arudha_padas,
     arudha_padas_from_graha_signs, ashtakavarga, ashtakavarga_for_varga,
     ashtakavarga_for_varga_with_options, ashtakavarga_from_signs, ashtakavarga_with_options,
-    ashtakavarga_with_shodhana, chara_dasha, chara_dasha_from_signs,
+    ashtakavarga_with_shodhana, avasthas, chara_dasha, chara_dasha_from_signs,
     chara_dasha_from_signs_with_calendar, chara_dasha_with_calendar, co_lord_strength,
-    co_lord_strength_with_options, ekadhipati_shodhana_row, gochara, gochara_with_ashtakavarga,
-    graha_drishti, graha_drishti_for_graha, graha_drishti_signs, graha_drishti_signs_for_graha,
-    graha_signs_from_chart, graha_strength, nakshatra_position, nakshatra_position_with_scheme,
-    occupied_signs_from_chart, panchanga, panchanga_from_longitudes, panchanga_with_options,
-    panchanga_with_vara, rashi_drishti, rashi_drishti_signs, required_minimum_virupas, shadbala,
-    shodhana, shodhana_from_chart, shodhya_pinda, shodhya_pindas, solar_upagrahas,
-    sudarshana_chart, sudarshana_dasha, sudarshana_dasha_from_signs,
-    sudarshana_dasha_from_signs_with_calendar, sudarshana_dasha_with_calendar,
-    sudarshana_dasha_with_options, temporal_upagrahas, trikona_shodhana_row, upagrahas,
-    varga_longitude, varga_position, varga_position_with_options, varga_sign,
-    varga_sign_with_options, vimshottari_dasha, vimshottari_dasha_with_calendar, yogini_dasha,
-    yogini_dasha_with_calendar,
+    co_lord_strength_with_options, deeptadi_avastha, ekadhipati_shodhana_row, gochara,
+    gochara_with_ashtakavarga, graha_drishti, graha_drishti_for_graha, graha_drishti_signs,
+    graha_drishti_signs_for_graha, graha_signs_from_chart, graha_strength, nakshatra_position,
+    nakshatra_position_with_scheme, occupied_signs_from_chart, panchanga,
+    panchanga_from_longitudes, panchanga_with_options, panchanga_with_vara, rashi_drishti,
+    rashi_drishti_signs, required_minimum_virupas, shadbala, shodhana, shodhana_from_chart,
+    shodhya_pinda, shodhya_pindas, solar_upagrahas, sudarshana_chart, sudarshana_dasha,
+    sudarshana_dasha_from_signs, sudarshana_dasha_from_signs_with_calendar,
+    sudarshana_dasha_with_calendar, sudarshana_dasha_with_options, temporal_upagrahas,
+    trikona_shodhana_row, upagrahas, varga_dipadya, varga_longitude, varga_position,
+    varga_position_with_options, varga_sign, varga_sign_with_options, vimshottari_dasha,
+    vimshottari_dasha_with_calendar, yogas, yogini_dasha, yogini_dasha_with_calendar,
 };
 
 /// Предметные типы-значения, инварианты, ошибки и предупреждения.
@@ -326,7 +343,12 @@ pub mod chart {
 /// [`BaladiAvastha`], точная Чешта через
 /// [`ShadbalaOptions::with_mean_longitude_and_sighrochcha`]) и Дрик-бала
 /// ([`shadbala()`], [`Shadbala`], [`ShadbalaOptions`], [`PlanetShadbala`],
-/// [`SthanaBala`], [`KalaBala`], [`CheshtaBala`], [`DrikBala`]), а также
+/// [`SthanaBala`], [`KalaBala`], [`CheshtaBala`], [`DrikBala`]), деептади-
+/// авастхи ([`avasthas`], [`DeeptadiAvastha`], [`AvasthaOptions`],
+/// [`Avasthas`]), варга-дипадья / Вимшопака-бала ([`varga_dipadya()`],
+/// [`VargaDipadyaReport`], [`VargaDipadyaScheme`]) и йоги ([`yogas()`],
+/// [`YogaKind`], [`YogaReport`], [`YogaOptions`]; 23 вида, спорная
+/// KalaSarpa выключена по умолчанию), а также
 /// прогнозный слой v0.3: даши ([`vimshottari_dasha`], [`yogini_dasha`],
 /// [`chara_dasha`]) и их варианты с переменной длиной года через
 /// [`YearArithmetic`]/[`VariableYearCalendar`] (`*_with_calendar`,
@@ -454,18 +476,24 @@ pub mod vedic {
 }
 
 /// Западный прогнозный слой v0.3-Western: транзиты, вторичные прогрессии,
-/// солнечные дуги, соляры, лунары и планетарные возвраты, профекции и
-/// первичные дирекции (прямые/converse/оба, аспектные лучи и орбис).
+/// солнечные дуги, соляры, лунары и планетарные возвраты, профекции всех
+/// четырёх уровней (`Annual`/`Monthly`/`Daily`/`Hourly`, опора
+/// [`ProfectionAnchor`]), первичные дирекции (прямые/converse/оба, аспектные
+/// лучи и орбис), синастрия ([`synastry()`]) и композитные карты
+/// ([`composite_chart`]).
 ///
 /// Все функции работают поверх готовой [`NatalChart`] и `&dyn Ephemeris`,
 /// не дублируя астрономию, дома и айанамши. Реэкспортирует публичный API
 /// `genitura-predictive`: [`transit_chart`], [`secondary_progressions`],
 /// [`solar_arc_directions`], [`solar_return`], [`solar_return_after`],
 /// [`lunar_return`], [`planetary_return`], [`planetary_return_after`],
-/// [`annual_profection`], [`monthly_profection`], [`primary_directions()`] и их
-/// типы-опции/результаты ([`ReturnKind`], [`DirectionMode`],
-/// [`DirectionAspect`]). В прогнозных точках поддержаны средняя и истинная
-/// Лилит (`LilithKind::{Mean, True}`) и фиктивная Селена.
+/// [`annual_profection`], [`monthly_profection`], [`daily_profection`],
+/// [`hourly_profection`], [`profection`], [`primary_directions()`],
+/// [`synastry()`], [`composite_chart`] и их типы-опции/результаты
+/// ([`ReturnKind`], [`DirectionMode`], [`DirectionAspect`],
+/// [`SynastryOptions`], [`Synastry`], [`CompositeOptions`],
+/// [`CompositeChart`], [`MidpointPolicy`]). В прогнозных точках поддержаны
+/// средняя и истинная Лилит (`LilithKind::{Mean, True}`) и фиктивная Селена.
 ///
 /// # Пример
 ///
@@ -571,28 +599,35 @@ pub mod jpl {
 pub mod prelude {
     pub use crate::{
         ABHIJIT_END_DEGREES, ABHIJIT_START_DEGREES, ArudhaLongitudePadas, ArudhaOptions,
-        ArudhaPadas, BaladiAvastha, BaladiAvasthaRule, CheshtaBala, CoLordPolicy, CoLordStrength,
-        CombustionInfo, CombustionPolicy, DayWindow, DrikBala, Graha, GrahaDignity, GrahaStrength,
-        HoraScheme, IshtaKashtaPhala, KalaBala, Karana, MandiScheme, NODE_VIRUPAS_PER_POINT,
-        Nakshatra, NakshatraLord, NakshatraPosition, NakshatraScheme, NodeAspectScheme, Paksha,
-        Panchanga, PanchangaOptions, PartForGulika, PlanetShadbala, PolarFallback, Shadbala,
-        ShadbalaOptions, ShashtiamsaScheme, ShodhanaAshtakavarga, ShodhanaChecks, ShodhanaOptions,
-        ShodhyaPinda, SolarUpagrahas, SthanaBala, StrengthFactor, StrengthFactorKind,
-        StrengthReason, SudarshanaAnchor, SudarshanaChart, SudarshanaDasha, SudarshanaDashaChecks,
-        SudarshanaDashaOptions, SudarshanaPeriod, SudarshanaPoint, SudarshanaWheel,
-        SunriseDefinition, TemporalUpagrahas, Tithi, TrikonaZeroRule, TrimsamsaScheme, Upagraha,
-        UpagrahaOptions, UpagrahaPosition, UpagrahaUnavailable, Upagrahas, Vara, Varga,
+        ArudhaPadas, AvasthaDignity, AvasthaFriendship, AvasthaOptions, AvasthaPriority, Avasthas,
+        BaladiAvastha, BaladiAvasthaRule, CheshtaBala, CoLordPolicy, CoLordStrength,
+        CombustionInfo, CombustionPolicy, DASAVARGA_WEIGHTS, DayWindow, DeeptadiAvastha, DrikBala,
+        Graha, GrahaDignity, GrahaStrength, HoraScheme, IshtaKashtaPhala, KalaBala, Karana,
+        LakshmiScheme, MandiScheme, NODE_VIRUPAS_PER_POINT, Nakshatra, NakshatraLord,
+        NakshatraPosition, NakshatraScheme, NodeAspectScheme, Paksha, Panchanga, PanchangaOptions,
+        PartForGulika, PlanetAvastha, PlanetShadbala, PlanetVargaDipadya, PolarFallback,
+        RetrogradeMissingPolicy, SAPTAVARGA_WEIGHTS, SHADVARGA_WEIGHTS, SHODASAVARGA_WEIGHTS,
+        Shadbala, ShadbalaOptions, ShashtiamsaScheme, ShodhanaAshtakavarga, ShodhanaChecks,
+        ShodhanaOptions, ShodhyaPinda, SolarUpagrahas, SthanaBala, StrengthFactor,
+        StrengthFactorKind, StrengthReason, SudarshanaAnchor, SudarshanaChart, SudarshanaDasha,
+        SudarshanaDashaChecks, SudarshanaDashaOptions, SudarshanaPeriod, SudarshanaPoint,
+        SudarshanaWheel, SunriseDefinition, TemporalUpagrahas, Tithi, TrikonaZeroRule,
+        TrimsamsaScheme, Upagraha, UpagrahaOptions, UpagrahaPosition, UpagrahaUnavailable,
+        Upagrahas, Vara, Varga, VargaDipadyaBand, VargaDipadyaDignity, VargaDipadyaDignityMode,
+        VargaDipadyaOptions, VargaDipadyaPart, VargaDipadyaReport, VargaDipadyaScheme,
         VargaOptions, VargaPosition, VariableYearCalendar, VedicAspectOptions, VedicChart,
-        VedicOptions, VedicPoint, VelaMoment, WeekdayBoundary, YearArithmetic,
-        YearLongitudeProvider, Yoga, arudha_longitude_padas,
+        VedicOptions, VedicPoint, VelaMoment, WeekdayBoundary, YOGA_REPORT_SCHEMA_VERSION,
+        YearArithmetic, YearLongitudeProvider, Yoga, YogaConnection, YogaConnectionOptions,
+        YogaKind, YogaOccurrence, YogaOptions, YogaReport, arudha_longitude_padas,
         arudha_longitude_padas_from_graha_longitudes, arudha_padas, arudha_padas_from_graha_signs,
-        ashtakavarga_for_varga, ashtakavarga_for_varga_with_options, chara_dasha_with_calendar,
-        co_lord_strength, co_lord_strength_with_options, graha_drishti, graha_strength,
-        nakshatra_position, panchanga, panchanga_from_longitudes, panchanga_with_options,
-        panchanga_with_vara, rashi_drishti, shadbala, solar_upagrahas, sudarshana_chart,
-        sudarshana_dasha, sudarshana_dasha_with_calendar, sudarshana_dasha_with_options,
-        temporal_upagrahas, upagrahas, varga_longitude, varga_position, varga_sign,
-        vimshottari_dasha_with_calendar, yogini_dasha_with_calendar,
+        ashtakavarga_for_varga, ashtakavarga_for_varga_with_options, avasthas,
+        chara_dasha_with_calendar, co_lord_strength, co_lord_strength_with_options,
+        deeptadi_avastha, graha_drishti, graha_strength, nakshatra_position, panchanga,
+        panchanga_from_longitudes, panchanga_with_options, panchanga_with_vara, rashi_drishti,
+        shadbala, solar_upagrahas, sudarshana_chart, sudarshana_dasha,
+        sudarshana_dasha_with_calendar, sudarshana_dasha_with_options, temporal_upagrahas,
+        upagrahas, varga_dipadya, varga_longitude, varga_position, varga_sign,
+        vimshottari_dasha_with_calendar, yogas, yogini_dasha_with_calendar,
     };
     pub use crate::{
         Accuracy, AmbiguityPolicy, Angles, ApparentPosition, Aspect, AspectKind, AspectOptions,
@@ -602,27 +637,31 @@ pub mod prelude {
         Ephemeris, EphemerisPoint, Error, FixedOffset, FoldChoice, GapChoice, GeographicLatitude,
         GeographicLongitude, HeliocentricFrame, HeliocentricPosition, HorizonEvent,
         HorizonEventKind, HorizonOptions, HorizontalPosition, HouseFallback, HouseNumber,
-        HouseOptions, HouseSystem, Houses, JulianDate, LilithKind, LotKind, Moment, Motion,
+        HouseOptions, HouseSystem, Houses, JulianDate, LilithKind, LotKind,
+        MAX_SABIAN_METADATA_CHARS, MAX_SABIAN_SYMBOL_CHARS, MAX_SABIAN_TABLE_BYTES, Moment, Motion,
         NatalChart, NatalChartBuilder, Node, Observer, PointPosition, PointSet, PositionFrame,
-        PositionOrigin, Positions, Provenance, ResolutionKind, SabianDegree, SabianSymbolSource,
-        SelenaConvention, SiderealTime, Sign, Tdb, Term, TermsScheme, TimeError, TimeResolution,
-        TimeScale, TimeZone, Tt, TzId, Ut1, Utc, ValidityWindow, Warning, WithWarnings, Zodiac,
-        angles, angles_with_ephemeris, apparent_position, ayanamsha_value, decan_at,
-        heliocentric_position, heliocentric_positions, horizon_events, horizontal_position, houses,
-        houses_with_ephemeris, lilith_position, mean_ayanamsha_value, mean_lilith, node_position,
-        sabian_degree, sabian_symbol, selena_position, sidereal_time, term_at, true_lilith,
-        zodiac_offset_degrees,
+        PositionOrigin, Positions, Provenance, ResolutionKind, SABIAN_SYMBOL_COUNT, SabianDegree,
+        SabianError, SabianSymbolMetadata, SabianSymbolSource, SabianSymbolTable, SelenaConvention,
+        SiderealTime, Sign, Tdb, Term, TermsScheme, TimeError, TimeResolution, TimeScale, TimeZone,
+        Tt, TzId, Ut1, Utc, ValidityWindow, Warning, WithWarnings, Zodiac, angles,
+        angles_with_ephemeris, apparent_position, ayanamsha_value, decan_at, heliocentric_position,
+        heliocentric_positions, horizon_events, horizontal_position, houses, houses_with_ephemeris,
+        lilith_position, mean_ayanamsha_value, mean_lilith, node_position, sabian_degree,
+        sabian_symbol, selena_position, sidereal_time, term_at, true_lilith, zodiac_offset_degrees,
     };
     pub use crate::{
-        ApplyingState, DirectedChart, DirectionAspect, DirectionKey, DirectionMode,
-        PredictivePosition, PrimaryDirection, PrimaryDirectionMethod, PrimaryDirectionOptions,
-        Profection, ProfectionLevel, ProfectionOptions, ProfectionPeriod, ProgressedAngleValues,
-        ProgressedAngles, ProgressedChart, ProgressionOptions, ProgressionYearLength, ReturnChart,
-        ReturnKind, ReturnOptions, SolarArcOptions, TransitAspect, TransitChart, TransitOptions,
-        annual_profection, lunar_return, monthly_profection, planetary_return,
-        planetary_return_after, primary_directions, secondary_progressions,
-        secondary_progressions_at, sign_lord, solar_arc_directions, solar_arc_directions_at,
-        solar_return, solar_return_after, transit_chart,
+        ApplyingState, CompositeChart, CompositeOptions, DirectedChart, DirectionAspect,
+        DirectionKey, DirectionMode, HouseOverlay, MidpointPolicy, PredictivePosition,
+        PrimaryDirection, PrimaryDirectionMethod, PrimaryDirectionOptions, Profection,
+        ProfectionAnchor, ProfectionLevel, ProfectionOptions, ProfectionPeriod,
+        ProgressedAngleValues, ProgressedAngles, ProgressedChart, ProgressionOptions,
+        ProgressionYearLength, ReturnChart, ReturnKind, ReturnOptions, SolarArcOptions, Synastry,
+        SynastryAspect, SynastryOptions, TransitAspect, TransitChart, TransitOptions,
+        annual_profection, composite_chart, daily_profection, hourly_profection, lunar_return,
+        monthly_profection, planetary_return, planetary_return_after, primary_directions,
+        profection, secondary_progressions, secondary_progressions_at, sign_lord,
+        solar_arc_directions, solar_arc_directions_at, solar_return, solar_return_after, synastry,
+        transit_chart,
     };
     pub use crate::{
         Ashtakavarga, AshtakavargaOptions, AshtakavargaPlanet, AshtakavargaReductionOptions,
@@ -632,11 +671,13 @@ pub mod prelude {
         vimshottari_dasha, yogini_dasha,
     };
     pub use crate::{
-        DEFAULT_ORB_BIQUINTILE_DEG, DEFAULT_ORB_CONJUNCTION_DEG, DEFAULT_ORB_NOVILE_DEG,
-        DEFAULT_ORB_OPPOSITION_DEG, DEFAULT_ORB_QUINCUNX_DEG, DEFAULT_ORB_QUINTILE_DEG,
-        DEFAULT_ORB_SEMISEXTILE_DEG, DEFAULT_ORB_SEMISQUARE_DEG, DEFAULT_ORB_SEPTILE_DEG,
-        DEFAULT_ORB_SESQUIQUADRATE_DEG, DEFAULT_ORB_SEXTILE_DEG, DEFAULT_ORB_SQUARE_DEG,
-        DEFAULT_ORB_TRINE_DEG,
+        DEFAULT_ORB_BINOVILE_DEG, DEFAULT_ORB_BIQUINTILE_DEG, DEFAULT_ORB_CONJUNCTION_DEG,
+        DEFAULT_ORB_DECILE_DEG, DEFAULT_ORB_NOVILE_DEG, DEFAULT_ORB_OPPOSITION_DEG,
+        DEFAULT_ORB_QUINCUNX_DEG, DEFAULT_ORB_QUINDECILE_DEG, DEFAULT_ORB_QUINTILE_DEG,
+        DEFAULT_ORB_SEMISEPTILE_DEG, DEFAULT_ORB_SEMISEXTILE_DEG, DEFAULT_ORB_SEMISQUARE_DEG,
+        DEFAULT_ORB_SEPTILE_DEG, DEFAULT_ORB_SESQUIQUADRATE_DEG, DEFAULT_ORB_SEXTILE_DEG,
+        DEFAULT_ORB_SQUARE_DEG, DEFAULT_ORB_TREDECILE_DEG, DEFAULT_ORB_TRINE_DEG,
+        DEFAULT_ORB_TRISEPTILE_DEG, DEFAULT_ORB_VIGINTILE_DEG,
     };
     #[cfg(feature = "jpl")]
     pub use crate::{JplEphemeris, NumericalEphemeris, NumericalSource};

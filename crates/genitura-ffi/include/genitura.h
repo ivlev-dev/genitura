@@ -42,21 +42,53 @@ extern "C" {
  *     "Mercury": "vsop87",                     // vsop87|vsop2010|vsop2013|top2013
  *     "Jupiter": "top2013"
  *   },
- *   "moon_theory": "elpmpp02_llr"              // optional, default elpmpp02_llr;
+ *   "moon_theory": "elpmpp02_llr",             // optional, default elpmpp02_llr;
  *                                              // elpmpp02_llr|elpmpp02_de405|elp2000
+ *   "numerical": {                             // optional, selects a numerical
+ *     "source": "de440s",                      // ephemeris instead of Octant
+ *     "file": "de440s.octant"                  // required only for "named"
+ *   }
  * }
  *
- * Unknown top-level fields are rejected. Configuration order:
- * 1) default OctantConfig (Moon: ELP/MPP02 LLR; planets: VSOP2013/TOP2013);
- * 2) use_vsop87_for_all_planets sets VSOP87 for Mercury..Neptune;
- * 3) planet_theories applies explicit overrides;
- * 4) moon_theory selects the lunar theory (default elpmpp02_llr);
- * 5) exclude_bodies excludes planets (wins over earlier settings).
- * Unknown moon_theory values are rejected as invalid_request.
+ * Unknown top-level fields and unknown fields inside "numerical" are rejected.
  *
- * data_dir must be a trusted, immutable directory containing Octant containers.
+ * Ephemeris selection:
+ * - Without "numerical": Octant backend. Configuration order:
+ *   1) default OctantConfig (Moon: ELP/MPP02 LLR; planets: VSOP2013/TOP2013);
+ *   2) use_vsop87_for_all_planets sets VSOP87 for Mercury..Neptune;
+ *   3) planet_theories applies explicit overrides;
+ *   4) moon_theory selects the lunar theory (default elpmpp02_llr);
+ *   5) exclude_bodies excludes planets (wins over earlier settings).
+ *   Unknown moon_theory values are rejected as invalid_request.
+ * - With "numerical": numerical backend (genitura-jpl) opened from data_dir.
+ *   "source" is one of:
+ *     "jpl_de"   -> jpl_de.octant (allowlisted loader)
+ *     "de440s"   -> de440s.octant
+ *     "de440"    -> de440.octant
+ *     "de441"    -> de441.octant
+ *     "de442s"   -> de442s.octant
+ *     "de442"    -> de442.octant
+ *     "inpop21a" -> inpop21a.octant
+ *     "epm2021"  -> epm2021.octant
+ *     "epm2021h" -> epm2021h.octant
+ *     "named"    -> arbitrary file from "numerical.file" (single .octant file
+ *                   name inside data_dir; validated by JplEphemeris::open_named)
+ *   "file" is required for "named" (missing/empty or invalid name such as
+ *   "../evil" -> invalid_request) and forbidden for all other sources
+ *   (invalid_request). Unknown source -> invalid_request. Numerical containers
+ *   are read from data_dir only; no environment variables are consulted.
+ *   The Octant-specific fields (use_vsop87_for_all_planets, exclude_bodies,
+ *   planet_theories, moon_theory) must be absent or empty/false when
+ *   "numerical" is present; otherwise the request is rejected as
+ *   invalid_request. "options", "birth" and "data_dir" work as usual.
+ *   With the "jpl" feature disabled, any request with "numerical" returns
+ *   "jpl_unavailable". With the "octant" feature disabled, requests without
+ *   "numerical" return "octant_unavailable" (after data_dir validation).
+ *
+ * data_dir must be a trusted, immutable directory containing Octant containers
+ * (Octant files or numerical .octant containers, depending on the request).
  * The library never reads data from the network or environment variables.
- * Errors do not echo the data_dir path.
+ * Errors do not echo the data_dir path or raw Octant paths.
  *
  * Response JSON:
  * Success:
@@ -76,12 +108,16 @@ extern "C" {
  *
  * Error kinds: null_pointer, invalid_utf8, invalid_json, invalid_request,
  * unsupported_schema_version, missing_data_dir, octant_unavailable,
- * data_error, calculation_error, serialization_error, panic, internal_error.
+ * jpl_unavailable, data_error, calculation_error, serialization_error, panic,
+ * internal_error.
  *
- * Build features:
- * - Default build includes the "octant" feature and can calculate charts.
- * - Without the "octant" feature, genitura_version() works and chart requests
- *   return "octant_unavailable" (after validation of data_dir presence).
+ * Build features (Cargo):
+ * - Default build includes "octant" and "jpl" and can calculate charts with
+ *   either backend.
+ * - Without "jpl": requests with "numerical" return "jpl_unavailable".
+ * - Without "octant": requests without "numerical" return
+ *   "octant_unavailable" (after validation of data_dir presence).
+ * - genitura_version() and request validation always work.
  */
 
 /* Returns the genitura-ffi version string. Caller must free with
