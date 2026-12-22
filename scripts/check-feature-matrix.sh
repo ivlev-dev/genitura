@@ -46,10 +46,15 @@ run cargo test -p genitura --features jpl --test extensions_v7 --locked
 run cargo test -p genitura --features serde,jpl --test extensions_v7 --locked
 run cargo test -p genitura --features jpl --test extensions_v8 --locked
 run cargo test -p genitura --features serde,jpl --test extensions_v8 --locked
+run cargo test -p genitura --test extensions_v9 --locked
+run cargo test -p genitura --features jpl --test extensions_v9 --locked
+run cargo test -p genitura --features serde,jpl --test extensions_v9 --locked
 run cargo test -p genitura --test properties --features serde,jpl --locked
 
 run cargo test -p genitura-ffi --locked
 run cargo test -p genitura-ffi --no-default-features --locked
+run cargo test -p genitura-ffi --no-default-features --features octant --locked
+run cargo test -p genitura-ffi --no-default-features --features jpl --locked
 run cargo build -p genitura-ffi --locked
 
 if command -v rustup >/dev/null 2>&1 \

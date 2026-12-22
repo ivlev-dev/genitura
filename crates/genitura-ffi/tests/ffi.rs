@@ -30,13 +30,22 @@ struct TempDataDir {
 
 #[cfg(feature = "octant")]
 impl TempDataDir {
-    fn vendor_octant() -> Self {
+    fn empty() -> Self {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let path =
             std::env::temp_dir().join(format!("genitura-ffi-test-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("create temporary data directory");
+        Self { path }
+    }
+
+    fn copy_file(&self, source: &Path, target_name: &str) {
+        fs::copy(source, self.path.join(target_name)).expect("copy Octant data file");
+    }
+
+    fn vendor_octant() -> Self {
+        let dir = Self::empty();
         let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let files = [
             (
@@ -49,10 +58,9 @@ impl TempDataDir {
             ),
         ];
         for (source, target) in files {
-            fs::copy(workspace_root.join(source), path.join(target))
-                .expect("copy vendor Octant data file");
+            dir.copy_file(&workspace_root.join(source), target);
         }
-        Self { path }
+        dir
     }
 
     fn path(&self) -> &Path {
@@ -276,6 +284,119 @@ fn unknown_moon_theory_is_rejected() {
 }
 
 #[test]
+fn theories_validation_rejects_invalid_input_without_echo() {
+    let missing = Path::new("/genitura-ffi/does/not/exist");
+
+    for theories in [json!(null), json!([]), json!("vsop87"), json!(1)] {
+        let mut request = base_request(Some(missing));
+        request["theories"] = theories;
+        let response = call(&request);
+        assert_error(&response, "invalid_request");
+        let message = response["error"]["message"].as_str().unwrap();
+        assert!(
+            !message.contains("genitura-ffi"),
+            "error must not echo data_dir: {message}"
+        );
+    }
+
+    let bad_entries = [
+        ("NotABody", json!({"NotABody": "vsop87"})),
+        ("warp_drive", json!({"Sun": "warp_drive"})),
+        ("nested", json!({"Sun": {"nested": true}})),
+        ("vsop2013", json!({"Moon": "vsop2013"})),
+        ("vsop87", json!({"Moon": "vsop87"})),
+        ("top2013", json!({"Mars": "top2013"})),
+        ("top2010", json!({"Mars": "top2010"})),
+        ("elpmpp02_llr", json!({"Sun": "elpmpp02_llr"})),
+        ("elp2000", json!({"Sun": "elp2000"})),
+        ("vsop87", json!({"Pluto": "vsop87"})),
+        ("vsop2013", json!({"Sun": "vsop2013"})),
+        ("top2013", json!({"Sun": "top2013"})),
+        ("elp2000", json!({"Mercury": "elp2000"})),
+        ("top2010", json!({"Mercury": "top2010"})),
+        ("evil", json!({"Sun": "named:../evil"})),
+        ("passwd", json!({"Sun": "named:/etc/passwd"})),
+        ("foo.txt", json!({"Sun": "named:foo.txt"})),
+        ("a/b", json!({"Sun": "named:a/b.octant"})),
+        ("evil\\bar", json!({"Sun": "named:evil\\bar.octant"})),
+    ];
+    for (forbidden, theories) in bad_entries {
+        let mut request = base_request(Some(missing));
+        request["theories"] = theories;
+        let response = call(&request);
+        assert_error(&response, "invalid_request");
+        let message = response["error"]["message"].as_str().unwrap();
+        assert!(
+            !message.contains(forbidden),
+            "error must not echo input ({forbidden}): {message}"
+        );
+        assert!(
+            !message.contains("genitura-ffi"),
+            "error must not echo data_dir: {message}"
+        );
+    }
+
+    for theories in [
+        json!({"Sun": 1}),
+        json!({"Sun": null}),
+        json!({"Sun": ["vsop87"]}),
+        json!({"Sun": "named:"}),
+        json!({"Sun": "named:."}),
+        json!({"Sun": "named:.."}),
+        json!({"Sun": "named:"}),
+    ] {
+        let mut request = base_request(Some(missing));
+        request["theories"] = theories;
+        assert_error(&call(&request), "invalid_request");
+    }
+}
+
+#[test]
+fn theories_conflicts_with_numerical_and_requires_octant_feature() {
+    let missing = Path::new("/genitura-ffi/does/not/exist");
+
+    let mut request = base_request(Some(missing));
+    request["numerical"] = json!({"source": "de440s"});
+    request["theories"] = json!({"Sun": "vsop87"});
+    let response = call(&request);
+    assert_error(&response, "invalid_request");
+    let message = response["error"]["message"].as_str().unwrap();
+    assert!(
+        !message.contains("genitura-ffi"),
+        "error must not echo data_dir: {message}"
+    );
+
+    // Пустой объект theories не конфликтует с numerical.
+    let mut empty = base_request(Some(missing));
+    empty["numerical"] = json!({"source": "de440s"});
+    empty["theories"] = json!({});
+    let response = call(&empty);
+    #[cfg(feature = "jpl")]
+    assert_error(&response, "data_error");
+    #[cfg(not(feature = "jpl"))]
+    assert_error(&response, "jpl_unavailable");
+
+    // Валидные theories без фичи octant дают octant_unavailable; с фичей —
+    // доходят до открытия данных (data_error на несуществующем каталоге).
+    let mut request = base_request(Some(missing));
+    request["theories"] = json!({"Sun": "vsop87"});
+    let response = call(&request);
+    #[cfg(feature = "octant")]
+    assert_error(&response, "data_error");
+    #[cfg(not(feature = "octant"))]
+    assert_error(&response, "octant_unavailable");
+}
+
+#[cfg(all(feature = "octant", not(feature = "jpl")))]
+#[test]
+fn per_body_numerical_theories_do_not_require_jpl_feature() {
+    let mut request = base_request(Some(Path::new("/genitura-ffi/does/not/exist")));
+    request["theories"] = json!({"Sun": "de440s", "Moon": "named:de440s.octant"});
+    let response = call(&request);
+    assert_error(&response, "data_error");
+}
+
+#[test]
 fn concurrent_calls_have_no_shared_state() {
     let handles: Vec<_> = (0..4)
         .map(|_| {
@@ -340,6 +461,334 @@ fn natal_chart_json_with_vendor_vsop87_data() {
         explicit_response["chart"]["positions"],
         response["chart"]["positions"]
     );
+}
+
+#[cfg(feature = "octant")]
+fn sample_birth() -> BirthData {
+    serde_json::from_value(sample_birth_value()).expect("sample birth data")
+}
+
+#[cfg(feature = "octant")]
+fn request_with_points(data_dir: &Path, bodies: &[Body]) -> Value {
+    let mut request = base_request(Some(data_dir));
+    let mut options = serde_json::to_value(ChartOptions::default()).expect("serialize options");
+    options["points"] = Value::Array(bodies.iter().map(|body| json!({"Body": body})).collect());
+    request["options"] = options;
+    request
+}
+
+#[cfg(feature = "octant")]
+fn options_from_request(request: &Value) -> ChartOptions {
+    serde_json::from_value(request["options"].clone()).expect("request options")
+}
+
+#[cfg(feature = "octant")]
+fn assert_valid_octant_chart(response: &Value) -> NatalChart {
+    assert_eq!(response["schema_version"], json!(1));
+    assert_eq!(response["ok"], json!(true), "{response}");
+    assert!(response.get("error").is_none());
+    assert!(response["warnings"].is_array());
+    let chart: NatalChart =
+        serde_json::from_value(response["chart"].clone()).expect("chart JSON deserializes");
+    assert_eq!(chart.provenance().engine().engine(), "octant");
+    let positions = response["chart"]["positions"]
+        .as_array()
+        .expect("chart positions array");
+    assert!(!positions.is_empty());
+    for position in positions {
+        let longitude = position["longitude"]
+            .as_f64()
+            .expect("position longitude number");
+        assert!(
+            longitude.is_finite() && (0.0..360.0).contains(&longitude),
+            "invalid longitude: {longitude}"
+        );
+    }
+    chart
+}
+
+#[cfg(feature = "octant")]
+#[test]
+fn theories_mixed_per_body_on_local_data() {
+    let required = [
+        "vsop87e.octant",
+        "elpmpp02-de405.octant",
+        "vsop2010.octant",
+        "vsop2013.octant",
+        "top2010.octant",
+        "top2013.octant",
+    ];
+    let Some(data_dir) = local_octant_data_with(&required) else {
+        return;
+    };
+    let theories = json!({
+        "Sun": "vsop87",
+        "Moon": "elpmpp02_de405",
+        "Mercury": "vsop2010",
+        "Venus": "vsop2013",
+        "Mars": "vsop87",
+        "Jupiter": "top2010",
+        "Saturn": "top2013",
+        "Uranus": "vsop2013",
+        "Neptune": "top2013",
+        "Pluto": "top2010"
+    });
+    let mut request = base_request(Some(&data_dir));
+    request["theories"] = theories;
+    let response = call(&request);
+    let chart = assert_valid_octant_chart(&response);
+    assert_eq!(
+        chart.provenance().engine().model(),
+        "VSOP87E+configured per-body theories"
+    );
+
+    let expected = [
+        (Body::Sun, BodyTheory::Vsop87),
+        (Body::Moon, BodyTheory::ElpMpp02De405),
+        (Body::Mercury, BodyTheory::Vsop2010),
+        (Body::Venus, BodyTheory::Vsop2013),
+        (Body::Mars, BodyTheory::Vsop87),
+        (Body::Jupiter, BodyTheory::Top2010),
+        (Body::Saturn, BodyTheory::Top2013),
+        (Body::Uranus, BodyTheory::Vsop2013),
+        (Body::Neptune, BodyTheory::Top2013),
+        (Body::Pluto, BodyTheory::Top2010),
+    ];
+    let mut config = OctantConfig::default();
+    for (body, theory) in expected {
+        config
+            .set_body_theory(body, theory)
+            .expect("valid per-body theory");
+    }
+    let ephemeris =
+        OctantEphemeris::open_with_config(&data_dir, &config).expect("open configured Octant");
+    let expected_chart = NatalChart::compute(&ephemeris, &sample_birth(), &ChartOptions::default())
+        .expect("compute reference chart");
+    assert_eq!(
+        response["chart"],
+        serde_json::to_value(&expected_chart).expect("serialize reference chart")
+    );
+}
+
+#[cfg(feature = "octant")]
+#[test]
+fn theories_legacy_precedence_and_reenable_excluded_body() {
+    let required = [
+        "vsop87e.octant",
+        "elpmpp02-llr.octant",
+        "vsop2013.octant",
+        "top2013.octant",
+    ];
+    let Some(data_dir) = local_octant_data_with(&required) else {
+        return;
+    };
+    let default_response = call(&request_with_points(&data_dir, &[Body::Mercury]));
+    assert_valid_octant_chart(&default_response);
+
+    // planet_theories Mercury=vsop87 переопределяется theories Mercury=vsop2013.
+    let mut legacy = request_with_points(&data_dir, &[Body::Mercury]);
+    legacy["planet_theories"] = json!({"Mercury": "vsop87"});
+    let legacy_response = call(&legacy);
+    assert_valid_octant_chart(&legacy_response);
+    assert_ne!(
+        legacy_response["chart"]["positions"],
+        default_response["chart"]["positions"]
+    );
+
+    let mut overridden = legacy.clone();
+    overridden["theories"] = json!({"Mercury": "vsop2013"});
+    let overridden_response = call(&overridden);
+    assert_valid_octant_chart(&overridden_response);
+    assert_eq!(overridden_response["chart"], default_response["chart"]);
+
+    // theories переопределяет и moon_theory.
+    let default_moon = call(&request_with_points(&data_dir, &[Body::Moon]));
+    assert_valid_octant_chart(&default_moon);
+    let mut moon = request_with_points(&data_dir, &[Body::Moon]);
+    moon["moon_theory"] = json!("elp2000");
+    moon["theories"] = json!({"Moon": "elpmpp02_llr"});
+    let moon_response = call(&moon);
+    assert_valid_octant_chart(&moon_response);
+    assert_eq!(moon_response["chart"], default_moon["chart"]);
+
+    // theories применяется после exclude_bodies и снова включает тело.
+    let mut reenable = request_with_points(&data_dir, &[Body::Mars]);
+    reenable["exclude_bodies"] = json!(["Mars"]);
+    reenable["theories"] = json!({"Mars": "vsop87"});
+    let reenable_response = call(&reenable);
+    assert_valid_octant_chart(&reenable_response);
+    let config = OctantConfig::default()
+        .with_body_theory(Body::Mars, BodyTheory::Vsop87)
+        .expect("valid Mars theory");
+    let ephemeris =
+        OctantEphemeris::open_with_config(&data_dir, &config).expect("open configured Octant");
+    let expected_chart = NatalChart::compute(
+        &ephemeris,
+        &sample_birth(),
+        &options_from_request(&reenable),
+    )
+    .expect("compute reference chart");
+    assert_eq!(
+        reenable_response["chart"],
+        serde_json::to_value(&expected_chart).expect("serialize reference chart")
+    );
+}
+
+#[cfg(feature = "octant")]
+#[test]
+fn theories_empty_object_matches_default() {
+    let required = [
+        "vsop87e.octant",
+        "elpmpp02-llr.octant",
+        "vsop2013.octant",
+        "top2013.octant",
+    ];
+    let Some(data_dir) = local_octant_data_with(&required) else {
+        return;
+    };
+    let default_response = call(&request_with_points(&data_dir, &[Body::Sun, Body::Mercury]));
+    assert_valid_octant_chart(&default_response);
+    let mut empty = request_with_points(&data_dir, &[Body::Sun, Body::Mercury]);
+    empty["theories"] = json!({});
+    let response = call(&empty);
+    assert_valid_octant_chart(&response);
+    assert_eq!(response["chart"], default_response["chart"]);
+}
+
+#[cfg(feature = "octant")]
+#[test]
+fn theories_per_body_numerical_and_named_on_local_data() {
+    let required = [
+        "vsop87e.octant",
+        "vsop2013.octant",
+        "top2013.octant",
+        "de440s.octant",
+    ];
+    let Some(data_dir) = local_octant_data_with(&required) else {
+        return;
+    };
+    let bodies = [
+        Body::Sun,
+        Body::Moon,
+        Body::Mercury,
+        Body::Mars,
+        Body::Jupiter,
+    ];
+    let mut request = request_with_points(&data_dir, &bodies);
+    request["theories"] = json!({
+        "Sun": "de440s",
+        "Mars": "de440s",
+        "Moon": "de440s",
+        "Mercury": "vsop2013",
+        "Jupiter": "top2013"
+    });
+    let response = call(&request);
+    let chart = assert_valid_octant_chart(&response);
+    assert_eq!(
+        chart.provenance().engine().model(),
+        "VSOP87E+configured per-body theories"
+    );
+
+    let mut named = request_with_points(&data_dir, &bodies);
+    named["theories"] = json!({
+        "Sun": "named:de440s.octant",
+        "Mars": "named:de440s.octant",
+        "Moon": "named:de440s.octant",
+        "Mercury": "vsop2013",
+        "Jupiter": "top2013"
+    });
+    let named_response = call(&named);
+    assert_valid_octant_chart(&named_response);
+    assert_eq!(named_response["chart"], response["chart"]);
+
+    // Отсутствующий named-файл даёт data_error без эха имени и пути.
+    let data = TempDataDir::vendor_octant();
+    let mut missing_named = base_request(Some(data.path()));
+    missing_named["theories"] = json!({
+        "Sun": "named:missing.octant",
+        "Moon": "named:missing.octant",
+        "Mercury": "named:missing.octant",
+        "Venus": "named:missing.octant",
+        "Mars": "named:missing.octant",
+        "Jupiter": "named:missing.octant",
+        "Saturn": "named:missing.octant",
+        "Uranus": "named:missing.octant",
+        "Neptune": "named:missing.octant",
+        "Pluto": "named:missing.octant"
+    });
+    let missing_response = call(&missing_named);
+    assert_error(&missing_response, "data_error");
+    let message = missing_response["error"]["message"].as_str().unwrap();
+    assert!(
+        !message.contains("missing.octant"),
+        "error must not echo named file: {message}"
+    );
+    assert!(
+        !message.contains("genitura-ffi-test"),
+        "error must not echo data_dir: {message}"
+    );
+}
+
+#[cfg(feature = "octant")]
+#[test]
+fn theories_per_body_inpop21a_when_available() {
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let inpop_path = std::env::var_os("GENITURA_TEST_INPOP21A_DIR")
+        .map(|dir| PathBuf::from(dir).join("inpop21a.octant"))
+        .filter(|path| path.is_file())
+        .or_else(|| {
+            [
+                PathBuf::from("/tmp/opencode/inpop21a.octant"),
+                workspace_root.join("local-data/octant/inpop21a.octant"),
+            ]
+            .into_iter()
+            .find(|path| path.is_file())
+        });
+    let Some(inpop_path) = inpop_path else {
+        eprintln!("skipping: inpop21a.octant is not available");
+        return;
+    };
+    let data = TempDataDir::empty();
+    data.copy_file(
+        &workspace_root.join("vendor/octant/data/vsop87/octant/vsop87e.octant"),
+        "vsop87e.octant",
+    );
+    data.copy_file(&inpop_path, "inpop21a.octant");
+
+    let mut request = request_with_points(data.path(), &[Body::Sun, Body::Moon, Body::Mars]);
+    request["exclude_bodies"] = json!(["Pluto"]);
+    request["theories"] = json!({
+        "Sun": "inpop21a",
+        "Moon": "inpop21a",
+        "Mercury": "vsop87",
+        "Venus": "vsop87",
+        "Mars": "vsop87",
+        "Jupiter": "vsop87",
+        "Saturn": "vsop87",
+        "Uranus": "vsop87",
+        "Neptune": "vsop87"
+    });
+    let response = call(&request);
+    assert_valid_octant_chart(&response);
+}
+
+#[cfg(feature = "octant")]
+#[test]
+fn legacy_planet_theories_accepts_top2010_on_local_data() {
+    let required = [
+        "vsop87e.octant",
+        "elpmpp02-llr.octant",
+        "vsop2013.octant",
+        "top2010.octant",
+        "top2013.octant",
+    ];
+    let Some(data_dir) = local_octant_data_with(&required) else {
+        return;
+    };
+    let mut request = request_with_points(&data_dir, &[Body::Jupiter]);
+    request["planet_theories"] = json!({"Jupiter": "top2010"});
+    let response = call(&request);
+    assert_valid_octant_chart(&response);
 }
 
 #[cfg(feature = "octant")]
@@ -416,11 +865,23 @@ fn chart_request_without_octant_feature_returns_error() {
     assert_error(&response, "octant_unavailable");
 }
 
-#[cfg(feature = "jpl")]
+#[cfg(any(feature = "octant", feature = "jpl"))]
 fn local_octant_data_dir() -> Option<PathBuf> {
     let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let local = workspace_root.join("local-data/octant");
     local.is_dir().then_some(local)
+}
+
+#[cfg(feature = "octant")]
+fn local_octant_data_with(required: &[&str]) -> Option<PathBuf> {
+    let dir = local_octant_data_dir()?;
+    for name in required {
+        if !dir.join(name).is_file() {
+            eprintln!("skipping: local-data/octant does not contain {name}");
+            return None;
+        }
+    }
+    Some(dir)
 }
 
 #[cfg(feature = "jpl")]

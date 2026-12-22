@@ -5,7 +5,8 @@ use std::time::Instant;
 
 use genitura_core::{Body, DataError, EphemerisError, Error, InputError, JulianDate, Tdb};
 use genitura_ephemeris::{Accuracy, BarycentricState, Ephemeris};
-use genitura_octant::{MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
+use genitura_jpl::{JplEphemeris, NumericalSource};
+use genitura_octant::{BodyTheory, MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
 use octant::AU_KM;
 
 const PLANETARY_ENV: &str = "GENITURA_OCTANT_TEST_PLANETARY_DIR";
@@ -89,6 +90,26 @@ fn planetary_test_dir() -> Option<PathBuf> {
         }
     }
     Some(dir)
+}
+
+fn local_data_dir(required: &[&str]) -> Option<PathBuf> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../local-data/octant");
+    for file in required {
+        if !dir.join(file).is_file() {
+            eprintln!("skipping local-data test: {file} is not available in local-data/octant");
+            return None;
+        }
+    }
+    Some(dir)
+}
+
+fn find_inpop21a() -> Option<PathBuf> {
+    [
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../local-data/octant/inpop21a.octant"),
+        PathBuf::from("/tmp/opencode/inpop21a.octant"),
+    ]
+    .into_iter()
+    .find(|path| path.is_file())
 }
 
 fn vsop87_config() -> OctantConfig {
@@ -251,7 +272,7 @@ fn config_defaults_validation_and_accessors() {
     }
     assert_eq!(config.theory(Body::Sun), None);
     assert_eq!(config.theory(Body::Moon), None);
-    assert_eq!(config.moon_theory(), MoonTheory::ElpMpp02Llr);
+    assert_eq!(config.moon_theory(), Some(MoonTheory::ElpMpp02Llr));
     assert_eq!(MoonTheory::default(), MoonTheory::ElpMpp02Llr);
 
     for theory in [
@@ -260,13 +281,13 @@ fn config_defaults_validation_and_accessors() {
         MoonTheory::Elp2000,
     ] {
         let updated = config.clone().with_moon_theory(theory);
-        assert_eq!(updated.moon_theory(), theory);
+        assert_eq!(updated.moon_theory(), Some(theory));
         for body in ALL_BODIES {
             assert_eq!(updated.theory(body), config.theory(body));
         }
         let mut mutable = config.clone();
         mutable.set_moon_theory(theory);
-        assert_eq!(mutable.moon_theory(), theory);
+        assert_eq!(mutable.moon_theory(), Some(theory));
         assert_eq!(mutable, updated);
     }
 
@@ -503,7 +524,7 @@ fn open_reports_configured_vsop87_bodies_windows_and_info() {
 
     let info = ephemeris.info();
     assert_eq!(info.engine(), "octant");
-    assert_eq!(info.model(), "VSOP87E+configured Moon/planetary theories");
+    assert_eq!(info.model(), "VSOP87E+configured per-body theories");
     assert_eq!(info.revision(), None);
     assert_eq!(info.raw_frame(), "BarycentricEclipticJ2000");
     assert_eq!(info.raw_time_scale(), "TDB");
@@ -1353,7 +1374,7 @@ fn configured_theory_switching_and_pluto_containers_match_direct_octant() {
         OctantEphemeris::open_with_config(&data.path, &config).expect("open custom config");
     assert_eq!(
         ephemeris.info().model(),
-        "VSOP87E+configured Moon/planetary theories"
+        "VSOP87E+configured per-body theories"
     );
     assert_eq!(
         ephemeris.body_info(Body::Mars).expect("Mars").source(),
@@ -1530,7 +1551,7 @@ fn moon_theories_and_top2010_match_direct_octant() {
         OctantEphemeris::open_with_config(&data.path, &config).expect("open custom moon/TOP2010");
     assert_eq!(
         ephemeris.info().model(),
-        "VSOP87E+configured Moon/planetary theories"
+        "VSOP87E+configured per-body theories"
     );
     assert_eq!(
         ephemeris
@@ -1692,4 +1713,846 @@ fn timing_smoke() {
             batch / u32::try_from(times.len()).expect("fits")
         );
     }
+}
+
+#[test]
+fn body_theory_validation_and_adapters() {
+    let config = OctantConfig::default();
+    assert_eq!(config.body_theory(Body::Sun), Some(BodyTheory::Vsop87));
+    assert_eq!(
+        config.body_theory(Body::Moon),
+        Some(BodyTheory::ElpMpp02Llr)
+    );
+    for body in [Body::Mercury, Body::Venus, Body::Mars] {
+        assert_eq!(config.body_theory(body), Some(BodyTheory::Vsop2013));
+    }
+    for body in [
+        Body::Jupiter,
+        Body::Saturn,
+        Body::Uranus,
+        Body::Neptune,
+        Body::Pluto,
+    ] {
+        assert_eq!(config.body_theory(body), Some(BodyTheory::Top2013));
+    }
+
+    assert_eq!(BodyTheory::from(PlanetTheory::Vsop87), BodyTheory::Vsop87);
+    assert_eq!(
+        BodyTheory::from(PlanetTheory::Vsop2010),
+        BodyTheory::Vsop2010
+    );
+    assert_eq!(
+        BodyTheory::from(PlanetTheory::Vsop2013),
+        BodyTheory::Vsop2013
+    );
+    assert_eq!(BodyTheory::from(PlanetTheory::Top2013), BodyTheory::Top2013);
+    assert_eq!(BodyTheory::from(PlanetTheory::Top2010), BodyTheory::Top2010);
+    assert_eq!(
+        BodyTheory::from(MoonTheory::ElpMpp02Llr),
+        BodyTheory::ElpMpp02Llr
+    );
+    assert_eq!(
+        BodyTheory::from(MoonTheory::ElpMpp02De405),
+        BodyTheory::ElpMpp02De405
+    );
+    assert_eq!(BodyTheory::from(MoonTheory::Elp2000), BodyTheory::Elp2000);
+
+    let numerical = BodyTheory::Numerical(NumericalSource::De440s);
+    let allowed: Vec<(Body, Vec<BodyTheory>)> = vec![
+        (Body::Sun, vec![BodyTheory::Vsop87, numerical.clone()]),
+        (
+            Body::Moon,
+            vec![
+                BodyTheory::ElpMpp02Llr,
+                BodyTheory::ElpMpp02De405,
+                BodyTheory::Elp2000,
+                numerical.clone(),
+            ],
+        ),
+        (
+            Body::Mercury,
+            vec![
+                BodyTheory::Vsop87,
+                BodyTheory::Vsop2010,
+                BodyTheory::Vsop2013,
+                numerical.clone(),
+            ],
+        ),
+        (
+            Body::Venus,
+            vec![
+                BodyTheory::Vsop87,
+                BodyTheory::Vsop2010,
+                BodyTheory::Vsop2013,
+                numerical.clone(),
+            ],
+        ),
+        (
+            Body::Mars,
+            vec![
+                BodyTheory::Vsop87,
+                BodyTheory::Vsop2010,
+                BodyTheory::Vsop2013,
+                numerical.clone(),
+            ],
+        ),
+        (
+            Body::Jupiter,
+            vec![
+                BodyTheory::Vsop87,
+                BodyTheory::Vsop2010,
+                BodyTheory::Vsop2013,
+                BodyTheory::Top2013,
+                BodyTheory::Top2010,
+                numerical.clone(),
+            ],
+        ),
+        (
+            Body::Saturn,
+            vec![
+                BodyTheory::Vsop87,
+                BodyTheory::Vsop2010,
+                BodyTheory::Vsop2013,
+                BodyTheory::Top2013,
+                BodyTheory::Top2010,
+                numerical.clone(),
+            ],
+        ),
+        (
+            Body::Uranus,
+            vec![
+                BodyTheory::Vsop87,
+                BodyTheory::Vsop2010,
+                BodyTheory::Vsop2013,
+                BodyTheory::Top2013,
+                BodyTheory::Top2010,
+                numerical.clone(),
+            ],
+        ),
+        (
+            Body::Neptune,
+            vec![
+                BodyTheory::Vsop87,
+                BodyTheory::Vsop2010,
+                BodyTheory::Vsop2013,
+                BodyTheory::Top2013,
+                BodyTheory::Top2010,
+                numerical.clone(),
+            ],
+        ),
+        (
+            Body::Pluto,
+            vec![
+                BodyTheory::Vsop2010,
+                BodyTheory::Vsop2013,
+                BodyTheory::Top2013,
+                BodyTheory::Top2010,
+                numerical.clone(),
+            ],
+        ),
+    ];
+    for (body, theories) in allowed {
+        for theory in theories {
+            let updated = config
+                .clone()
+                .with_body_theory(body, theory.clone())
+                .expect("allowed body theory");
+            assert_eq!(updated.body_theory(body), Some(theory.clone()));
+            for other in ALL_BODIES {
+                if other != body {
+                    assert_eq!(updated.body_theory(other), config.body_theory(other));
+                }
+            }
+            let mut mutable = config.clone();
+            mutable
+                .set_body_theory(body, theory)
+                .expect("allowed set_body_theory");
+            assert_eq!(mutable, updated);
+        }
+    }
+
+    let invalid: Vec<(Body, BodyTheory)> = vec![
+        (Body::Sun, BodyTheory::Vsop2010),
+        (Body::Sun, BodyTheory::Vsop2013),
+        (Body::Sun, BodyTheory::Top2013),
+        (Body::Sun, BodyTheory::Elp2000),
+        (Body::Sun, BodyTheory::ElpMpp02Llr),
+        (Body::Moon, BodyTheory::Vsop87),
+        (Body::Moon, BodyTheory::Vsop2013),
+        (Body::Moon, BodyTheory::Top2013),
+        (Body::Moon, BodyTheory::Top2010),
+        (Body::Mercury, BodyTheory::Top2013),
+        (Body::Venus, BodyTheory::Top2010),
+        (Body::Mars, BodyTheory::Top2013),
+        (Body::Mars, BodyTheory::Elp2000),
+        (Body::Jupiter, BodyTheory::ElpMpp02De405),
+        (Body::Neptune, BodyTheory::Elp2000),
+        (Body::Pluto, BodyTheory::Vsop87),
+        (Body::Pluto, BodyTheory::ElpMpp02Llr),
+    ];
+    for (body, theory) in invalid {
+        let error = match config.clone().with_body_theory(body, theory.clone()) {
+            Ok(_) => panic!("expected invalid body theory {theory:?} for {body}"),
+            Err(error) => error,
+        };
+        assert!(matches!(
+            error,
+            Error::Input(InputError::InvalidValue {
+                field: "octant.theory",
+                ..
+            })
+        ));
+        let mut mutable = config.clone();
+        let error = match mutable.set_body_theory(body, theory) {
+            Ok(()) => panic!("expected invalid set_body_theory for {body}"),
+            Err(error) => error,
+        };
+        assert!(matches!(
+            error,
+            Error::Input(InputError::InvalidValue {
+                field: "octant.theory",
+                ..
+            })
+        ));
+        assert_eq!(
+            mutable, config,
+            "failed set_body_theory must not mutate config"
+        );
+    }
+
+    let mut numeric_config = config.clone();
+    numeric_config
+        .set_body_theory(Body::Mercury, BodyTheory::Numerical(NumericalSource::De440))
+        .expect("Mercury numerical");
+    assert_eq!(numeric_config.theory(Body::Mercury), None);
+    assert_eq!(
+        numeric_config.body_theory(Body::Mercury),
+        Some(BodyTheory::Numerical(NumericalSource::De440))
+    );
+    assert_eq!(numeric_config.moon_theory(), Some(MoonTheory::ElpMpp02Llr));
+    let restored_planet = numeric_config
+        .clone()
+        .with_theory(Body::Mercury, PlanetTheory::Vsop2010)
+        .expect("restore analytical planet theory");
+    assert_eq!(
+        restored_planet.theory(Body::Mercury),
+        Some(PlanetTheory::Vsop2010)
+    );
+    assert_eq!(
+        restored_planet.body_theory(Body::Mercury),
+        Some(BodyTheory::Vsop2010)
+    );
+
+    let numeric_moon = config
+        .clone()
+        .with_body_theory(Body::Moon, BodyTheory::Numerical(NumericalSource::De440s))
+        .expect("Moon numerical");
+    assert_eq!(numeric_moon.moon_theory(), None);
+    assert_eq!(numeric_moon.theory(Body::Moon), None);
+    assert_eq!(
+        numeric_moon.body_theory(Body::Moon),
+        Some(BodyTheory::Numerical(NumericalSource::De440s))
+    );
+    let restored_moon = numeric_moon.with_moon_theory(MoonTheory::Elp2000);
+    assert_eq!(restored_moon.moon_theory(), Some(MoonTheory::Elp2000));
+    assert_eq!(
+        restored_moon.body_theory(Body::Moon),
+        Some(BodyTheory::Elp2000)
+    );
+
+    let numeric_sun = config
+        .clone()
+        .with_body_theory(Body::Sun, BodyTheory::Numerical(NumericalSource::De440s))
+        .expect("Sun numerical");
+    assert_eq!(numeric_sun.theory(Body::Sun), None);
+    assert_eq!(
+        numeric_sun.body_theory(Body::Sun),
+        Some(BodyTheory::Numerical(NumericalSource::De440s))
+    );
+    assert_eq!(numeric_sun.moon_theory(), Some(MoonTheory::ElpMpp02Llr));
+
+    let excluded = config
+        .clone()
+        .without_body(Body::Pluto)
+        .expect("exclude Pluto");
+    assert_eq!(excluded.body_theory(Body::Pluto), None);
+    assert_eq!(excluded.theory(Body::Pluto), None);
+    let reenabled = excluded
+        .with_body_theory(Body::Pluto, BodyTheory::Top2010)
+        .expect("re-enable Pluto with TOP2010");
+    assert_eq!(
+        reenabled.body_theory(Body::Pluto),
+        Some(BodyTheory::Top2010)
+    );
+    assert_eq!(reenabled.theory(Body::Pluto), Some(PlanetTheory::Top2010));
+
+    assert_send_sync::<BodyTheory>();
+}
+
+#[test]
+fn mixed_body_theories_match_direct_octant() {
+    let Some(dir) = local_data_dir(&[
+        "vsop87e.octant",
+        "vsop2010.octant",
+        "vsop2013.octant",
+        "top2010.octant",
+        "top2013.octant",
+        "elpmpp02-de405.octant",
+    ]) else {
+        return;
+    };
+    let mut config = OctantConfig::default();
+    for (body, theory) in [
+        (Body::Sun, BodyTheory::Vsop87),
+        (Body::Moon, BodyTheory::ElpMpp02De405),
+        (Body::Mercury, BodyTheory::Vsop2010),
+        (Body::Venus, BodyTheory::Vsop2013),
+        (Body::Mars, BodyTheory::Vsop87),
+        (Body::Jupiter, BodyTheory::Top2010),
+        (Body::Saturn, BodyTheory::Top2013),
+        (Body::Uranus, BodyTheory::Vsop2013),
+        (Body::Neptune, BodyTheory::Top2013),
+        (Body::Pluto, BodyTheory::Top2010),
+    ] {
+        config
+            .set_body_theory(body, theory)
+            .expect("mixed body theory is allowed");
+    }
+    let ephemeris =
+        OctantEphemeris::open_with_config(&dir, &config).expect("open mixed configuration");
+    assert_eq!(
+        ephemeris.info().model(),
+        "VSOP87E+configured per-body theories"
+    );
+
+    let expected_sources: [(Body, &str); 10] = [
+        (Body::Sun, "VSOP87E"),
+        (Body::Moon, "ELP/MPP02 (DE405)"),
+        (Body::Mercury, "VSOP2010"),
+        (Body::Venus, "VSOP2013"),
+        (Body::Mars, "VSOP87E"),
+        (Body::Jupiter, "TOP2010"),
+        (Body::Saturn, "TOP2013"),
+        (Body::Uranus, "VSOP2013"),
+        (Body::Neptune, "TOP2013"),
+        (Body::Pluto, "TOP2010"),
+    ];
+    for (body, source) in expected_sources {
+        let info = ephemeris.body_info(body).expect("supported body");
+        assert_eq!(info.body(), body);
+        assert_eq!(info.source(), source);
+        assert_eq!(info.accuracy(), Accuracy::unspecified());
+    }
+
+    let root = octant::DataRoot::new(&dir).expect("data root");
+    let vsop_file = octant::vsop87::e::File::open(&root).expect("open vsop87e");
+    let vsop2010_file = octant::planetary::File::open(&root, octant::planetary::Theory::Vsop2010)
+        .expect("open vsop2010");
+    let vsop2013_file = octant::planetary::File::open(&root, octant::planetary::Theory::Vsop2013)
+        .expect("open vsop2013");
+    let top2010_file = octant::planetary::File::open(&root, octant::planetary::Theory::Top2010)
+        .expect("open top2010");
+    let top2013_file = octant::planetary::File::open(&root, octant::planetary::Theory::Top2013)
+        .expect("open top2013");
+    let moon_file = octant::elpmpp02::File::open_variant(&root, octant::elpmpp02::Variant::De405)
+        .expect("open elpmpp02 de405");
+    let vsop = vsop_file.dataset().expect("vsop87e dataset");
+    let vsop2010 = vsop2010_file.dataset().expect("vsop2010 dataset");
+    let vsop2013 = vsop2013_file.dataset().expect("vsop2013 dataset");
+    let top2010 = top2010_file.dataset().expect("top2010 dataset");
+    let top2013 = top2013_file.dataset().expect("top2013 dataset");
+    let moon = moon_file.dataset().expect("elpmpp02 de405 dataset");
+
+    let sun_window_raw = vsop
+        .container()
+        .body_validity(octant::vsop87::e::Body::Sun.body_id())
+        .expect("Sun window");
+    let earth_window_raw = vsop
+        .container()
+        .body_validity(octant::vsop87::e::Body::Earth.body_id())
+        .expect("Earth window");
+    let lunar_window_raw = moon.validity().expect("lunar window");
+
+    let mut expected_windows = Vec::new();
+    expected_windows.push((Body::Sun, sun_window_raw));
+    expected_windows.push((
+        Body::Moon,
+        (
+            lunar_window_raw.0.max(earth_window_raw.0),
+            lunar_window_raw.1.min(earth_window_raw.1),
+        ),
+    ));
+    let mars_window_raw = vsop
+        .container()
+        .body_validity(octant::vsop87::e::Body::Mars.body_id())
+        .expect("Mars VSOP87 window");
+    expected_windows.push((Body::Mars, mars_window_raw));
+    for (body, planetary_body) in [
+        (Body::Mercury, octant::planetary::Body::Mercury),
+        (Body::Venus, octant::planetary::Body::Venus),
+        (Body::Jupiter, octant::planetary::Body::Jupiter),
+        (Body::Saturn, octant::planetary::Body::Saturn),
+        (Body::Uranus, octant::planetary::Body::Uranus),
+        (Body::Neptune, octant::planetary::Body::Neptune),
+        (Body::Pluto, octant::planetary::Body::Pluto),
+    ] {
+        match body {
+            Body::Mercury => {
+                let raw = vsop2010.validity(planetary_body).expect("Mercury VSOP2010");
+                expected_windows.push((
+                    body,
+                    (raw.0.max(sun_window_raw.0), raw.1.min(sun_window_raw.1)),
+                ));
+            }
+            Body::Venus | Body::Uranus => {
+                let raw = vsop2013.validity(planetary_body).expect("VSOP2013 window");
+                expected_windows.push((
+                    body,
+                    (raw.0.max(sun_window_raw.0), raw.1.min(sun_window_raw.1)),
+                ));
+            }
+            Body::Jupiter | Body::Pluto => {
+                let raw = top2010.validity(planetary_body).expect("TOP2010 window");
+                expected_windows.push((
+                    body,
+                    (raw.0.max(sun_window_raw.0), raw.1.min(sun_window_raw.1)),
+                ));
+            }
+            Body::Saturn | Body::Neptune => {
+                let raw = top2013.validity(planetary_body).expect("TOP2013 window");
+                expected_windows.push((
+                    body,
+                    (raw.0.max(sun_window_raw.0), raw.1.min(sun_window_raw.1)),
+                ));
+            }
+            _ => panic!("unexpected planetary body"),
+        }
+    }
+    assert_eq!(expected_windows.len(), 10);
+    for (body, (start, end)) in expected_windows {
+        let validity = ephemeris.validity(body).expect("validity window");
+        assert_eq!(validity.start_tdb().to_jd(), start, "start for {body}");
+        assert_eq!(validity.end_tdb().to_jd(), end, "end for {body}");
+    }
+
+    let expected_state = |body: Body, jd: f64| -> BarycentricState {
+        let ot = octant_jd(jd);
+        let sun = octant_state_to_barycentric(
+            vsop.state(octant::vsop87::e::Body::Sun, ot)
+                .expect("direct Sun"),
+        );
+        match body {
+            Body::Sun => sun,
+            Body::Moon => {
+                let earth = octant_state_to_barycentric(
+                    vsop.state(octant::vsop87::e::Body::Earth, ot)
+                        .expect("direct Earth"),
+                );
+                let lunar = moon.state_cartesian(ot).expect("direct Moon");
+                let mp = lunar.position();
+                let mv = lunar.velocity();
+                let ep = earth.position_au();
+                let ev = earth.velocity_au_per_day();
+                BarycentricState::new(
+                    [
+                        ep[0] + mp[0] / AU_KM,
+                        ep[1] + mp[1] / AU_KM,
+                        ep[2] + mp[2] / AU_KM,
+                    ],
+                    [
+                        ev[0] + mv[0] / AU_KM,
+                        ev[1] + mv[1] / AU_KM,
+                        ev[2] + mv[2] / AU_KM,
+                    ],
+                )
+                .expect("finite Moon state")
+            }
+            Body::Mars => octant_state_to_barycentric(
+                vsop.state(octant::vsop87::e::Body::Mars, ot)
+                    .expect("direct Mars"),
+            ),
+            Body::Mercury => expected_planetary_state(
+                octant_state_to_barycentric(
+                    vsop2010
+                        .state(octant::planetary::Body::Mercury, ot)
+                        .expect("direct VSOP2010 Mercury"),
+                ),
+                sun,
+            ),
+            Body::Venus => expected_planetary_state(
+                octant_state_to_barycentric(
+                    vsop2013
+                        .state(octant::planetary::Body::Venus, ot)
+                        .expect("direct VSOP2013 Venus"),
+                ),
+                sun,
+            ),
+            Body::Uranus => expected_planetary_state(
+                octant_state_to_barycentric(
+                    vsop2013
+                        .state(octant::planetary::Body::Uranus, ot)
+                        .expect("direct VSOP2013 Uranus"),
+                ),
+                sun,
+            ),
+            Body::Jupiter => expected_planetary_state(
+                octant_state_to_barycentric(
+                    top2010
+                        .state(octant::planetary::Body::Jupiter, ot)
+                        .expect("direct TOP2010 Jupiter"),
+                ),
+                sun,
+            ),
+            Body::Pluto => expected_planetary_state(
+                octant_state_to_barycentric(
+                    top2010
+                        .state(octant::planetary::Body::Pluto, ot)
+                        .expect("direct TOP2010 Pluto"),
+                ),
+                sun,
+            ),
+            Body::Saturn => expected_planetary_state(
+                octant_state_to_barycentric(
+                    top2013
+                        .state(octant::planetary::Body::Saturn, ot)
+                        .expect("direct TOP2013 Saturn"),
+                ),
+                sun,
+            ),
+            Body::Neptune => expected_planetary_state(
+                octant_state_to_barycentric(
+                    top2013
+                        .state(octant::planetary::Body::Neptune, ot)
+                        .expect("direct TOP2013 Neptune"),
+                ),
+                sun,
+            ),
+            _ => panic!("unexpected body"),
+        }
+    };
+
+    for jd in [2_451_545.0, gregorian_jd(2024, 1, 1)] {
+        let time = genitura_jd(jd);
+        for body in ALL_BODIES {
+            let actual = ephemeris.state(body, time).expect("mixed state");
+            assert_close_state(actual, expected_state(body, jd));
+        }
+    }
+
+    let times = [
+        genitura_jd(2_451_545.0),
+        genitura_jd(gregorian_jd(2024, 1, 1)),
+    ];
+    let bodies = [
+        Body::Sun,
+        Body::Moon,
+        Body::Mercury,
+        Body::Venus,
+        Body::Mars,
+        Body::Jupiter,
+        Body::Saturn,
+        Body::Uranus,
+        Body::Neptune,
+        Body::Pluto,
+        Body::Moon,
+    ];
+    let width = bodies.len();
+    let mut matrix = vec![sentinel_state(); times.len() * width];
+    ephemeris
+        .states_for_bodies_into(&bodies, &times, &mut matrix)
+        .expect("mixed states_for_bodies_into");
+    for (time_index, &time) in times.iter().enumerate() {
+        for (body_index, &body) in bodies.iter().enumerate() {
+            let single = ephemeris.state(body, time).expect("single mixed state");
+            assert_close_state(matrix[time_index * width + body_index], single);
+        }
+        assert_eq!(
+            matrix[time_index * width + 1],
+            matrix[time_index * width + 10]
+        );
+    }
+    for body in [Body::Moon, Body::Mercury, Body::Pluto] {
+        let mut out = vec![sentinel_state(); times.len()];
+        ephemeris
+            .states_into(body, &times, &mut out)
+            .expect("mixed states_into");
+        for (index, &time) in times.iter().enumerate() {
+            assert_close_state(out[index], ephemeris.state(body, time).expect("single"));
+        }
+    }
+}
+
+#[test]
+fn numerical_per_body_theories_match_jpl_and_keep_analytical_defaults() {
+    let Some(dir) = local_data_dir(&[
+        "vsop87e.octant",
+        "vsop2013.octant",
+        "top2013.octant",
+        "de440s.octant",
+    ]) else {
+        return;
+    };
+    let mut config = OctantConfig::default();
+    config
+        .set_body_theory(Body::Sun, BodyTheory::Numerical(NumericalSource::De440s))
+        .expect("Sun DE440s");
+    config
+        .set_body_theory(Body::Moon, BodyTheory::Numerical(NumericalSource::De440s))
+        .expect("Moon DE440s");
+    config
+        .set_body_theory(
+            Body::Mars,
+            BodyTheory::Numerical(NumericalSource::Named("de440s.octant".to_owned())),
+        )
+        .expect("Mars named DE440s");
+    let ephemeris =
+        OctantEphemeris::open_with_config(&dir, &config).expect("open numerical configuration");
+    let direct = JplEphemeris::open_de440s(&dir).expect("open direct DE440s");
+
+    assert_eq!(
+        ephemeris.info().model(),
+        "VSOP87E+configured per-body theories"
+    );
+
+    let numerical_bodies = [Body::Sun, Body::Mars, Body::Moon];
+    for body in numerical_bodies {
+        let adapter_info = ephemeris.body_info(body).expect("numerical body info");
+        let direct_info = direct.body_info(body).expect("direct body info");
+        assert_eq!(adapter_info.source(), direct_info.source());
+        assert!(adapter_info.source().contains("DE440s"));
+        assert_eq!(adapter_info.validity(), direct_info.validity());
+    }
+    for body in [Body::Mercury, Body::Venus] {
+        assert_eq!(
+            ephemeris.body_info(body).expect("inner planet").source(),
+            "VSOP2013"
+        );
+    }
+    for body in [
+        Body::Jupiter,
+        Body::Saturn,
+        Body::Uranus,
+        Body::Neptune,
+        Body::Pluto,
+    ] {
+        assert_eq!(
+            ephemeris.body_info(body).expect("outer planet").source(),
+            "TOP2013"
+        );
+    }
+
+    let root = octant::DataRoot::new(&dir).expect("data root");
+    let vsop_file = octant::vsop87::e::File::open(&root).expect("open vsop87e");
+    let vsop2013_file = octant::planetary::File::open(&root, octant::planetary::Theory::Vsop2013)
+        .expect("open vsop2013");
+    let top2013_file = octant::planetary::File::open(&root, octant::planetary::Theory::Top2013)
+        .expect("open top2013");
+    let vsop = vsop_file.dataset().expect("vsop87e dataset");
+    let vsop2013 = vsop2013_file.dataset().expect("vsop2013 dataset");
+    let top2013 = top2013_file.dataset().expect("top2013 dataset");
+
+    let expected_analytical = |body: Body, jd: f64| -> BarycentricState {
+        let ot = octant_jd(jd);
+        let sun = octant_state_to_barycentric(
+            vsop.state(octant::vsop87::e::Body::Sun, ot)
+                .expect("direct VSOP87E Sun"),
+        );
+        match body {
+            Body::Mercury | Body::Venus => expected_planetary_state(
+                octant_state_to_barycentric(
+                    vsop2013
+                        .state(planetary_body(body).expect("planetary body"), ot)
+                        .expect("direct VSOP2013"),
+                ),
+                sun,
+            ),
+            Body::Jupiter | Body::Saturn | Body::Uranus | Body::Neptune | Body::Pluto => {
+                expected_planetary_state(
+                    octant_state_to_barycentric(
+                        top2013
+                            .state(planetary_body(body).expect("planetary body"), ot)
+                            .expect("direct TOP2013"),
+                    ),
+                    sun,
+                )
+            }
+            _ => panic!("unexpected analytical body"),
+        }
+    };
+
+    let jd = 2_451_545.0;
+    let time = genitura_jd(jd);
+    for body in ALL_BODIES {
+        let actual = ephemeris.state(body, time).expect("mixed numerical state");
+        let expected = if numerical_bodies.contains(&body) {
+            direct.state(body, time).expect("direct numerical state")
+        } else {
+            expected_analytical(body, jd)
+        };
+        assert_close_state(actual, expected);
+    }
+
+    let adapter_earth = ephemeris.earth_state(time).expect("adapter Earth");
+    let direct_earth = direct.earth_state(time).expect("direct DE440s Earth");
+    assert_close_state(adapter_earth, direct_earth);
+    let vsop_earth = octant_state_to_barycentric(
+        vsop.state(octant::vsop87::e::Body::Earth, octant_jd(jd))
+            .expect("VSOP87E Earth"),
+    );
+    let difference: f64 = adapter_earth
+        .position_au()
+        .into_iter()
+        .zip(vsop_earth.position_au())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f64::max);
+    assert!(
+        difference > 1e-10,
+        "numerical Moon must make earth_state use DE440s Earth"
+    );
+
+    let adapter_geocentric =
+        Ephemeris::moon_geocentric_state(&ephemeris, time).expect("adapter geocentric Moon");
+    let direct_geocentric =
+        Ephemeris::moon_geocentric_state(&direct, time).expect("direct geocentric Moon");
+    assert_close_state(adapter_geocentric, direct_geocentric);
+
+    let times = [time, genitura_jd(gregorian_jd(2024, 1, 1))];
+    for body in ALL_BODIES {
+        let mut out = vec![sentinel_state(); times.len()];
+        ephemeris
+            .states_into(body, &times, &mut out)
+            .expect("numerical states_into");
+        for (index, &single_time) in times.iter().enumerate() {
+            let single = ephemeris
+                .state(body, single_time)
+                .expect("single numerical state");
+            assert_close_state(out[index], single);
+        }
+    }
+    let bodies = [
+        Body::Sun,
+        Body::Moon,
+        Body::Mars,
+        Body::Mercury,
+        Body::Pluto,
+        Body::Mars,
+        Body::Moon,
+    ];
+    let width = bodies.len();
+    let mut matrix = vec![sentinel_state(); times.len() * width];
+    ephemeris
+        .states_for_bodies_into(&bodies, &times, &mut matrix)
+        .expect("numerical states_for_bodies_into");
+    for (time_index, &single_time) in times.iter().enumerate() {
+        for (body_index, &body) in bodies.iter().enumerate() {
+            let single = ephemeris
+                .state(body, single_time)
+                .expect("single state for matrix");
+            assert_close_state(matrix[time_index * width + body_index], single);
+        }
+        assert_eq!(
+            matrix[time_index * width + 2],
+            matrix[time_index * width + 5]
+        );
+        assert_eq!(
+            matrix[time_index * width + 1],
+            matrix[time_index * width + 6]
+        );
+    }
+}
+
+#[test]
+fn missing_numerical_source_reports_not_found() {
+    let data = TestDataDir::with_standard("missing-numerical");
+    let mut config = OctantConfig::default();
+    for body in [
+        Body::Mercury,
+        Body::Venus,
+        Body::Mars,
+        Body::Jupiter,
+        Body::Saturn,
+        Body::Uranus,
+        Body::Neptune,
+    ] {
+        config
+            .set_theory(body, PlanetTheory::Vsop87)
+            .expect("VSOP87 allowed");
+    }
+    config.set_without_body(Body::Pluto).expect("exclude Pluto");
+    config
+        .set_body_theory(Body::Moon, BodyTheory::Numerical(NumericalSource::De440s))
+        .expect("Moon DE440s");
+    let error = expect_open_err(OctantEphemeris::open_with_config(&data.path, &config));
+    assert!(matches!(
+        &error,
+        Error::Data(DataError::NotFound { file }) if file == "de440s.octant"
+    ));
+
+    let mut named_config = config.clone();
+    named_config
+        .set_body_theory(
+            Body::Sun,
+            BodyTheory::Numerical(NumericalSource::Named("custom.octant".to_owned())),
+        )
+        .expect("Sun named source");
+    let error = expect_open_err(OctantEphemeris::open_with_config(&data.path, &named_config));
+    assert!(matches!(&error, Error::Data(DataError::NotFound { .. })));
+}
+
+#[test]
+fn numerical_inpop21a_when_available() {
+    let Some(inpop_path) = find_inpop21a() else {
+        eprintln!("skipping INPOP21a test: inpop21a.octant is not available");
+        return;
+    };
+    let data = TestDataDir::with_standard("numeric-inpop21a");
+    fs::copy(&inpop_path, data.path.join("inpop21a.octant")).expect("copy inpop21a container");
+
+    let mut config = OctantConfig::default();
+    for body in [
+        Body::Mercury,
+        Body::Venus,
+        Body::Mars,
+        Body::Jupiter,
+        Body::Saturn,
+        Body::Uranus,
+        Body::Neptune,
+    ] {
+        config
+            .set_theory(body, PlanetTheory::Vsop87)
+            .expect("VSOP87 allowed");
+    }
+    config.set_without_body(Body::Pluto).expect("exclude Pluto");
+    config
+        .set_body_theory(Body::Sun, BodyTheory::Numerical(NumericalSource::Inpop21a))
+        .expect("Sun INPOP21a");
+    config
+        .set_body_theory(Body::Moon, BodyTheory::Numerical(NumericalSource::Inpop21a))
+        .expect("Moon INPOP21a");
+    let ephemeris = OctantEphemeris::open_with_config(&data.path, &config)
+        .expect("open INPOP21a configuration");
+    let direct = JplEphemeris::open_inpop21a(&data.path).expect("open direct INPOP21a");
+    for body in [Body::Sun, Body::Moon] {
+        let adapter_info = ephemeris.body_info(body).expect("INPOP21a body info");
+        let direct_info = direct.body_info(body).expect("direct INPOP21a body info");
+        assert_eq!(adapter_info.source(), direct_info.source());
+        assert_eq!(adapter_info.validity(), direct_info.validity());
+    }
+    let time = genitura_jd(2_451_545.0);
+    for body in [Body::Sun, Body::Moon] {
+        assert_close_state(
+            ephemeris.state(body, time).expect("INPOP21a state"),
+            direct.state(body, time).expect("direct INPOP21a state"),
+        );
+    }
+    assert_close_state(
+        ephemeris.earth_state(time).expect("INPOP21a Earth"),
+        direct.earth_state(time).expect("direct INPOP21a Earth"),
+    );
+    assert_close_state(
+        Ephemeris::moon_geocentric_state(&ephemeris, time).expect("INPOP21a geocentric Moon"),
+        Ephemeris::moon_geocentric_state(&direct, time).expect("direct INPOP21a geocentric Moon"),
+    );
+    assert!(ephemeris.supports(Body::Mars));
+    assert!(ephemeris.state(Body::Mars, time).is_ok());
 }

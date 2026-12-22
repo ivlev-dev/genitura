@@ -11,10 +11,11 @@
 //! [`heliocentric_position`], [`heliocentric_positions`], [`HeliocentricFrame`],
 //! [`HeliocentricPosition`], [`astro`]),
 //! адаптер Octant v5
-//! ([`octant`], [`OctantEphemeris`], [`OctantConfig`], [`MoonTheory`],
-//! [`PlanetTheory`] под фичей `octant`: по умолчанию Луна — ELP/MPP02 (LLR),
-//! планеты — VSOP2013/TOP2013; опционально ELP2000-82B, DE405 и
-//! VSOP2010/TOP2010), численный backend JPL DE/INPOP21a/EPM2021(H) под фичей
+//! ([`octant`], [`OctantEphemeris`], [`OctantConfig`], [`BodyTheory`],
+//! [`MoonTheory`], [`PlanetTheory`] под фичей `octant`: по умолчанию
+//! Солнце — VSOP87E, Луна — ELP/MPP02 (LLR), планеты — VSOP2013/TOP2013;
+//! для каждого тела доступна произвольная аналитическая теория или численный
+//! источник), численный backend JPL DE/INPOP21a/EPM2021(H) под фичей
 //! `jpl` (`jpl`, `JplEphemeris`), айанамши ([`ayanamsha_value`],
 //! [`mean_ayanamsha_value`]) и
 //! таблицы ([`decan_at`], [`term_at`], [`sabian_degree`], `SabianDegree`,
@@ -215,8 +216,10 @@ pub use genitura_jpl::{
     DEFAULT_FILE_NAME, EPM2021_FILE_NAME, EPM2021H_FILE_NAME, INPOP21A_FILE_NAME, JplEphemeris,
     NumericalEphemeris, NumericalSource,
 };
+#[cfg(all(feature = "octant", not(feature = "jpl")))]
+pub use genitura_octant::NumericalSource;
 #[cfg(feature = "octant")]
-pub use genitura_octant::{MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
+pub use genitura_octant::{BodyTheory, MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
 pub use genitura_predictive::{
     ApplyingState, CompositeChart, CompositeOptions, DEFAULT_RETURN_TOLERANCE_SECONDS,
     DirectedChart, DirectionAspect, DirectionKey, DirectionMode, HouseOverlay,
@@ -543,8 +546,12 @@ pub mod octant {
     //! доступны [`MoonTheory::ElpMpp02De405`] (`elpmpp02-de405.octant`),
     //! [`MoonTheory::Elp2000`] (`elp82b.octant`), [`PlanetTheory::Vsop2010`]
     //! (`vsop2010.octant`) и [`PlanetTheory::Top2010`] (`top2010.octant`).
-    //! Обязательные файлы дефолта: `vsop87e.octant`, `elpmpp02-llr.octant`,
-    //! `vsop2013.octant`, `top2013.octant`.
+    //! Для каждого из десяти тел можно выбрать произвольную теорию через
+    //! [`BodyTheory`] (`OctantConfig::with_body_theory`/`set_body_theory`),
+    //! включая численные источники `NumericalSource` (DE440/DE440s/…,
+    //! INPOP21a, EPM2021(H), named `.octant`). Обязательные файлы дефолта:
+    //! `vsop87e.octant`, `elpmpp02-llr.octant`, `vsop2013.octant`,
+    //! `top2013.octant`.
     //!
     //! # Пример
     //!
@@ -578,7 +585,9 @@ pub mod octant {
     //! assert!(chart.position(ChartPoint::Body(Body::Sun)).is_some());
     //! assert_eq!(chart.houses().system(), HouseSystem::Placidus);
     //! ```
-    pub use genitura_octant::{MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
+    pub use genitura_octant::{
+        BodyTheory, MoonTheory, NumericalSource, OctantConfig, OctantEphemeris, PlanetTheory,
+    };
 }
 
 /// Численный эфемеридный backend JPL DE / INPOP21a / EPM2021(H) (фича `jpl`).
@@ -597,6 +606,8 @@ pub mod jpl {
 
 /// Часто используемые типы и трейты.
 pub mod prelude {
+    #[cfg(all(feature = "octant", not(feature = "jpl")))]
+    pub use crate::NumericalSource;
     pub use crate::{
         ABHIJIT_END_DEGREES, ABHIJIT_START_DEGREES, ArudhaLongitudePadas, ArudhaOptions,
         ArudhaPadas, AvasthaDignity, AvasthaFriendship, AvasthaOptions, AvasthaPriority, Avasthas,
@@ -670,6 +681,8 @@ pub mod prelude {
         chara_dasha, gochara, shodhana, shodhana_from_chart, shodhya_pinda, shodhya_pindas,
         vimshottari_dasha, yogini_dasha,
     };
+    #[cfg(feature = "octant")]
+    pub use crate::{BodyTheory, MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
     pub use crate::{
         DEFAULT_ORB_BINOVILE_DEG, DEFAULT_ORB_BIQUINTILE_DEG, DEFAULT_ORB_CONJUNCTION_DEG,
         DEFAULT_ORB_DECILE_DEG, DEFAULT_ORB_NOVILE_DEG, DEFAULT_ORB_OPPOSITION_DEG,
@@ -681,6 +694,4 @@ pub mod prelude {
     };
     #[cfg(feature = "jpl")]
     pub use crate::{JplEphemeris, NumericalEphemeris, NumericalSource};
-    #[cfg(feature = "octant")]
-    pub use crate::{MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
 }

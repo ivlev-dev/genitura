@@ -69,9 +69,10 @@ v0.2/v0.3 — этапы разработки; API доступен под мо�
   ΔT с источником и оценкой неопределённости.
 - **Эфемериды:** трейт `Ephemeris` (барицентрические состояния в эклиптике
   J2000, AU и AU/сутки, TDB) и адаптер `OctantEphemeris` (Octant v5) с
-  выбором лунной (`MoonTheory`, по умолчанию ELP/MPP02 LLR) и планетарной
-  теории для каждой планеты; опциональный численный backend `JplEphemeris`
-  (JPL DE440/DE440s/DE441/DE442, INPOP21a, EPM2021/EPM2021H) под фичей `jpl`.
+  единым per-body выбором теорий (`BodyTheory`) для Солнца, Луны и каждой
+  планеты, включая численные источники; опциональный отдельный численный
+  backend `JplEphemeris` (JPL DE440/DE440s/DE441/DE442, INPOP21a,
+  EPM2021/EPM2021H) под фичей `jpl`.
 - **Астрономический слой:** frame bias IAU 2006, прецессия IAU 2006 (P03),
   нутация IAU 2000B, истинная наклонность, световое время, специально-
   релятивистская аберрация, гео-/топоцентрика WGS84, звёздное время
@@ -129,6 +130,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p genitura --features serde,parallel,jpl --all-targets -- -D warnings
 cargo test -p genitura --features jpl --test extensions_v7
 cargo test -p genitura --test extensions_v8
+cargo test -p genitura --features serde,jpl --test extensions_v9
 cargo test -p genitura-jpl
 GENITURA_TEST_DATA_DIR="$PWD/local-data/octant" cargo test --workspace
 cargo test --doc -p genitura
@@ -1380,16 +1382,16 @@ println!(
 
 | Файл | Когда обязателен | Что содержит |
 |---|---|---|
-| `vsop87e.octant` | всегда | Солнце, Земля и планеты при `PlanetTheory::Vsop87` |
-| `elpmpp02-llr.octant` | по умолчанию (`MoonTheory::ElpMpp02Llr`) | геоцентрическая Луна ELP/MPP02 с калибровкой LLR |
-| `vsop2013.octant` | при теориях `Vsop2013` (в конфигурации по умолчанию — Меркурий, Венера, Марс) | гелиоцентрические планеты VSOP2013 |
-| `top2013.octant` | при теориях `Top2013` (в конфигурации по умолчанию — Юпитер–Плутон) | гелиоцентрические Юпитер–Плутон TOP2013 |
-| `elpmpp02-de405.octant` | только при `MoonTheory::ElpMpp02De405` | геоцентрическая Луна ELP/MPP02 (DE405) |
-| `elp82b.octant` | только при `MoonTheory::Elp2000` | геоцентрическая Луна ELP2000-82B |
-| `vsop2010.octant` | только если планете явно назначена `PlanetTheory::Vsop2010` | гелиоцентрические планеты VSOP2010 |
-| `top2010.octant` | только если планете явно назначена `PlanetTheory::Top2010` (Юпитер–Плутон) | гелиоцентрические Юпитер–Плутон TOP2010 |
-| `jpl_de.octant`, `de440s.octant`, `de440.octant`, `de441.octant`, `de442s.octant`, `de442.octant` | для `JplEphemeris` (фича `jpl`) | JPL DE (SPK в контейнере `OCTNUM4`) |
-| `inpop21a.octant`, `epm2021.octant`, `epm2021h.octant` | для `JplEphemeris` (фича `jpl`) | INPOP21a / EPM2021 / EPM2021H |
+| `vsop87e.octant` | всегда | Солнце, Земля и планеты при `BodyTheory::Vsop87` |
+| `elpmpp02-llr.octant` | по умолчанию для Луны (`BodyTheory::ElpMpp02Llr` / `MoonTheory::ElpMpp02Llr`) | геоцентрическая Луна ELP/MPP02 с калибровкой LLR |
+| `vsop2013.octant` | если хотя бы одна планета выбрала `Vsop2013` (в конфигурации по умолчанию — Меркурий, Венера, Марс) | гелиоцентрические планеты VSOP2013 |
+| `top2013.octant` | если хотя бы одна планета выбрала `Top2013` (в конфигурации по умолчанию — Юпитер–Плутон) | гелиоцентрические Юпитер–Плутон TOP2013 |
+| `elpmpp02-de405.octant` | только при аналитической Луне `ElpMpp02De405` | геоцентрическая Луна ELP/MPP02 (DE405) |
+| `elp82b.octant` | только при аналитической Луне `Elp2000` | геоцентрическая Луна ELP2000-82B |
+| `vsop2010.octant` | только если хотя бы одна планета выбрала `Vsop2010` | гелиоцентрические планеты VSOP2010 |
+| `top2010.octant` | только если хотя бы одна планета (Юпитер–Плутон) выбрала `Top2010` | гелиоцентрические Юпитер–Плутон TOP2010 |
+| `jpl_de.octant`, `de440s.octant`, `de440.octant`, `de441.octant`, `de442s.octant`, `de442.octant` | для `JplEphemeris` (фича `jpl`) или численного `BodyTheory::Numerical` | JPL DE (SPK в контейнере `OCTNUM4`) |
+| `inpop21a.octant`, `epm2021.octant`, `epm2021h.octant` | для `JplEphemeris` (фича `jpl`) или численного `BodyTheory::Numerical` | INPOP21a / EPM2021 / EPM2021H |
 
 Требования к каталогу:
 
@@ -1452,24 +1454,74 @@ Terms of Use ИПА РАН (научное использование с атр�
 производные контейнеры не перелицензируются под `MIT OR Apache-2.0`; полные
 тезисы — в [NOTICE](NOTICE) и `vendor/octant/docs/licenses.md`.
 
-## Выбор теорий Луны и планет
+## Выбор теорий
 
-Типы `OctantConfig`, `MoonTheory` и `PlanetTheory` доступны под фичей
-`octant` (по умолчанию). Правила:
+Под фичей `octant` (по умолчанию) типы `OctantConfig`, `BodyTheory`,
+`MoonTheory` и `PlanetTheory` доступны в корне, `prelude` и модуле
+`genitura::octant`. `BodyTheory` — единый выбор теории для любого из десяти
+тел (Солнце, Луна, планеты), включая аналитические теории Octant и численные
+источники `BodyTheory::Numerical(NumericalSource)`:
 
-| Тело | По умолчанию | Допустимые теории | Файл контейнера |
+| Тело | По умолчанию | Допустимые `BodyTheory` | Контейнеры |
 |---|---|---|---|
-| Солнце, Земля | VSOP87E | не конфигурируются | `vsop87e.octant` |
-| Луна | ELP/MPP02 (LLR) | `MoonTheory::{ElpMpp02Llr, ElpMpp02De405, Elp2000}` | `elpmpp02-llr.octant` / `elpmpp02-de405.octant` / `elp82b.octant` |
-| Меркурий, Венера, Марс | VSOP2013 | `Vsop87`, `Vsop2010`, `Vsop2013` (не `Top2010`/`Top2013`) | по теории |
-| Юпитер, Сатурн, Уран, Нептун | TOP2013 | `Vsop87`, `Vsop2010`, `Vsop2013`, `Top2013`, `Top2010` | по теории |
-| Плутон | TOP2013 | `Vsop2010`, `Vsop2013`, `Top2013`, `Top2010` (не `Vsop87`) | `vsop2013.octant` / `vsop2010.octant` / `top2013.octant` / `top2010.octant` |
+| Солнце | `Vsop87` (VSOP87E) | `Vsop87`, `Numerical(_)` | `vsop87e.octant` |
+| Луна | `ElpMpp02Llr` | `ElpMpp02Llr`, `ElpMpp02De405`, `Elp2000`, `Numerical(_)` | `elpmpp02-llr.octant` / `elpmpp02-de405.octant` / `elp82b.octant` |
+| Меркурий, Венера, Марс | `Vsop2013` | `Vsop87`, `Vsop2010`, `Vsop2013`, `Numerical(_)` | по выбранной теории |
+| Юпитер, Сатурн, Уран, Нептун | `Top2013` | `Vsop87`, `Vsop2010`, `Vsop2013`, `Top2010`, `Top2013`, `Numerical(_)` | по выбранной теории |
+| Плутон | `Top2013` | `Vsop2010`, `Vsop2013`, `Top2010`, `Top2013`, `Numerical(_)` (не `Vsop87`) | по выбранной теории |
 
-Загружаются только контейнеры, нужные выбранной конфигурации; если планета
-исключена через `OctantConfig::without_body`, её контейнер не требуется и
-тело не поддерживается движком. Чтобы работать только с `vsop87e.octant` и
-`elp82b.octant` (без IMCCE-контейнеров), выберите старую лунную теорию,
-назначьте планетам `Vsop87` и исключите Плутон:
+Недопустимая пара «тело — теория» (например, Луна + `Vsop2013`, Марс +
+`Top2013`, Солнце + `ElpMpp02Llr`, Плутон + `Vsop87`) отклоняется
+`OctantConfig::with_body_theory`/`set_body_theory` с `Error::Input`
+(`field = "octant.theory"`). Методы конфигурации:
+`with_body_theory`, `set_body_theory`, `body_theory`, `with_moon_theory`,
+`set_moon_theory`, `moon_theory` (возвращает `Option<MoonTheory>`: `None`
+для численной или отключённой Луны), `with_theory`, `set_theory`, `theory`
+(аналитическая планетарная теория или `None`), `without_body`. Установка
+теории для ранее исключённой планеты снова включает её.
+
+Пример смешанного аналитического выбора:
+
+```rust
+use genitura::prelude::*;
+
+let config = OctantConfig::default()
+    .with_body_theory(Body::Moon, BodyTheory::ElpMpp02De405)?
+    .with_body_theory(Body::Mercury, BodyTheory::Vsop2010)?
+    .with_body_theory(Body::Mars, BodyTheory::Vsop87)?
+    .with_body_theory(Body::Jupiter, BodyTheory::Top2010)?
+    .with_body_theory(Body::Pluto, BodyTheory::Top2010)?;
+assert_eq!(config.body_theory(Body::Moon), Some(BodyTheory::ElpMpp02De405));
+assert_eq!(config.moon_theory(), Some(MoonTheory::ElpMpp02De405));
+let ephemeris = OctantEphemeris::open_with_config("local-data/octant", &config)?;
+```
+
+Пример per-body численного источника (требует фичи `jpl` для реэкспорта
+`NumericalSource` через `genitura::prelude`; сам вариант
+`BodyTheory::Numerical` присутствует в `genitura-octant` всегда):
+
+```rust
+use genitura::prelude::*;
+
+let config = OctantConfig::default()
+    .with_body_theory(Body::Sun, BodyTheory::Numerical(NumericalSource::De440s))?
+    .with_body_theory(Body::Moon, BodyTheory::Numerical(NumericalSource::De440s))?
+    .with_body_theory(Body::Mars, BodyTheory::Numerical(NumericalSource::De440s))?
+    .with_body_theory(Body::Mercury, BodyTheory::Vsop2013)?
+    .with_body_theory(Body::Jupiter, BodyTheory::Top2013)?;
+let ephemeris = OctantEphemeris::open_with_config("local-data/octant", &config)?;
+```
+
+Загружаются только контейнеры, нужные итоговой конфигурации: всегда
+`vsop87e.octant`; лунный контейнер — только при аналитической Луне;
+`vsop2010`/`vsop2013`/`top2010`/`top2013` — только если хотя бы одно тело
+выбрало соответствующую теорию; численные источники — по одному
+`JplEphemeris` на уникальное имя файла (поэтому одинаковый `De440s` для
+Солнца, Луны и Марса открывается один раз). Исключённая через
+`without_body` планета контейнеров не требует и движком не поддерживается.
+Чтобы работать только с `vsop87e.octant` и `elp82b.octant` (без
+IMCCE-контейнеров), выберите старую лунную теорию, назначьте планетам
+`Vsop87` и исключите Плутон:
 
 ```rust
 use genitura::prelude::*;
@@ -1487,12 +1539,23 @@ let config = OctantConfig::default()
 let ephemeris = OctantEphemeris::open_with_config("local-data/octant", &config)?;
 ```
 
-Другие переключатели: `MoonTheory::ElpMpp02De405` требует
-`elpmpp02-de405.octant`; `PlanetTheory::Top2010` допустим для
-Юпитера–Плутона и требует `top2010.octant`; `PlanetTheory::Vsop2010`
-требует `vsop2010.octant`. Методы конфигурации: `with_moon_theory`,
-`set_moon_theory`, `moon_theory`, `with_theory`, `set_theory`, `theory`,
-`without_body`.
+При численной Луне (`BodyTheory::Numerical(_)` для `Body::Moon`)
+`OctantEphemeris::earth_state` и `moon_geocentric_state` делегируются
+выбранному численному источнику (`JplEphemeris::earth_state` /
+`moon_geocentric_state`), включая его окно валидности. При аналитической
+Луне `earth_state` берётся из VSOP87E, а `moon_geocentric_state` — из
+выбранной лунной теории (`ElpMpp02Llr`/`ElpMpp02De405`/`Elp2000`).
+
+Строки модели в `chart.provenance().engine().model()`:
+
+- дефолтная конфигурация: `VSOP87E+ELP/MPP02(LLR) + VSOP2013 (Mercury..Mars) + TOP2013 (Jupiter..Pluto)`;
+- любая настроенная/смешанная конфигурация (включая per-body численные
+  источники): `VSOP87E+configured per-body theories`.
+
+Лунные `MoonTheory` и планетарные `PlanetTheory` сохранены как удобные
+legacy-обёртки (`From<MoonTheory>`/`From<PlanetTheory>` для `BodyTheory`);
+`PlanetTheory::Top2010` допустим для Юпитера–Плутона и требует
+`top2010.octant`, `PlanetTheory::Vsop2010` требует `vsop2010.octant`.
 
 ### Численный backend JPL DE / INPOP21a / EPM2021(H) (фича `jpl`)
 
@@ -1715,7 +1778,7 @@ assert!(exported.contains("\"schema_version\":1"));
 | Фича | По умолчанию | Действие |
 |---|---|---|
 | `std` | да | Обязательна; без неё — `compile_error!` в каждом крейте. |
-| `octant` | да | Подключает `genitura-octant` (Octant v5) и типы `OctantEphemeris`, `OctantConfig`, `MoonTheory`, `PlanetTheory` (включая `Top2010`). Без неё можно работать с собственным `Ephemeris`. |
+| `octant` | да | Подключает `genitura-octant` (Octant v5) и типы `OctantEphemeris`, `OctantConfig`, `BodyTheory`, `MoonTheory`, `PlanetTheory` (включая `Top2010` и `BodyTheory::Numerical`). Без неё можно работать с собственным `Ephemeris`. |
 | `jpl` | нет | Подключает `genitura-jpl`: `JplEphemeris`/`NumericalEphemeris`, `NumericalSource` и константы имён контейнеров (JPL DE440/DE440s/DE441/DE442, INPOP21a, EPM2021/EPM2021H) в корне, `prelude` и `genitura::jpl`. Новых сторонних runtime-зависимостей, кроме вендорного Octant, нет; данные не входят. |
 | `simd` | да | Компилирует x86_64 SIMD-ядра и runtime-dispatch (AVX2+FMA → SSE4.1 → SSE2 → scalar). |
 | `force-scalar` | нет | Заставляет наши ядра выбирать scalar; SIMD-код остаётся скомпилированным. Внутренний SIMD Octant при этом не отключается. |
@@ -1723,8 +1786,10 @@ assert!(exported.contains("\"schema_version\":1"));
 | `serde` | нет | Опциональная `serde` (derive) с валидирующей десериализацией для типов `genitura-core`, `genitura-time`, `genitura-chart`, `genitura-astro`, `genitura-vedic` и `genitura-predictive`; пробрасывается из фасада во все эти крейты. Ошибки и `Ephemeris`/`OctantEphemeris`/`JplEphemeris` не сериализуются (см. ниже). |
 
 `jpl` — опциональная фича, **не включённая по умолчанию**; включается
-явно (`--features jpl`). Типы `MoonTheory`, `PlanetTheory`, `JplEphemeris`,
-`NumericalEphemeris` и `NumericalSource` не реализуют serde. Дефолтная
+явно (`--features jpl`). Типы `BodyTheory`, `MoonTheory`, `PlanetTheory`,
+`JplEphemeris`, `NumericalEphemeris` и `NumericalSource` не реализуют serde.
+(Вариант `BodyTheory::Numerical` доступен уже под фичей `octant`, но
+реэкспорт имени `NumericalSource` в фасаде — под фичей `jpl`.) Дефолтная
 конфигурация Octant требует v5-контейнеры `vsop87e.octant`,
 `elpmpp02-llr.octant`, `vsop2013.octant`, `top2013.octant`; для `jpl`
 нужен хотя бы один численный контейнер (`jpl_de.octant`, `de440s.octant`,
@@ -1885,16 +1950,39 @@ angles, positions, houses, aspects, warnings, provenance}` (поле
   `genitura_string_free(char *)`. Запрос и ответ — JSON со
   `schema_version = 1` (`birth` — `BirthData` serde-схема `genitura`,
   `data_dir`, необязательные `options`, `use_vsop87_for_all_planets`,
-  `exclude_bodies`, `planet_theories`, `moon_theory`,
+  `exclude_bodies`, `planet_theories`, `moon_theory`, `theories`,
   `numerical`); неизвестные поля отклоняются (`deny_unknown_fields`).
+- **Per-body выбор (`theories`):** необязательный объект
+  `Body → теория` (`"Sun"`, `"Moon"`, `"Mercury"`, …, `"Pluto"`). Значения:
+  аналитические `"vsop87"`, `"vsop2010"`, `"vsop2013"`, `"top2010"`,
+  `"top2013"`; лунные `"elpmpp02_llr"`, `"elpmpp02_de405"`, `"elp2000"`;
+  численные `"jpl_de"`, `"de440s"`, `"de440"`, `"de441"`, `"de442s"`,
+  `"de442"`, `"inpop21a"`, `"epm2021"`, `"epm2021h"` и
+  `"named:<file.octant>"` (одиночное `.octant`-имя без `/`, `\`, NUL, `..`,
+  окончательная проверка в `JplEphemeris::open_named`). Неизвестное
+  тело/значение, неверный тип, лишние поля, несовместимая пара (например,
+  Moon + `vsop2013`, Mars + `top2013`, Sun + `elpmpp02_llr`, Pluto +
+  `vsop87`) и недопустимое `named:`-имя (`named:../evil`) →
+  `invalid_request` со стабильным сообщением без эха введённых значений;
+  валидное, но отсутствующее `named:`-имя → `data_error` (без эха путей).
+  `"theories": {}` допустим. Порядок применения: `OctantConfig::default()`
+  → `use_vsop87_for_all_planets` → `planet_theories` → `moon_theory` →
+  `exclude_bodies` → `theories` (последний слой; тело, исключённое
+  `exclude_bodies`, снова включается, если указано в `theories`). С
+  top-level `numerical` непустой `theories` запрещён (`invalid_request`).
+  Численные значения в `theories` (включая `named:`) работают при фиче
+  `octant` даже без FFI-фичи `jpl` (адаптер `OctantEphemeris` включает
+  численную поддержку), а top-level `numerical` по-прежнему требует фичу
+  `jpl` (`jpl_unavailable`). Валидный непустой `theories` без фичи `octant`
+  → `octant_unavailable` (после валидации JSON).
 - **Octant-режим** (запрос без `numerical`): `moon_theory`
   (`"elpmpp02_llr"` по умолчанию, `"elpmpp02_de405"` или `"elp2000"`;
   неизвестное значение — `invalid_request`), `planet_theories`
-  (`"vsop87"`, `"vsop2010"`, `"vsop2013"`, `"top2013"`), `exclude_bodies`,
-  `use_vsop87_for_all_planets`. Дефолтный запрос требует v5-файлы
-  `vsop87e.octant`, `elpmpp02-llr.octant`, `vsop2013.octant`,
-  `top2013.octant`; для vendor-данных без `local-data` используйте
-  `"moon_theory": "elp2000"`.
+  (`"vsop87"`, `"vsop2010"`, `"vsop2013"`, `"top2013"`, `"top2010"`),
+  `exclude_bodies`, `use_vsop87_for_all_planets`, `theories`. Дефолтный
+  запрос требует v5-файлы `vsop87e.octant`, `elpmpp02-llr.octant`,
+  `vsop2013.octant`, `top2013.octant`; для vendor-данных без `local-data`
+  используйте `"moon_theory": "elp2000"` (или per-body `theories`).
 - **Численный режим (`numerical`):**
   `"numerical": {"source": "<source>", "file": "<name>"?}` выбирает
   `JplEphemeris` (численный `.octant`-контейнер) вместо Octant. Допустимые
@@ -1905,14 +1993,48 @@ angles, positions, houses, aspects, warnings, provenance}` (поле
   `source`; пустое/недопустимое имя, неизвестный `source` и лишнее поле —
   `invalid_request`. Поля Octant-конфигурации
   (`use_vsop87_for_all_planets`, `exclude_bodies`, `planet_theories`,
-  `moon_theory`) при наличии `numerical` должны отсутствовать или быть
-  пустыми/`false`; конфликт → `invalid_request`. Если фича `jpl` выключена,
-  запрос с `numerical` возвращает `jpl_unavailable`; если выключена
-  `octant`, запрос без `numerical` возвращает `octant_unavailable`.
-  Контейнеры проверяются по SHA-256; отсутствие/повреждение →
-  `data_error` (сообщение без путей).
+  `moon_theory`, непустой `theories`) при наличии `numerical` должны
+  отсутствовать или быть пустыми/`false`/`{}`; конфликт → `invalid_request`.
+  Если фича `jpl` выключена, запрос с `numerical` возвращает
+  `jpl_unavailable`; если выключена `octant`, запрос без `numerical`
+  возвращает `octant_unavailable`. Контейнеры проверяются по SHA-256;
+  отсутствие/повреждение → `data_error` (сообщение без путей).
 
 Примеры запросов:
+
+```json
+{
+  "schema_version": 1,
+  "birth": { "...": "BirthData JSON" },
+  "data_dir": "/path/to/local-data/octant",
+  "theories": {
+    "Sun": "vsop87",
+    "Moon": "elpmpp02_de405",
+    "Mercury": "vsop2010",
+    "Mars": "vsop87",
+    "Jupiter": "top2010",
+    "Saturn": "top2013",
+    "Uranus": "vsop2013",
+    "Neptune": "top2013",
+    "Pluto": "top2010"
+  }
+}
+```
+
+```json
+{
+  "schema_version": 1,
+  "birth": { "...": "BirthData JSON" },
+  "data_dir": "/path/to/local-data/octant",
+  "theories": {
+    "Sun": "de440s",
+    "Moon": "de440s",
+    "Mars": "named:de440s.octant",
+    "Mercury": "vsop2013",
+    "Jupiter": "top2013"
+  }
+}
+```
 
 ```json
 {
@@ -1973,13 +2095,16 @@ cargo test -p genitura-ffi --no-default-features --features octant
 ```
 
   `default = ["octant", "jpl"]`: фича `octant` включает адаптер
-  `OctantEphemeris`, фича `jpl` — численный backend `JplEphemeris`. Запрос
-  без `numerical` считается по контейнерам Octant, с `numerical` — по
-  численному контейнеру. С `--no-default-features` (оба адаптера выключены)
-  `genitura_version()` и валидация JSON работают, запрос с `numerical`
-  возвращает `jpl_unavailable`, без `numerical` — `octant_unavailable` после
-  проверки `data_dir`. Тесты с реальными контейнерами аккуратно
-  пропускаются, если нужных файлов нет (CI без `local-data` проходит).
+  `OctantEphemeris` (и численную поддержку per-body через `theories`), фича
+  `jpl` — отдельный численный backend `JplEphemeris` (top-level
+  `numerical`). Запрос без `numerical` считается по контейнерам Octant, с
+  `numerical` — по численному контейнеру. С `--no-default-features` (оба
+  адаптера выключены) `genitura_version()` и валидация JSON работают, запрос
+  с `numerical` без конфликтов возвращает `jpl_unavailable`, без
+  `numerical` — `octant_unavailable` после проверки `data_dir`; конфликт
+  `numerical` с Octant-полями (включая непустой `theories`) — всегда
+  `invalid_request`. Тесты с реальными контейнерами аккуратно пропускаются,
+  если нужных файлов нет (CI без `local-data` проходит).
 
 ### WASM (`wasm32-unknown-unknown`)
 
@@ -2005,9 +2130,10 @@ C FFI-обёртка `genitura-ffi` предназначена только дл
 `genitura --features serde,parallel,jpl`), `test` (матрица `default`, `serde`,
 `parallel`, `no-default`, `force-scalar`, `jpl` — проверка
 `genitura --features jpl` и `--no-default-features --features std,jpl`, тесты
-`genitura-jpl`, `extensions_v7`, `extensions_v8` и `properties` с `jpl` /
-`serde,jpl`), `ffi` (тесты default и `--no-default-features`, сборка
-библиотек), `wasm` (две проверки
+`genitura-jpl`, `extensions_v7`, `extensions_v8`, `extensions_v9` и
+`properties` с `jpl` / `serde,jpl`), `ffi` (тесты default,
+`--no-default-features`, `--no-default-features --features octant` и
+`--no-default-features --features jpl`, сборка библиотек), `wasm` (две проверки
 `wasm32-unknown-unknown`: `std` и `std,serde`), `msrv` (`1.85.0`) и `docs`
 (`RUSTDOCFLAGS="-D warnings"`). Локальный аналог —
 `scripts/check-feature-matrix.sh` (включает FFI, `jpl` и WASM-проверки; если
@@ -2064,8 +2190,12 @@ target `wasm32-unknown-unknown` или тулчейн `1.85.0` не устано
 - **Теории и точность положений:** целевой класс — единицы угловых секунд.
   Для Солнца и планет по умолчанию используются VSOP87E (Солнце/Земля),
   VSOP2013 (Меркурий–Марс) и TOP2013 (Юпитер–Плутон); Луна по умолчанию —
-  **ELP/MPP02 (LLR)** (`elpmpp02-llr.octant`, `MoonTheory::ElpMpp02Llr`);
-  ELP2000-82B доступна опционально (`MoonTheory::Elp2000`). Актуальная
+  **ELP/MPP02 (LLR)** (`elpmpp02-llr.octant`, `MoonTheory::ElpMpp02Llr` /
+  `BodyTheory::ElpMpp02Llr`); ELP2000-82B доступна опционально
+  (`MoonTheory::Elp2000`). Через `BodyTheory` любое из 10 тел можно
+  переключить на другую допустимую аналитическую теорию или численный
+  источник (DE/INPOP/EPM/`named`), включая смешанный per-body выбор; см.
+  раздел «Выбор теорий». Актуальная
   калибровка нового дефолта против `JplEphemeris`/DE440
   ([accuracy-de440.md](docs/calibration/accuracy-de440.md) §0, 20 дат
   1600–2400, D7 без гравитационного отклонения): по Луне ELP/MPP02 (LLR)
@@ -2468,8 +2598,9 @@ cargo test -p genitura --features serde --test extensions_v6
 cargo test -p genitura --test shadbala
 cargo test -p genitura --features serde --test shadbala
 
-# Octant v5 (MoonTheory/Top2010) и численный backend jpl (DE440s — если есть
-# local-data/octant/de440s.octant; иначе сценарий пропускается).
+# Octant v5 (BodyTheory/MoonTheory/Top2010) и численный backend jpl
+# (DE440s — если есть local-data/octant/de440s.octant; иначе сценарий
+# пропускается). Эталонные запросы FFI с `"theories"` — в crates/genitura-ffi/README.md.
 cargo test -p genitura --test extensions_v7
 cargo test -p genitura --features jpl --test extensions_v7
 cargo test -p genitura-jpl
@@ -2481,6 +2612,13 @@ cargo test -p genitura --test extensions_v8
 cargo test -p genitura --features serde --test extensions_v8
 cargo test -p genitura --features jpl --test extensions_v8
 cargo test -p genitura --features serde,jpl --test extensions_v8
+
+# Per-body выбор теорий (BodyTheory) и численные per-body источники
+# (open/body_info с local-data/octant; без данных сценарий пропускается).
+cargo test -p genitura --test extensions_v9
+cargo test -p genitura --features serde --test extensions_v9
+cargo test -p genitura --features jpl --test extensions_v9
+cargo test -p genitura --features serde,jpl --test extensions_v9
 
 # FFI и WASM-проверки.
 cargo test -p genitura-ffi
@@ -2523,17 +2661,19 @@ GENITURA_OCTANT_TEST_PLANETARY_DIR="$PWD/local-data/octant" \
 адаптера. Тесты `genitura-vedic`/`genitura-predictive` и интеграционные
 тесты фасада `vedic_*`, `predictive*`, `selena`, `sabian`, `lilith`,
 `lots`, `minor_aspects`, `heliocentric`, `shadbala`, `extensions_v4`,
-`extensions_v5`, `extensions_v6`, `extensions_v7`, `extensions_v8`
-используют встроенные числовые фикстуры, синтетический `Ephemeris` и/или
-копируют контейнеры из `vendor/octant` во временный каталог; от `local-data`
-они не зависят (в `extensions_v7` и `genitura-jpl` реальные численные
-сценарии аккуратно пропускаются при отсутствии локальных контейнеров).
+`extensions_v5`, `extensions_v6`, `extensions_v7`, `extensions_v8`,
+`extensions_v9` используют встроенные числовые фикстуры, синтетический
+`Ephemeris` и/или копируют контейнеры из `vendor/octant` во временный
+каталог; от `local-data` они не зависят (в `extensions_v7`,
+`extensions_v9` и `genitura-jpl` реальные сценарии с per-body численными
+источниками аккуратно пропускаются при отсутствии локальных контейнеров).
 FFI-тесты копируют vendor-данные (`vsop87e.octant` + `elp82b.octant`) во
 временный каталог и явно выбирают `"moon_theory": "elp2000"`; тесты
-дефолтного ELP/MPP02 и численных backend'ов (`de440s`, `de440`, `jpl_de`,
-`inpop21a`) работают только при наличии нужных контейнеров
-(`GENITURA_TEST_DATA_DIR`/`local-data`, `GENITURA_TEST_INPOP21A_DIR`) и иначе
-пропускаются, поэтому CI job FFI проходит без `local-data`.
+дефолтного ELP/MPP02, смешанных `"theories"`, `named:` и численных
+backend'ов (`de440s`, `de440`, `jpl_de`, `inpop21a`) работают только при
+наличии нужных контейнеров (`GENITURA_TEST_DATA_DIR`/`local-data`,
+`GENITURA_TEST_INPOP21A_DIR`, `/tmp/opencode`) и иначе пропускаются, поэтому
+CI job FFI проходит без `local-data`.
 
 Property-тесты фасада (`crates/genitura/tests/properties.rs`) запускают
 `proptest` со случайными входами, фиксированным seed (`RngSeed::Fixed`) и без

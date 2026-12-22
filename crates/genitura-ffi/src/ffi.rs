@@ -15,9 +15,11 @@ use serde_json::Value;
 #[cfg(any(feature = "octant", feature = "jpl"))]
 use genitura::Error;
 #[cfg(feature = "jpl")]
-use genitura::{JplEphemeris, NumericalSource};
+use genitura::JplEphemeris;
 #[cfg(feature = "octant")]
-use genitura::{MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
+use genitura::{BodyTheory, MoonTheory, OctantConfig, OctantEphemeris, PlanetTheory};
+#[cfg(any(feature = "octant", feature = "jpl"))]
+use genitura_jpl::NumericalSource;
 
 const SCHEMA_VERSION: u32 = 1;
 
@@ -32,6 +34,7 @@ enum TheoryName {
     Vsop2010,
     Vsop2013,
     Top2013,
+    Top2010,
 }
 
 #[cfg(feature = "octant")]
@@ -42,8 +45,38 @@ impl TheoryName {
             Self::Vsop2010 => PlanetTheory::Vsop2010,
             Self::Vsop2013 => PlanetTheory::Vsop2013,
             Self::Top2013 => PlanetTheory::Top2013,
+            Self::Top2010 => PlanetTheory::Top2010,
         }
     }
+}
+
+/// Синтаксически разобранная теория из поля `theories`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum TheorySpec {
+    Vsop87,
+    Vsop2010,
+    Vsop2013,
+    Top2013,
+    Top2010,
+    ElpMpp02Llr,
+    ElpMpp02De405,
+    Elp2000,
+    Numerical(NumericalSpec),
+}
+
+/// Синтаксически разобранный численный источник из поля `theories`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum NumericalSpec {
+    JplDe,
+    De440,
+    De440s,
+    De441,
+    De442,
+    De442s,
+    Inpop21a,
+    Epm2021,
+    Epm2021h,
+    Named(String),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -245,8 +278,132 @@ fn build_response(request_json: *const c_char) -> Result<String, ResponseError> 
     build_response_from_str(text)
 }
 
+fn parse_body_name(name: &str) -> Option<Body> {
+    match name {
+        "Sun" => Some(Body::Sun),
+        "Moon" => Some(Body::Moon),
+        "Mercury" => Some(Body::Mercury),
+        "Venus" => Some(Body::Venus),
+        "Mars" => Some(Body::Mars),
+        "Jupiter" => Some(Body::Jupiter),
+        "Saturn" => Some(Body::Saturn),
+        "Uranus" => Some(Body::Uranus),
+        "Neptune" => Some(Body::Neptune),
+        "Pluto" => Some(Body::Pluto),
+        _ => None,
+    }
+}
+
+fn is_valid_named_file(name: &str) -> bool {
+    if name.is_empty() || name.contains('\0') || name.contains('/') || name.contains('\\') {
+        return false;
+    }
+    let path = Path::new(name);
+    let mut components = path.components();
+    match (components.next(), components.next()) {
+        (Some(std::path::Component::Normal(_)), None) => {}
+        _ => return false,
+    }
+    path.extension().and_then(|extension| extension.to_str()) == Some("octant")
+}
+
+fn parse_theory_spec(name: &str) -> Result<TheorySpec, ResponseError> {
+    let spec = match name {
+        "vsop87" => TheorySpec::Vsop87,
+        "vsop2010" => TheorySpec::Vsop2010,
+        "vsop2013" => TheorySpec::Vsop2013,
+        "top2010" => TheorySpec::Top2010,
+        "top2013" => TheorySpec::Top2013,
+        "elpmpp02_llr" => TheorySpec::ElpMpp02Llr,
+        "elpmpp02_de405" => TheorySpec::ElpMpp02De405,
+        "elp2000" => TheorySpec::Elp2000,
+        "jpl_de" => TheorySpec::Numerical(NumericalSpec::JplDe),
+        "de440s" => TheorySpec::Numerical(NumericalSpec::De440s),
+        "de440" => TheorySpec::Numerical(NumericalSpec::De440),
+        "de441" => TheorySpec::Numerical(NumericalSpec::De441),
+        "de442s" => TheorySpec::Numerical(NumericalSpec::De442s),
+        "de442" => TheorySpec::Numerical(NumericalSpec::De442),
+        "inpop21a" => TheorySpec::Numerical(NumericalSpec::Inpop21a),
+        "epm2021" => TheorySpec::Numerical(NumericalSpec::Epm2021),
+        "epm2021h" => TheorySpec::Numerical(NumericalSpec::Epm2021h),
+        _ => {
+            let Some(file) = name.strip_prefix("named:") else {
+                return Err(invalid_request(
+                    "`theories` contains an unknown theory name",
+                ));
+            };
+            if !is_valid_named_file(file) {
+                return Err(invalid_request(
+                    "`theories` contains an invalid `named:` file name",
+                ));
+            }
+            TheorySpec::Numerical(NumericalSpec::Named(file.to_owned()))
+        }
+    };
+    Ok(spec)
+}
+
+fn validate_theory_for_body(body: Body, theory: &TheorySpec) -> Result<(), ResponseError> {
+    let allowed = matches!(theory, TheorySpec::Numerical(_))
+        || match body {
+            Body::Sun => matches!(theory, TheorySpec::Vsop87),
+            Body::Moon => matches!(
+                theory,
+                TheorySpec::ElpMpp02Llr | TheorySpec::ElpMpp02De405 | TheorySpec::Elp2000
+            ),
+            Body::Mercury | Body::Venus | Body::Mars => matches!(
+                theory,
+                TheorySpec::Vsop87 | TheorySpec::Vsop2010 | TheorySpec::Vsop2013
+            ),
+            Body::Jupiter | Body::Saturn | Body::Uranus | Body::Neptune => matches!(
+                theory,
+                TheorySpec::Vsop87
+                    | TheorySpec::Vsop2010
+                    | TheorySpec::Vsop2013
+                    | TheorySpec::Top2010
+                    | TheorySpec::Top2013
+            ),
+            Body::Pluto => matches!(
+                theory,
+                TheorySpec::Vsop2010
+                    | TheorySpec::Vsop2013
+                    | TheorySpec::Top2010
+                    | TheorySpec::Top2013
+            ),
+            _ => false,
+        };
+    if allowed {
+        Ok(())
+    } else {
+        Err(invalid_request(
+            "`theories` contains a theory that is not supported for the specified body",
+        ))
+    }
+}
+
+fn parse_theories_request(value: &Value) -> Result<Vec<(Body, TheorySpec)>, ResponseError> {
+    let Some(object) = value.as_object() else {
+        return Err(invalid_request("`theories` must be a JSON object"));
+    };
+    let mut entries = Vec::with_capacity(object.len());
+    for (body_name, raw_theory) in object {
+        let Some(body) = parse_body_name(body_name) else {
+            return Err(invalid_request("`theories` contains an unknown body name"));
+        };
+        let Some(theory_name) = raw_theory.as_str() else {
+            return Err(invalid_request(
+                "`theories` values must be theory name strings",
+            ));
+        };
+        let theory = parse_theory_spec(theory_name)?;
+        validate_theory_for_body(body, &theory)?;
+        entries.push((body, theory));
+    }
+    Ok(entries)
+}
+
 fn build_response_from_str(text: &str) -> Result<String, ResponseError> {
-    let value: Value = serde_json::from_str(text)
+    let mut value: Value = serde_json::from_str(text)
         .map_err(|error| ResponseError::new("invalid_json", format!("invalid JSON: {error}")))?;
     let Some(object) = value.as_object() else {
         return Err(invalid_request("request must be a JSON object"));
@@ -268,8 +425,17 @@ fn build_response_from_str(text: &str) -> Result<String, ResponseError> {
             }
         },
     }
-    let request: Request = serde_json::from_value(value)
-        .map_err(|error| invalid_request(format!("invalid request: {error}")))?;
+    let theories = match object.get("theories") {
+        Some(raw) => parse_theories_request(raw)?,
+        None => Vec::new(),
+    };
+    if let Some(object) = value.as_object_mut() {
+        object.remove("theories");
+    }
+    let request: Request = serde_json::from_value(value).map_err(|_| {
+        // Сообщение стабильно и не эхоит имена полей/значения из запроса.
+        invalid_request("invalid request: request does not match the JSON schema")
+    })?;
     if request.schema_version != SCHEMA_VERSION {
         return Err(ResponseError::new(
             "unsupported_schema_version",
@@ -289,7 +455,7 @@ fn build_response_from_str(text: &str) -> Result<String, ResponseError> {
                 "data_dir is required to compute a chart",
             )
         })?;
-    let chart = compute_chart(&request, data_dir)?;
+    let chart = compute_chart(&request, &theories, data_dir)?;
     let response = SuccessResponse {
         schema_version: SCHEMA_VERSION,
         ok: true,
@@ -304,27 +470,30 @@ fn build_response_from_str(text: &str) -> Result<String, ResponseError> {
     })
 }
 
-fn compute_chart(request: &Request, data_dir: &Path) -> Result<NatalChart, ResponseError> {
+fn compute_chart(
+    request: &Request,
+    theories: &[(Body, TheorySpec)],
+    data_dir: &Path,
+) -> Result<NatalChart, ResponseError> {
     let options = request.options.clone().unwrap_or_default();
     if let Some(numerical) = &request.numerical {
-        #[cfg(feature = "jpl")]
-        if has_octant_configuration(request) {
+        if has_octant_configuration(request, theories) {
             return Err(invalid_request(
                 "`numerical` cannot be combined with Octant-specific fields \
-                 (use_vsop87_for_all_planets, exclude_bodies, planet_theories, moon_theory)",
+                 (use_vsop87_for_all_planets, exclude_bodies, planet_theories, moon_theory, theories)",
             ));
         }
         return compute_numerical_chart(request, numerical, data_dir, &options);
     }
-    compute_octant_chart(request, data_dir, &options)
+    compute_octant_chart(request, theories, data_dir, &options)
 }
 
-#[cfg(feature = "jpl")]
-fn has_octant_configuration(request: &Request) -> bool {
+fn has_octant_configuration(request: &Request, theories: &[(Body, TheorySpec)]) -> bool {
     request.use_vsop87_for_all_planets
         || !request.exclude_bodies.is_empty()
         || !request.planet_theories.is_empty()
         || request.moon_theory.is_some()
+        || !theories.is_empty()
 }
 
 #[cfg(feature = "jpl")]
@@ -403,8 +572,35 @@ fn map_jpl_open_error(error: Error) -> ResponseError {
 }
 
 #[cfg(feature = "octant")]
+fn spec_to_body_theory(spec: &TheorySpec) -> BodyTheory {
+    match spec {
+        TheorySpec::Vsop87 => BodyTheory::Vsop87,
+        TheorySpec::Vsop2010 => BodyTheory::Vsop2010,
+        TheorySpec::Vsop2013 => BodyTheory::Vsop2013,
+        TheorySpec::Top2013 => BodyTheory::Top2013,
+        TheorySpec::Top2010 => BodyTheory::Top2010,
+        TheorySpec::ElpMpp02Llr => BodyTheory::ElpMpp02Llr,
+        TheorySpec::ElpMpp02De405 => BodyTheory::ElpMpp02De405,
+        TheorySpec::Elp2000 => BodyTheory::Elp2000,
+        TheorySpec::Numerical(kind) => BodyTheory::Numerical(match kind {
+            NumericalSpec::JplDe => NumericalSource::JplDe,
+            NumericalSpec::De440 => NumericalSource::De440,
+            NumericalSpec::De440s => NumericalSource::De440s,
+            NumericalSpec::De441 => NumericalSource::De441,
+            NumericalSpec::De442 => NumericalSource::De442,
+            NumericalSpec::De442s => NumericalSource::De442s,
+            NumericalSpec::Inpop21a => NumericalSource::Inpop21a,
+            NumericalSpec::Epm2021 => NumericalSource::Epm2021,
+            NumericalSpec::Epm2021h => NumericalSource::Epm2021h,
+            NumericalSpec::Named(file) => NumericalSource::Named(file.clone()),
+        }),
+    }
+}
+
+#[cfg(feature = "octant")]
 fn compute_octant_chart(
     request: &Request,
+    theories: &[(Body, TheorySpec)],
     data_dir: &Path,
     options: &ChartOptions,
 ) -> Result<NatalChart, ResponseError> {
@@ -437,12 +633,19 @@ fn compute_octant_chart(
     for &body in &request.exclude_bodies {
         config.set_without_body(body).map_err(map_config_error)?;
     }
+    for (body, theory) in theories {
+        config
+            .set_body_theory(*body, spec_to_body_theory(theory))
+            .map_err(map_config_error)?;
+    }
 
-    let ephemeris = OctantEphemeris::open_with_config(data_dir, &config).map_err(|error| {
-        // Display у Error не содержит путь data_dir (адаптер Octant
-        // санитизирует ошибки загрузки данных).
-        ResponseError::new("data_error", error.to_string())
-    })?;
+    let ephemeris =
+        OctantEphemeris::open_with_config(data_dir, &config).map_err(|error| match error {
+            Error::Input(_) => invalid_request("invalid Octant configuration"),
+            // Display у Error не содержит путь data_dir (адаптер Octant
+            // санитизирует ошибки загрузки данных).
+            other => ResponseError::new("data_error", other.to_string()),
+        })?;
     NatalChart::compute(&ephemeris, &request.birth, options)
         .map_err(|error| ResponseError::new("calculation_error", error.to_string()))
 }
@@ -450,6 +653,7 @@ fn compute_octant_chart(
 #[cfg(not(feature = "octant"))]
 fn compute_octant_chart(
     _request: &Request,
+    _theories: &[(Body, TheorySpec)],
     _data_dir: &Path,
     _options: &ChartOptions,
 ) -> Result<NatalChart, ResponseError> {

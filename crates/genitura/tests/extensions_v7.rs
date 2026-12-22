@@ -11,12 +11,15 @@
 #[cfg(feature = "octant")]
 mod octant_theories {
     use genitura::prelude::*;
-    use genitura::{InputError, MoonTheory, OctantConfig, PlanetTheory};
+    use genitura::{BodyTheory, InputError, MoonTheory, OctantConfig, PlanetTheory};
 
     fn assert_type<T>() {}
 
     #[test]
     fn moon_and_planet_theories_are_exported_with_expected_defaults() {
+        assert_type::<genitura::BodyTheory>();
+        assert_type::<genitura::prelude::BodyTheory>();
+        assert_type::<genitura::octant::BodyTheory>();
         assert_type::<genitura::MoonTheory>();
         assert_type::<genitura::prelude::MoonTheory>();
         assert_type::<genitura::octant::MoonTheory>();
@@ -47,7 +50,12 @@ mod octant_theories {
         assert!(planet_theories.contains(&PlanetTheory::Top2010));
 
         let default = OctantConfig::default();
-        assert_eq!(default.moon_theory(), MoonTheory::ElpMpp02Llr);
+        assert_eq!(default.moon_theory(), Some(MoonTheory::ElpMpp02Llr));
+        assert_eq!(default.body_theory(Body::Sun), Some(BodyTheory::Vsop87));
+        assert_eq!(
+            default.body_theory(Body::Moon),
+            Some(BodyTheory::ElpMpp02Llr)
+        );
         assert_eq!(default.theory(Body::Sun), None);
         assert_eq!(default.theory(Body::Moon), None);
         for body in [Body::Mercury, Body::Venus, Body::Mars] {
@@ -64,9 +72,31 @@ mod octant_theories {
         }
 
         let mut configured = default.clone().with_moon_theory(MoonTheory::ElpMpp02De405);
-        assert_eq!(configured.moon_theory(), MoonTheory::ElpMpp02De405);
+        assert_eq!(configured.moon_theory(), Some(MoonTheory::ElpMpp02De405));
         configured.set_moon_theory(MoonTheory::Elp2000);
-        assert_eq!(configured.moon_theory(), MoonTheory::Elp2000);
+        assert_eq!(configured.moon_theory(), Some(MoonTheory::Elp2000));
+
+        let with_theory = OctantConfig::default()
+            .with_body_theory(Body::Sun, BodyTheory::Vsop87)
+            .expect("Sun VSOP87")
+            .with_body_theory(Body::Moon, BodyTheory::Elp2000)
+            .expect("Moon ELP2000");
+        assert_eq!(with_theory.body_theory(Body::Sun), Some(BodyTheory::Vsop87));
+        assert_eq!(
+            with_theory.body_theory(Body::Moon),
+            Some(BodyTheory::Elp2000)
+        );
+        assert_eq!(with_theory.moon_theory(), Some(MoonTheory::Elp2000));
+
+        let invalid_moon = OctantConfig::default()
+            .with_body_theory(Body::Moon, BodyTheory::Vsop2013)
+            .expect_err("VSOP2013 is unavailable for the Moon");
+        match invalid_moon {
+            Error::Input(InputError::InvalidValue { field, .. }) => {
+                assert_eq!(field, "octant.theory");
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
 
         let top2010 = OctantConfig::default()
             .with_theory(Body::Jupiter, PlanetTheory::Top2010)

@@ -16,17 +16,23 @@ cargo test -p genitura-ffi --no-default-features --features octant
 
 * `default = ["octant", "jpl"]` — включает адаптер `OctantEphemeris`
   (`octant`) и численный backend `JplEphemeris` (`jpl`). Запрос без
-  `"numerical"` считается по контейнерам Octant, запрос с `"numerical"` — по
+  `"numerical"` считается по контейнерам Octant (в том числе с per-body
+  численными теориями в `"theories"`), запрос с `"numerical"` — по
   численному контейнеру `.octant` (JPL DE / INPOP21a / EPM2021).
 * `--no-default-features --features jpl` — только численный backend; запросы
-  без `"numerical"` возвращают `octant_unavailable`.
-* `--no-default-features --features octant` — только Octant; запросы с
-  `"numerical"` возвращают `jpl_unavailable`.
+  без `"numerical"` (включая валидные `"theories"`) возвращают
+  `octant_unavailable`.
+* `--no-default-features --features octant` — только Octant; он включает
+  встроенную численную поддержку `genitura-octant` (`genitura-jpl`), поэтому
+  численные значения в `"theories"` (DE/INPOP/EPM/`named:`) работают и без
+  фичи `jpl`; top-level `"numerical"` по-прежнему возвращает
+  `jpl_unavailable`.
 * `--no-default-features` — сборка без обоих адаптеров. `genitura_version()`
   и валидация JSON работают; запрос с `"numerical"` возвращает
   `jpl_unavailable`, без `"numerical"` — `octant_unavailable` (после проверки
-  наличия `data_dir`). Этот режим полезен для проверки ABI без эфемеридного
-  движка.
+  наличия `data_dir`). Конфликт `numerical` с Octant-полями (включая
+  непустой `"theories"`) отклоняется как `invalid_request` независимо от
+  фич. Этот режим полезен для проверки ABI без эфемеридного движка.
 
 Заголовок: [`include/genitura.h`](include/genitura.h).
 
@@ -79,12 +85,23 @@ void genitura_string_free(char *ptr);
     "Jupiter": "top2013"
   },
   "moon_theory": "elpmpp02_llr",
+  "theories": {
+    "Sun": "vsop87",
+    "Moon": "elpmpp02_de405",
+    "Mercury": "vsop2010",
+    "Jupiter": "top2010",
+    "Mars": "de440s",
+    "Venus": "named:de440s.octant"
+  },
   "numerical": {
     "source": "de440s",
     "file": "de440s.octant"
   }
 }
 ```
+
+`theories` и `numerical` одновременно не используются: при наличии
+`numerical` непустой `theories` запрещён (см. ниже).
 
 Поля:
 
@@ -96,24 +113,31 @@ void genitura_string_free(char *ptr);
 | `options` | нет | `ChartOptions` в serde-схеме `genitura`; по умолчанию `ChartOptions::default()`. |
 | `use_vsop87_for_all_planets` | нет | `true` — выбрать теорию `vsop87` для Mercury, Venus, Mars, Jupiter, Saturn, Uranus, Neptune. По умолчанию `false`. |
 | `exclude_bodies` | нет | Массив имён `Body` (`"Sun"`, `"Moon"`, `"Mercury"`, …, `"Pluto"`), исключаемых из конфигурации Octant. |
-| `planet_theories` | нет | Объект `Body → теория`: `"vsop87"`, `"vsop2010"`, `"vsop2013"`, `"top2013"`. |
-| `moon_theory` | нет | Лунная теория: `"elpmpp02_llr"` (по умолчанию), `"elpmpp02_de405"`, `"elp2000"`; применяется через `OctantConfig::with_moon_theory`. Неизвестное значение → `invalid_request`. |
+| `planet_theories` | нет | Объект `Body → теория`: `"vsop87"`, `"vsop2010"`, `"vsop2013"`, `"top2013"`, `"top2010"` (legacy-слой; переопределяется `theories`). |
+| `moon_theory` | нет | Лунная теория: `"elpmpp02_llr"` (по умолчанию), `"elpmpp02_de405"`, `"elp2000"`; применяется через `OctantConfig::with_moon_theory` и переопределяется `theories`. Неизвестное значение → `invalid_request`. |
+| `theories` | нет | Объект `Body → теория` для произвольного per-body выбора (Солнце, Луна, планеты). Полный список значений и правила — в разделе «Per-body выбор теорий (`theories`)». |
 | `numerical` | нет | Объект `{"source": "<source>", "file": "<name>"?}` — выбрать численный backend вместо Octant. Поля: `source` (обязательно, строка из списка ниже) и `file` (только для `source: "named"`). Неизвестные поля внутри объекта запрещены. |
 
-Неизвестные поля верхнего уровня запрещены (`deny_unknown_fields`).
+Неизвестные поля верхнего уровня запрещены (`deny_unknown_fields`). Ошибки
+разбора запроса возвращаются как `invalid_request` со стабильными
+сообщениями, не эхоящими значения/имена полей из запроса; пути `data_dir` и
+сырые имена `named:`-файлов не эхотятся.
 
 ### Выбор backend'а
 
 **Без `numerical`** используется Octant (`OctantEphemeris::open_with_config`);
 порядок применения конфигурации:
 
-1. `OctantConfig::default()` (Moon — `elpmpp02_llr`, Mercury..Mars — VSOP2013,
-   Jupiter..Pluto — TOP2013);
+1. `OctantConfig::default()` (Sun — VSOP87E, Moon — `elpmpp02_llr`,
+   Mercury..Mars — VSOP2013, Jupiter..Pluto — TOP2013);
 2. `use_vsop87_for_all_planets` (VSOP87 для Mercury..Neptune; Pluto не
    затрагивается, так как VSOP87 его не содержит);
 3. `planet_theories` (явные переопределения; могут повторно включить планету);
 4. `moon_theory` (выбор лунной теории; по умолчанию `elpmpp02_llr`);
-5. `exclude_bodies` (исключение планет; имеет приоритет над предыдущими шагами).
+5. `exclude_bodies` (исключение планет);
+6. `theories` (последний слой: переопределяет выбор для указанных тел; если
+   планета была исключена `exclude_bodies`, а затем указана в `theories`, она
+   снова включается с выбранной теорией).
 
 **С `numerical`** открывается `JplEphemeris::open_source(data_dir, &source)`
 (или `open_named(data_dir, file)` для `"named"`), а `OctantConfig` не
@@ -143,13 +167,85 @@ void genitura_string_free(char *ptr);
 * Неизвестный `source` → `invalid_request`.
 * При наличии `numerical` поля Octant-конфигурации
   (`use_vsop87_for_all_planets`, `exclude_bodies`, `planet_theories`,
-  `moon_theory`) должны отсутствовать или быть пустыми/`false`; иначе
-  `invalid_request`, чтобы не создавать ложного впечатления, что они
-  применяются. `birth`, `data_dir`, `options` работают как обычно.
+  `moon_theory`, непустой `theories`) должны отсутствовать или быть
+  пустыми/`false`/`{}`; иначе `invalid_request`, чтобы не создавать ложного
+  впечатления, что они применяются. `birth`, `data_dir`, `options` работают
+  как обычно.
 * Отсутствующий/битый/несовпадающий по SHA-256 контейнер → `data_error`
   (сообщение санитизировано адаптером `genitura-jpl`, без путей).
 * Если фича `jpl` выключена, запрос с `numerical` возвращает
-  `jpl_unavailable`.
+  `jpl_unavailable` (конфликт с Octant-полями проверяется раньше и даёт
+  `invalid_request`).
+
+#### Per-body выбор теорий (`theories`)
+
+Поле `"theories"` — объект `Body → теория`; работает только в Octant-режиме
+(без top-level `"numerical"`). Ключи — точные имена `Body`: `Sun`, `Moon`,
+`Mercury`, `Venus`, `Mars`, `Jupiter`, `Saturn`, `Uranus`, `Neptune`,
+`Pluto`. Значения:
+
+| Значение | Категория | Совместимые тела |
+|---|---|---|
+| `"vsop87"` | аналитическая (VSOP87E) | Sun, Mercury..Neptune (не Pluto, Moon) |
+| `"vsop2010"`, `"vsop2013"` | аналитическая планетарная | Mercury..Pluto |
+| `"top2010"`, `"top2013"` | аналитическая внешних планет | Jupiter..Pluto |
+| `"elpmpp02_llr"`, `"elpmpp02_de405"`, `"elp2000"` | лунная аналитическая | Moon |
+| `"jpl_de"`, `"de440s"`, `"de440"`, `"de441"`, `"de442s"`, `"de442"`, `"inpop21a"`, `"epm2021"`, `"epm2021h"` | численная | любое из 10 тел |
+| `"named:<file.octant>"` | численная (имя файла в `data_dir`) | любое из 10 тел |
+
+Правила:
+
+* Строгий парсинг: неизвестное тело/значение, неверный тип (значение не
+  строка, `theories` не объект, `null`), лишние/неизвестные поля и
+  несовместимая пара «тело — теория» (например, Moon + `vsop2013`, Mars +
+  `top2013`, Sun + `elpmpp02_llr`, Pluto + `vsop87`) → `invalid_request`;
+  сообщение стабильно и не эхоит ввод.
+* `named:<file.octant>`: после префикса — непустое одиночное имя файла с
+  расширением `.octant` без `/`, `\`, NUL, `.` и `..` (базовая проверка до
+  открытия данных; окончательная — `JplEphemeris::open_named`). Недопустимое
+  имя (например, `named:../evil`) → `invalid_request` без эха имени.
+  Синтаксически валидное, но отсутствующее имя (`named:missing.octant`) →
+  `data_error` (сообщение без эха имени и пути).
+* `"theories": {}` допустим и эквивалентен отсутствию поля.
+* Порядок применения: `OctantConfig::default()` →
+  `use_vsop87_for_all_planets` → `planet_theories` → `moon_theory` →
+  `exclude_bodies` → `theories`. `theories` побеждает legacy-поля; тело,
+  исключённое `exclude_bodies`, но указанное в `theories`, снова включается.
+* С top-level `"numerical"` непустой `"theories"` запрещён
+  (`invalid_request`), как и прочие Octant-поля.
+* Валидация `theories` (синтаксис и совместимость) выполняется и без фичи
+  `octant`; валидный непустой `theories` без фичи `octant` при расчёте даёт
+  `octant_unavailable`.
+* Численные значения в `theories` (включая `named:`) обслуживаются
+  `OctantEphemeris`, который всегда включает `genitura-jpl`; поэтому они
+  работают при фиче `octant` даже без FFI-фичи `jpl`. Top-level `"numerical"`
+  по-прежнему требует фичу `jpl` (`jpl_unavailable`).
+* Ошибки открытия контейнеров (`missing file`/`data`) → `data_error`;
+  отсутствие/пустой `data_dir` → `missing_data_dir`.
+* При численной Луне `earth_state`/`moon_geocentric_state` делегируются
+  выбранному численному источнику; иначе `earth_state` берётся из VSOP87E, а
+  `moon_geocentric_state` — из выбранной аналитической лунной теории.
+* Модель (`chart.provenance.engine.model`): при дефолтной конфигурации —
+  `"VSOP87E+ELP/MPP02(LLR) + VSOP2013 (Mercury..Mars) + TOP2013 (Jupiter..Pluto)"`;
+  при любой настроенной/смешанной конфигурации —
+  `"VSOP87E+configured per-body theories"`.
+
+Пример смешанного per-body запроса (аналитические теории и численный DE440s):
+
+```json
+{
+  "schema_version": 1,
+  "birth": { "...": "..." },
+  "data_dir": "/path/to/local-data/octant",
+  "theories": {
+    "Sun": "de440s",
+    "Moon": "de440s",
+    "Mercury": "vsop2013",
+    "Mars": "named:de440s.octant",
+    "Jupiter": "top2013"
+  }
+}
+```
 
 Примеры численных запросов (DE440s и INPOP21a):
 
@@ -196,13 +292,22 @@ void genitura_string_free(char *ptr);
 
 Какие файлы нужны в `data_dir`:
 
-* всегда `vsop87e.octant` и один лунный контейнер: по умолчанию
-  `elpmpp02-llr.octant` (`moon_theory: "elpmpp02_llr"`),
-  `elpmpp02-de405.octant` для `"elpmpp02_de405"` или `elp82b.octant` для
-  `"elp2000"`;
+* всегда `vsop87e.octant`;
+* один лунный контейнер, если Луна использует аналитическую теорию: по
+  умолчанию `elpmpp02-llr.octant` (`moon_theory: "elpmpp02_llr"` /
+  `"elpmpp02_llr"` в `theories`), `elpmpp02-de405.octant` для
+  `"elpmpp02_de405"` или `elp82b.octant` для `"elp2000"`; при численной Луне
+  лунный контейнер не нужен;
 * для конфигурации по умолчанию — также `vsop2013.octant` и `top2013.octant`;
-* `vsop2010.octant` — только если выбрана теория `vsop2010`;
-* `top2010.octant` — только если выбрана теория `top2010` (Jupiter..Pluto).
+* `vsop2010.octant` — только если хотя бы одно тело выбрало теорию
+  `vsop2010`;
+* `top2010.octant` — только если хотя бы одно тело (Jupiter..Pluto) выбрало
+  теорию `top2010`;
+* `vsop2013.octant`/`top2013.octant` — только если хотя бы одно тело
+  соответствующей группы выбрало эту теорию;
+* численные значения в `theories` открывают по одному `.octant`-контейнеру
+  на каждое уникальное имя файла (`de440s.octant`, `inpop21a.octant`,
+  `named:`-файл и т.п.), включая `jpl_de.octant` для `"jpl_de"`.
 
 Для запросов с `numerical` в `data_dir` нужен только один контейнер,
 соответствующий `source` (см. таблицу выше). Локальные данные репозитория
@@ -249,12 +354,12 @@ INPOP21a можно указать через `GENITURA_TEST_INPOP21A_DIR` (ка
 | `null_pointer` | `request_json == NULL`. |
 | `invalid_utf8` | Байты запроса не являются валидным UTF-8. |
 | `invalid_json` | Синтаксически невалидный JSON. |
-| `invalid_request` | Неверная структура/поля запроса, неверные `birth`/`options`, конфигурация Octant или параметры `numerical` (неизвестный `source`, недопустимый/лишний `file`, конфликт с Octant-полями). |
+| `invalid_request` | Неверная структура/поля запроса, неверные `birth`/`options`, конфигурация Octant, `theories` (неизвестное тело/теория, несовместимая пара, недопустимое `named:`-имя) или параметры `numerical` (неизвестный `source`, недопустимый/лишний `file`, конфликт с Octant-полями/непустым `theories`). |
 | `unsupported_schema_version` | `schema_version` присутствует, но не равен `1`. |
 | `missing_data_dir` | `data_dir` отсутствует или пуст. |
-| `octant_unavailable` | Крейт собран без фичи `octant` (и запрос без `numerical`). |
-| `jpl_unavailable` | Крейт собран без фичи `jpl`, а запрос содержит `numerical`. |
-| `data_error` | Ошибка открытия/проверки контейнеров Octant или численного `.octant`-контейнера. |
+| `octant_unavailable` | Крейт собран без фичи `octant` (и запрос без `numerical`, включая валидные `theories`). |
+| `jpl_unavailable` | Крейт собран без фичи `jpl`, а запрос содержит top-level `numerical`. Численные значения в `theories` при фиче `octant` работают и без `jpl`. |
+| `data_error` | Ошибка открытия/проверки контейнеров Octant или численного `.octant`-контейнера (включая отсутствующий `named:`-файл). |
 | `calculation_error` | Ошибка расчёта карты (`genitura::Error`). |
 | `serialization_error` | Не удалось сериализовать ответ (на практике недостижимо). |
 | `panic` | Поймана паника при обработке запроса. |

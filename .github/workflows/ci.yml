@@ -86,6 +86,9 @@ jobs:
               cargo test -p genitura --features serde,jpl --test extensions_v7 --locked
               cargo test -p genitura --features jpl --test extensions_v8 --locked
               cargo test -p genitura --features serde,jpl --test extensions_v8 --locked
+              cargo test -p genitura --test extensions_v9 --locked
+              cargo test -p genitura --features jpl --test extensions_v9 --locked
+              cargo test -p genitura --features serde,jpl --test extensions_v9 --locked
               cargo test -p genitura --test properties --features serde,jpl --locked
     steps:
       - uses: actions/checkout@v4
@@ -111,8 +114,12 @@ jobs:
           cache-key: ffi
       - name: Test FFI (default features)
         run: cargo test -p genitura-ffi --locked
-      - name: Test FFI (without octant)
+      - name: Test FFI (no default features)
         run: cargo test -p genitura-ffi --no-default-features --locked
+      - name: Test FFI (octant only)
+        run: cargo test -p genitura-ffi --no-default-features --features octant --locked
+      - name: Test FFI (jpl only)
+        run: cargo test -p genitura-ffi --no-default-features --features jpl --locked
       - name: Build FFI libraries
         run: cargo build -p genitura-ffi --locked
 

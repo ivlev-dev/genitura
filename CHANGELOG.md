@@ -9,6 +9,57 @@
 Разделы ниже фиксируют этапы v0.2 и v0.3, реализованные и подключённые к
 фасаду; после повышения версии они станут `[0.2.0]` и `[0.3.0]`.
 
+### Добавлено/изменено — per-body выбор теорий (`BodyTheory`) и FFI `"theories"`
+
+- **`genitura-octant`/фасад:** единый `BodyTheory` для каждого из 10 тел
+  (`Vsop87`, `Vsop2010`, `Vsop2013`, `Top2013`, `Top2010`, `ElpMpp02Llr`,
+  `ElpMpp02De405`, `Elp2000`, `Numerical(NumericalSource)`), реэкспорт в
+  `genitura::{BodyTheory}`, `prelude` и `genitura::octant`.
+  `OctantConfig::{with_body_theory, set_body_theory, body_theory}` с
+  валидацией совместимости пар «тело — теория»; дефолты сохранены (Sun —
+  VSOP87E, Moon — ELP/MPP02 LLR, Mercury..Mars — VSOP2013, Jupiter..Pluto —
+  TOP2013). `moon_theory()` теперь возвращает `Option<MoonTheory>` (`None`
+  для численной или отключённой Луны) — **breaking change**; `theory()`/
+  `with_theory`/`set_theory`/`with_moon_theory`/`set_moon_theory` сохранены.
+  Установка теории для исключённой планеты снова включает её. Загружаются
+  только нужные контейнеры; одинаковый численный файл открывается один раз.
+  При численной Луне `earth_state`/`moon_geocentric_state` делегируются
+  численному источнику. Модель настроенной конфигурации —
+  `VSOP87E+configured per-body theories`.
+- **`genitura-ffi`:** необязательное поле запроса верхнего уровня
+  `"theories": {"Sun": "...", ...}` в Octant-режиме. Значения: аналитические
+  `vsop87`, `vsop2010`, `vsop2013`, `top2010`, `top2013`; лунные
+  `elpmpp02_llr`, `elpmpp02_de405`, `elp2000`; численные `jpl_de`, `de440s`,
+  `de440`, `de441`, `de442s`, `de442`, `inpop21a`, `epm2021`,
+  `epm2021h` и `named:<file.octant>`. Строгий парсинг: неизвестное
+  тело/значение, неверный тип, лишние поля, несовместимая пара и недопустимое
+  `named:`-имя → `invalid_request` со стабильным сообщением без эха ввода;
+  валидное отсутствующее `named:`-имя → `data_error` без эха путей.
+  `"theories": {}` допустим. Порядок применения: default →
+  `use_vsop87_for_all_planets` → `planet_theories` (теперь также принимает
+  `top2010`) → `moon_theory` → `exclude_bodies` → `theories` (последний слой;
+  исключённая планета снова включается). Непустой `theories` с top-level
+  `"numerical"` запрещён (`invalid_request`). Численные значения в
+  `theories` работают при фиче `octant` даже без FFI-фичи `jpl` (адаптер
+  включает `genitura-jpl`); top-level `"numerical"` по-прежнему требует
+  `jpl` (`jpl_unavailable`). Валидный непустой `theories` без фичи `octant`
+  → `octant_unavailable`. Обновлены `include/genitura.h` (полная схема,
+  таблица совместимости, порядок, фичи, примеры) и
+  `crates/genitura-ffi/README.md`.
+- **Тесты:** новый `crates/genitura/tests/extensions_v9.rs` (экспорт
+  `BodyTheory`, дефолты всех 10 тел, `with_body_theory`/`set_body_theory`/
+  `body_theory`/`moon_theory`, валидация несовместимых пар, открытие
+  смешанных аналитических и численных конфигураций с `body_info.source()`
+  при наличии `local-data/octant`). В `crates/genitura-ffi/tests/ffi.rs`
+  добавлены смешанный per-body `theories`, per-body численный DE440s и
+  `named:`, INPOP21a при наличии файла, валидация без эха ввода, приоритет
+  legacy+`theories`/повторное включение, `theories: {}` и проверки матрицы
+  фич (`no-default`/`octant`/`jpl`).
+- **Документация/CI:** README (раздел «Выбор теорий», FFI, фичи, команды
+  тестов), CHANGELOG, краткие пометки в `docs/calibration/*`; в CI/скрипт
+  матрицы добавлены `extensions_v9` (`jpl`/`serde,jpl`) и FFI-прогоны
+  `--no-default-features --features octant`/`jpl`.
+
 ### Добавлено — Western-Extras: 7 гармоник, профекции Daily/Hourly, синастрия и композит
 
 - **20 видов аспектов (`genitura-core`):** добавлены 7 гармоник

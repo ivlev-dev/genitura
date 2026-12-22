@@ -9,11 +9,12 @@ publish = false
 
 [features]
 default = ["std"]
-std = ["genitura-core/std", "genitura-ephemeris/std"]
+std = ["genitura-core/std", "genitura-ephemeris/std", "genitura-jpl/std"]
 
 [dependencies]
 genitura-core = { workspace = true }
 genitura-ephemeris = { workspace = true }
+genitura-jpl = { workspace = true }
 octant = { path = "../../vendor/octant/crates/octant", default-features = false, features = [
     "std",
     "mmap",

@@ -357,6 +357,7 @@ name = "genitura-ffi"
 version = "0.1.0"
 dependencies = [
  "genitura",
+ "genitura-jpl",
  "serde",
  "serde_json",
 ]
@@ -382,6 +383,7 @@ version = "0.1.0"
 dependencies = [
  "genitura-core",
  "genitura-ephemeris",
+ "genitura-jpl",
  "octant",
 ]
 
